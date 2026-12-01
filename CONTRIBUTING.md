@@ -130,9 +130,15 @@ What goes where:
   take that line out of `autopilot.env` for `.env`'s to count.
 - **One-off and CI settings** go in the environment: `AUTOPILOT_SHARE=0 autopilot play ...`.
 
-Two choices are not environment variables: how runs go (through Aura or with your own keys) and whether runs' data is
-shared are in `preferences.json` beside `autopilot.env`, written by the first-run setup (`--aura` or
-`AUTOPILOT_AURA_URL` at start overrides the first). The plugins' own settings (Agent service command, Agent Service
+Three choices are not environment variables: how runs go (through Aura or with your own keys) and whether runs' data
+is shared are in `preferences.json` beside `autopilot.env`, written by the first-run setup (`--aura` or
+`AUTOPILOT_AURA_URL` at start overrides the first). The third is the agent and model picked in a plugin's run box,
+kept there too (`run_choice`, one pair for runs through Aura and one for your own keys) for every editor and project:
+the account frame offers the choices (`run_choices`, not to Aura's own plugin), `save_preferences` saves one, and a
+start frame's run `agent` and `model` play that run. With your own keys a run plays the start frame's pair, else the
+one saved, else `AUTOPILOT_AGENT` and `--model` or `AUTOPILOT_MODEL` as before; the run box never changes
+`AUTOPILOT_AGENT`, which stays the default for `autopilot serve` from a terminal. Every list and label the run box
+shows is in `autopilot/run_choice.py`. The plugins' own settings (Agent service command, Agent Service
 URL, Use with Aura) are editor settings, kept per project; their READMEs list them.
 
 The variables:
