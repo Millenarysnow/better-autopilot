@@ -380,7 +380,8 @@ def test_through_aura_a_run_box_s_pair_never_reaches_aura_as_the_chat_s_model(ma
     offered = account.state(link)["run_choices"]["chosen"]
     assert offered == {"agent": "claude", "model": OPUS}
     for run in ({"kind": "goal", "goal": "Sell three crops", **offered},  # (a run box's)
-                {"kind": "goal", "goal": "Sell three crops", "model": "deepseek-v4-pro"}):  # (Aura's relay's)
+                {"kind": "goal", "goal": "Sell three crops", "model": "deepseek-v4-pro"},  # (Aura's relay's)
+                {"kind": "goal", "goal": "Sell three crops", "agent": "", "model": "opus-5.5"}):  # (no agent named)
         before = len(ended)
         link.messages.put({"type": "start", "run": run})
         deadline = time.time() + 10
@@ -392,4 +393,25 @@ def test_through_aura_a_run_box_s_pair_never_reaches_aura_as_the_chat_s_model(ma
     starts = [body for url, body in calls if url.endswith("/api/autopilot/runs")]
     assert starts == [{"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm"},
                       {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm",
-                       "model": "deepseek-v4-pro"}]
+                       "model": "deepseek-v4-pro"},
+                      {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm",
+                       "model": "opus-5.5"}]
+
+
+def test_codex_s_own_key_counts_for_codex(machine):
+    """Codex takes CODEX_API_KEY as well as OPENAI_API_KEY (agents/codex.py api_key)."""
+    machine.write(AUTOPILOT_AGENT="codex", TYPESAFE_API_KEY="dummy-decision-0001", CODEX_API_KEY="dummy-codex-0001")
+    frame = account.state(Link())
+    assert ids(frame) == ["codex"] and frame["run_choices"]["chosen"] == {"agent": "codex", "model": GPT}
+
+
+def test_a_refused_save_names_the_field(machine):
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": "claude"}, None)
+    assert link.frames("preferences_saved")[0]["message"].startswith("run_choice: ")
+
+
+def test_an_agent_without_a_label_is_shown_by_its_name(machine, monkeypatch):
+    monkeypatch.setattr(run_choice, "AGENT_LABELS", {k: v for k, v in run_choice.AGENT_LABELS.items() if k != "claude"})
+    agents = account.state(Link())["run_choices"]["agents"]
+    assert [(a["id"], a["label"]) for a in agents] == [("opencode", "OpenCode"), ("claude", "claude")]

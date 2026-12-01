@@ -436,6 +436,7 @@ def test_a_plugin_s_account_frame_keeps_every_older_field_as_it_was(monkeypatch,
         link = Link()
         account.send_state(link)
         sent = link.frames("account")[-1]
+        # (the first mode has no key; the two after it have both, set once the first is checked)
         assert sent == expected and list(sent) == list(expected) and list(sent)[-1] == "run_choices"
         monkeypatch.setenv("TYPESAFE_API_KEY", "ts-123456789a91f")
         monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-dummy-0001")

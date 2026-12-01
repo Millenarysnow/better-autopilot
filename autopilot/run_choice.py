@@ -64,11 +64,14 @@ def models(agent, provider, saved=None):
     return [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in dict.fromkeys(filter(None, ids))]
 
 
-def _has_key(provider, saved):
-    """Whether a key for `provider` is saved (autopilot.env) or in the environment."""
+def _has_key(agent, provider, saved):
+    """Whether `agent` has a key for `provider`, saved (autopilot.env) or in the environment: the provider's, and for
+    Codex its own CODEX_API_KEY too (agents/codex.py api_key). Claude Code with the user's own Claude Code sign-in and
+    no key is not offered: this is the one place to change if it should be."""
     from . import account
 
-    return any(_setting(saved, name) for name in account.llm_keys(provider))
+    names = tuple(account.llm_keys(provider)) + (("CODEX_API_KEY",) if agent == "codex" else ())
+    return any(_setting(saved, name) for name in names)
 
 
 def _short(value, most=80):
@@ -98,10 +101,8 @@ def choices(which):
         # plays whatever is picked, serve's --model, else AUTOPILOT_MODEL, else Autopilot's own)
         return [{"id": "claude", "label": AGENT_LABELS["claude"], "models": models("claude", "anthropic", saved)[:1]}]
     provider = account.llm_provider(saved)
-    if not _has_key(provider, saved):  # (nothing can play without the setup's key: no agent offered)
-        return []
     return [{"id": name, "label": AGENT_LABELS.get(name, name), "models": models(name, provider, saved)}
-            for name in agents.NAMES if _can_play(name, provider, saved)]
+            for name in agents.NAMES if _can_play(name, provider, saved) and _has_key(name, provider, saved)]
 
 
 def check(pair, listed):
@@ -172,7 +173,7 @@ def for_run(choice, model, link=None):
     if agent:
         first = next((a["models"][0]["id"] for a in listed if a["id"] == agent), None)
         tried.append(("The run's", {"agent": agent, "model": choice.get("model") or first}))
-    # (a remembered pair wins over serve's --model and AUTOPILOT_MODEL too: one condition here if Jay says otherwise)
+    # (a remembered pair wins over serve's --model and AUTOPILOT_MODEL too)
     if remembered(OWN_KEYS) is not None:
         tried.append(("The run box's", remembered(OWN_KEYS)))
     for whose, pair in tried:

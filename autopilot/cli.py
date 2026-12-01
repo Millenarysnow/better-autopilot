@@ -1711,7 +1711,7 @@ def cmd_serve(link, args):
                            play_minutes=play_minutes(run), trace=run.get("trace"), desk=desk, level=run.get("level"),
                            # (a run box's pair names an agent: its model is the brain's id, not one of Aura's chat
                            # keys, so Aura is asked for none, as before the run box)
-                           aura_model=None if run.get("agent") is not None else run.get("model"),
+                           aura_model=None if str(run.get("agent") or "").strip() else run.get("model"),
                            disable_premium_models=run.get("disable_premium_models") is True,
                            thinking_level=run.get("thinking_level"),
                            feed=feed if lane in (None, 1) else None, explore_minutes=explore_minutes(run),

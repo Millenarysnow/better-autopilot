@@ -513,7 +513,7 @@ def save_preferences(link, frame):
             return False, "the run's agent and model are picked in Aura here"
         chosen, why = run_choice.to_save(frame["run_choice"], run_choice.slot(through_aura()))
         if why:
-            return False, why
+            return False, f"run_choice: {why}"
         changes.update(chosen)
     try:
         _save_preferences(changes)
