@@ -136,9 +136,9 @@ is shared are in `preferences.json` beside `autopilot.env`, written by the first
 kept there too (`run_choice`, one pair for runs through Aura and one for your own keys) for every editor and project:
 the account frame offers the choices (`run_choices`, not to Aura's own plugin), `save_preferences` saves one, and a
 start frame's run `agent` and `model` play that run with your own keys (through Aura, Aura names them, and the run
-box lists the one model that plays). With your own keys a run plays the start frame's pair, else the one saved, else
-`AUTOPILOT_AGENT` and `--model` or `AUTOPILOT_MODEL` as before, and an agent is offered only with a key for its
-provider; the run box never changes
+box lists the one model that plays). With your own keys a run plays the start frame's pair, else `--model` or
+`AUTOPILOT_MODEL` with `AUTOPILOT_AGENT` when one is set, else the one saved, else as before; an agent is offered only
+with a key for its provider (Claude Code also on your own Claude Code sign-in, with no key). The run box never changes
 `AUTOPILOT_AGENT`, which stays the default for `autopilot serve` from a terminal. Every list and label the run box
 shows is in `autopilot/run_choice.py`. The plugins' own settings (Agent service command, Agent Service
 URL, Use with Aura) are editor settings, kept per project; their READMEs list them.
