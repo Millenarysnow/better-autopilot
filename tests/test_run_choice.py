@@ -1018,3 +1018,26 @@ def test_without_bun_one_line_says_what_plays(signed_in, monkeypatch, played):
                                agent={"name": "opencode", "provider": "openrouter", "model": "deepseek/deepseek-v4"})
     assert len([s for s in said if "instead" in s or "Aura plays" in s]) == 1, said
 
+
+
+@pytest.mark.parametrize("how", ["plugin_sign_in", "sign_out_and_in"])
+def test_signing_in_again_asks_aura_at_once_even_for_the_same_account(signed_in, monkeypatch, how):
+    """A sign-in or sign-out here forgets the list (forget_models), so the next account frame asks at once rather
+    than in 10 minutes, also when the same account comes back (its plan may have changed with it)."""
+    from autopilot import aura_login
+
+    sign_in_as("user1", "one@x")
+    link = Link()
+    aura_with_list(signed_in, link)
+    assert len(signed_in.asked) == 1
+    if how == "plugin_sign_in":
+        monkeypatch.setattr(aura_login, "sign_in", lambda *a, **k: sign_in_as("user1", "one@x") or {"email": "one@x"})
+        signer = account.SignIn(link)
+        signer.start()
+        signer.thread.join(5)
+    else:
+        monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)
+        account.SignIn(link).sign_out()
+        sign_in_as("user1", "one@x")  # (signed in again in a terminal: autopilot login)
+        account.send_state(link)
+    assert wait_until(lambda: len(signed_in.asked) == 2), signed_in.asked

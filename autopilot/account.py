@@ -481,13 +481,10 @@ def _refresh_models(link):
                     kind, value = fetch_models(link) if any(who[1:]) else ("refused", "signed out")
                 except Exception as e:  # noqa: BLE001 (a quiet "later", never a dead thread asked again each frame)
                     kind, value = "later", f"the fetch failed ({type(e).__name__}: {e})"
-                with _bill_lock:
-                    if generation != _models["generation"]:
-                        continue
                 if account_of(link) != who:
                     continue
                 with _bill_lock:
-                    if generation != _models["generation"]:
+                    if generation != _models["generation"]:  # (signed in or out here while asking)
                         continue
                     _models.update(asked_for=who, next=_clock() + (MODELS_SECONDS if kind == "ok"
                                                                    else MODELS_RETRY_SECONDS))
