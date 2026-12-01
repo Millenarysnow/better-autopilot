@@ -55,12 +55,25 @@ def _setting(saved, name):
 
 def models(agent, provider, saved=None):
     """The models `agent` can play on `provider`, as [{"id", "label"}]: the environment's model first when one is set
-    (serve's --model, AUTOPILOT_MODEL), then the provider's own (agents/session.py MODELS)."""
+    (serve's --model, AUTOPILOT_MODEL), then the provider's own (agents/session.py MODELS). The same for every agent
+    for now: `agent` is where each agent's own list of models will be read."""
     from .agents.session import MODELS
 
     saved = {} if saved is None else saved
     ids = [_cli_model, _setting(saved, "AUTOPILOT_MODEL"), MODELS.get(provider) or MODELS["anthropic"]]
     return [{"id": m, "label": MODEL_LABELS.get(m, m)} for m in dict.fromkeys(filter(None, ids))]
+
+
+def _has_key(provider, saved):
+    """Whether a key for `provider` is saved (autopilot.env) or in the environment."""
+    from . import account
+
+    return any(_setting(saved, name) for name in account.llm_keys(provider))
+
+
+def _short(value, most=80):
+    text = str(value)
+    return text if len(text) <= most else text[:most] + "..."
 
 
 def _can_play(agent, provider, saved):
@@ -81,26 +94,29 @@ def choices(which):
     from . import account
 
     saved = account.user_settings()
-    if which == AURA:  # (Aura names the agent: with no model picked in its chat, Claude Code on Autopilot's own)
-        return [{"id": "claude", "label": AGENT_LABELS["claude"], "models": models("claude", "anthropic", saved)}]
+    if which == AURA:  # (Aura names the agent: with no model picked in its chat, Claude Code on the one model that
+        # plays whatever is picked, serve's --model, else AUTOPILOT_MODEL, else Autopilot's own)
+        return [{"id": "claude", "label": AGENT_LABELS["claude"], "models": models("claude", "anthropic", saved)[:1]}]
     provider = account.llm_provider(saved)
-    return [{"id": name, "label": AGENT_LABELS[name], "models": models(name, provider, saved)}
+    if not _has_key(provider, saved):  # (nothing can play without the setup's key: no agent offered)
+        return []
+    return [{"id": name, "label": AGENT_LABELS.get(name, name), "models": models(name, provider, saved)}
             for name in agents.NAMES if _can_play(name, provider, saved)]
 
 
 def check(pair, listed):
     """Why `pair` ({"agent", "model"}) isn't one of the `listed` choices, or None when it is."""
     if not isinstance(pair, dict):
-        return "run_choice must be {agent, model}"
+        return "it must be {agent, model}"
     agent, model = pair.get("agent"), pair.get("model")
     if not (isinstance(agent, str) and agent.strip() and isinstance(model, str) and model.strip()):
-        return "run_choice needs an agent and a model"
+        return "it needs an agent and a model, both text"
     found = next((a for a in listed if a["id"] == agent.strip()), None)
     if found is None:
         known = ", ".join(a["id"] for a in listed) or "none"
-        return f"the agent {agent} can't play with this machine's setup (agents here: {known})"
+        return f"the agent {_short(agent)} can't play with this machine's setup (agents here: {known})"
     if model.strip() not in [m["id"] for m in found["models"]]:
-        return f"{found['label']} can't play the model {model} here"
+        return f"{found['label']} can't play the model {_short(model)} here"
     return None
 
 
@@ -152,9 +168,11 @@ def for_run(choice, model, link=None):
     listed = choices(OWN_KEYS)
     tried = []
     agent = choice.get("agent") if isinstance(choice, dict) else None
+    agent = agent.strip() if isinstance(agent, str) else agent
     if agent:
         first = next((a["models"][0]["id"] for a in listed if a["id"] == agent), None)
         tried.append(("The run's", {"agent": agent, "model": choice.get("model") or first}))
+    # (a remembered pair wins over serve's --model and AUTOPILOT_MODEL too: one condition here if Jay says otherwise)
     if remembered(OWN_KEYS) is not None:
         tried.append(("The run box's", remembered(OWN_KEYS)))
     for whose, pair in tried:

@@ -283,3 +283,113 @@ def test_the_run_on_the_game_s_command_line_plays_as_before(machine, monkeypatch
     link.done.set()
     thread.join(5)
     assert asked == [None]
+
+
+def test_through_aura_the_list_is_the_one_model_that_plays(machine, monkeypatch):
+    """Through Aura what plays is fixed (serve's --model, else AUTOPILOT_MODEL, else Autopilot's own): one item."""
+    machine.prefs.write_text(json.dumps({"access": "aura"}))
+    monkeypatch.setenv("AUTOPILOT_MODEL", "gpt-6.2-test")
+    run_choice.started_with("deepseek-v4-pro")
+    rc = account.state(Link())["run_choices"]
+    assert rc == {"agents": [{"id": "claude", "label": "Claude Code",
+                              "models": [{"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro"}]}],
+                  "chosen": {"agent": "claude", "model": "deepseek-v4-pro"}}
+    run_choice.started_with(None)
+    assert account.state(Link())["run_choices"]["agents"][0]["models"] == [{"id": "gpt-6.2-test",
+                                                                            "label": "gpt-6.2-test"}]
+
+
+def test_with_no_key_for_the_provider_no_agent_is_offered(machine, monkeypatch):
+    machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001")  # (no Anthropic key)
+    frame = account.state(Link())
+    assert frame["mode"] == "own_keys" and frame["run_choices"] == {"agents": [], "chosen": None}
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": OPUS}}, None)
+    assert link.frames("preferences_saved")[0]["ok"] is False
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-anthropic-0002")  # (the environment's key counts too)
+    assert ids(account.state(Link())) == ["opencode", "claude"]
+
+
+def test_a_key_removed_after_a_pick_falls_back_with_one_status_line(machine, played):
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": OPUS}}, None)
+    assert link.frames("preferences_saved")[0]["ok"] is True
+    machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001")  # (the Anthropic key went)
+    link = Link()
+    cli.run_prompt(link, "Sell three crops", model="from-the-command-line", choice={})
+    assert played == [{"agent": None, "model": "from-the-command-line"}]
+    said = [f["text"] for f in link.frames("status") if "can't play" in f["text"]]
+    assert len(said) == 1, link.sent
+
+
+def test_a_start_frames_agent_is_read_as_the_save_reads_it(machine, played):
+    """Spaces around the agent are dropped, as save_preferences drops them, and a refusal names no save field."""
+    cli.run_prompt(Link(), "Sell three crops", choice={"agent": " claude "})
+    assert played == [{"agent": "claude", "model": OPUS}]
+    link = Link()
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": 7})
+    said = [f["text"] for f in link.frames("status") if "can't play" in f["text"]]
+    assert said and "run_choice" not in said[0]
+
+
+def test_a_refusal_never_echoes_a_long_value_whole(machine):
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "x" * 200_000, "model": OPUS}}, None)
+    assert len(link.frames("preferences_saved")[0]["message"]) < 300
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": "y" * 200_000}}, None)
+    assert len(link.frames("preferences_saved")[0]["message"]) < 300
+
+
+def test_every_default_model_has_a_label():
+    from autopilot.agents.session import MODELS
+
+    assert [m for m in MODELS.values() if m not in run_choice.MODEL_LABELS] == []
+
+
+def test_through_aura_a_run_box_s_pair_never_reaches_aura_as_the_chat_s_model(machine, monkeypatch, tmp_path):
+    """The serve loop, through a fake Aura: a start frame with the run box's pair (it names an agent) asks Aura for no
+    model; a start frame with a model and no agent (Aura's own relay) asks for it, as before."""
+    monkeypatch.setenv("AUTOPILOT_AURA_URL", "https://aura.test/")
+    for k in aura.RUN_ENV:
+        monkeypatch.delenv(k, raising=False)
+    calls = []
+
+    class FakeAura:
+        def post(self, url, json=None, headers=None, timeout=None):
+            calls.append((url, json))
+            body = ({"run_id": "r_1", "token": "grt1.run-token", "expires_at": "", "finish": "https://aura.test/f",
+                     "relay": {"anthropic": "https://aura.test/a", "typesafe": "https://aura.test/t"}}
+                    if url.endswith("/api/autopilot/runs") else {"billed": True, "usd": 0.5})
+            return types.SimpleNamespace(status_code=200, json=lambda: body, text="")
+
+    monkeypatch.setattr(cli.aura.requests, "Session", FakeAura)
+    monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path / "memory"))
+    monkeypatch.setattr(cli, "prepare", lambda link, *a, **k: ("Farm", object()))
+    monkeypatch.setattr(cli.runtime, "jev_client", lambda: None)
+    monkeypatch.setattr(cli.agents, "select", lambda name=None: types.SimpleNamespace(
+        implement=lambda *a, **k: {"outcome": "achieved", "summary": "", "evidence": []}))
+    ended = []
+    monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: ended.append(1))
+    link = ServedPlugin()
+    link.auth_token = "aura-session"
+    thread = threading.Thread(target=lambda: pytest.raises(KeyboardInterrupt, cli.cmd_serve, link,
+                                                           types.SimpleNamespace(path=None, model=None, control=None)),
+                              daemon=True)
+    thread.start()
+    offered = account.state(link)["run_choices"]["chosen"]
+    assert offered == {"agent": "claude", "model": OPUS}
+    for run in ({"kind": "goal", "goal": "Sell three crops", **offered},  # (a run box's)
+                {"kind": "goal", "goal": "Sell three crops", "model": "deepseek-v4-pro"}):  # (Aura's relay's)
+        before = len(ended)
+        link.messages.put({"type": "start", "run": run})
+        deadline = time.time() + 10
+        while len(ended) == before and time.time() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.2)  # (the run's thread ends after it)
+    link.done.set()
+    thread.join(5)
+    starts = [body for url, body in calls if url.endswith("/api/autopilot/runs")]
+    assert starts == [{"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm"},
+                      {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm",
+                       "model": "deepseek-v4-pro"}]

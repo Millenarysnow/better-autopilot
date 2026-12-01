@@ -404,18 +404,41 @@ def test_a_plugin_without_files_saves_the_setup_through_the_agent_service(monkey
 
 
 def test_a_plugin_s_account_frame_keeps_every_older_field_as_it_was(monkeypatch, own_preferences):
-    """The run box's choices (run_choices) are a field more on a plugin's account frame: an older plugin reads every
-    field it knew, the same as before, in every mode."""
+    """The run box's choices (run_choices) are one field more on a plugin's account frame, the last: an older plugin
+    reads every field it knew, as before, in every mode."""
+    from autopilot import run_choice
+
     monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
     monkeypatch.setattr(aura, "client_session", lambda *a, **k: (None, None))
-    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-123456789a91f")
-    for prefs in ({}, {"access": "own_keys", "share_data": False}, {"access": "aura"}):
+    monkeypatch.setattr(aura, "bun_ready", lambda: True)
+    monkeypatch.setattr(aura, "codex_ready", lambda: True)
+    monkeypatch.setattr(run_choice, "claude_ready", lambda: True)
+    monkeypatch.setattr(run_choice, "_cli_model", None)
+    for name in ("TYPESAFE_API_KEY", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    opus = {"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}
+    none = {"type": "account", "keys": {"decision": None, "llm": None}, "coding_agent": "opencode",
+            "llm_provider": "anthropic", "share_data": True, "mode": "none", "signed_in": False, "email": None,
+            "run_choices": {"agents": [], "chosen": None}}  # (no key yet: nothing can play)
+    own = {"type": "account", "keys": {"decision": "••••a91f", "llm": "••••0001"}, "coding_agent": "opencode",
+           "llm_provider": "anthropic", "share_data": False, "mode": "own_keys", "signed_in": False, "email": None,
+           "run_choices": {"agents": [{"id": "opencode", "label": "OpenCode", "models": [opus]},
+                                      {"id": "claude", "label": "Claude Code", "models": [opus]}],
+                           "chosen": {"agent": "opencode", "model": "claude-opus-5-5"}}}
+    through_aura = {"type": "account", "keys": {"decision": "••••a91f", "llm": "••••0001"}, "coding_agent": "opencode",
+                    "llm_provider": "anthropic", "share_data": True, "mode": "aura", "signed_in": False, "email": None,
+                    "bill": None, "out_of_credits": None,
+                    "run_choices": {"agents": [{"id": "claude", "label": "Claude Code", "models": [opus]}],
+                                    "chosen": {"agent": "claude", "model": "claude-opus-5-5"}}}
+    for prefs, expected in (({}, none), ({"access": "own_keys", "share_data": False}, own),
+                            ({"access": "aura"}, through_aura)):
         own_preferences.write_text(json.dumps(prefs))
         link = Link()
         account.send_state(link)
-        sent = dict(link.frames("account")[-1])
-        assert set(sent.pop("run_choices")) == {"agents", "chosen"}
-        assert sent == account.state()  # (no link: the frame as it was before the run box)
+        sent = link.frames("account")[-1]
+        assert sent == expected and list(sent) == list(expected) and list(sent)[-1] == "run_choices"
+        monkeypatch.setenv("TYPESAFE_API_KEY", "ts-123456789a91f")
+        monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-dummy-0001")
 
 
 def test_a_start_frame_without_an_agent_or_model_plays_as_before(monkeypatch, own_preferences, tmp_path):
