@@ -452,3 +452,311 @@ def test_an_agent_without_a_label_is_shown_by_its_name(machine, monkeypatch):
     monkeypatch.setattr(run_choice, "AGENT_LABELS", {k: v for k, v in run_choice.AGENT_LABELS.items() if k != "claude"})
     agents = account.state(Link())["run_choices"]["agents"]
     assert [(a["id"], a["label"]) for a in agents] == [("opencode", "OpenCode"), ("claude", "claude")]
+
+
+# -- signed in to Aura: Aura's chat models (GET /api/autopilot/models) -------------------------------------------------
+
+AURA_LIST = {"models": [  # (the route's answer, in its order: Auto first)
+    {"key": "auto", "displayName": "Auto", "agents": ["opencode", "claude"], "playable": True},
+    {"key": "opus-5.5", "displayName": "Claude Opus 5.5", "costMultiplier": 3, "agents": ["claude"],
+     "playable": True},
+    {"key": "gpt-6.1-sol", "displayName": "GPT-6.1 Sol", "costMultiplier": 1.5, "agents": ["codex", "opencode"],
+     "playable": True},
+    {"key": "deepseek-v4-pro", "displayName": "DeepSeek V4 Pro", "costMultiplier": 0.5, "agents": ["opencode"],
+     "playable": True},
+    {"key": "grok-9", "displayName": "Grok 9", "costMultiplier": 1, "agents": ["opencode"], "playable": False}]}
+SERVER = "https://aura.test"
+
+
+@pytest.fixture
+def signed_in(machine, monkeypatch, no_aura_bill):
+    """Signed in to Aura (runs through Aura's server at aura.test), every agent able to run here; Aura's model list is
+    what `answer` says (fetch_models' answer), and `asked` counts the fetches."""
+    from autopilot import aura_login
+
+    monkeypatch.setenv("AUTOPILOT_AURA_URL", SERVER + "/")
+    for k in aura.RUN_ENV:
+        monkeypatch.delenv(k, raising=False)
+    machine.prefs.write_text(json.dumps({"version": 1, "onboarded": True, "access": "aura"}))
+    aura_login.save(SERVER, {"access_token": "a", "refresh_token": "r", "expires_at": time.time() + 3600})
+    state = types.SimpleNamespace(answer=("ok", run_choice.aura_list(AURA_LIST)), asked=[], now=[1000.0],
+                                  machine=machine)
+
+    def fetch(link=None, http=None):
+        state.asked.append(link)
+        return state.answer
+
+    monkeypatch.setattr(account, "fetch_models", fetch)
+    monkeypatch.setattr(account, "_clock", lambda: state.now[0])
+    # (the bill was asked a moment ago: only the model list's frames come here)
+    monkeypatch.setattr(account, "_bill", {**account._bill, "credits": None, "at": time.time() + 3600,
+                                           "server": SERVER})
+    return state
+
+
+def accounts_after(link, n, seconds=5):
+    """The account frames sent to `link`, once there are n (the list is fetched in the background)."""
+    deadline = time.time() + seconds
+    while len(link.frames("account")) < n and time.time() < deadline:
+        time.sleep(0.02)
+    time.sleep(0.1)  # (and nothing more comes)
+    return link.frames("account")
+
+
+ONE_ITEM = {"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": OPUS, "label": "Claude Opus 5.5"}]}],
+            "chosen": {"agent": "claude", "model": OPUS}}
+
+
+def test_signed_in_the_run_box_lists_aura_s_models_once_aura_says_them(signed_in):
+    link = Link()
+    account.send_state(link)
+    first, again = accounts_after(link, 2)
+    assert first["run_choices"] == ONE_ITEM  # (the frame never waits on Aura)
+    assert len(signed_in.asked) == 1 and len(link.frames("account")) == 2  # (resent once)
+    rc = again["run_choices"]
+    assert rc["models"] == [
+        {"id": "auto", "label": "Auto", "agents": ["opencode", "claude"], "playable": True},
+        {"id": "opus-5.5", "label": "Claude Opus 5.5", "agents": ["claude"], "playable": True, "cost_multiplier": 3},
+        {"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol", "agents": ["codex"], "playable": True,
+         "cost_multiplier": 1.5},  # (Codex installed: Codex plays it, as Aura's answer does)
+        {"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro", "agents": ["opencode"], "playable": True,
+         "cost_multiplier": 0.5},
+        {"id": "grok-9", "label": "Grok 9", "agents": [], "playable": False, "cost_multiplier": 1,
+         "reason": "not available for Autopilot runs yet"}]
+    assert rc["agents"] == [
+        {"id": "opencode", "label": "OpenCode", "models": [{"id": "auto", "label": "Auto"},
+                                                           {"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro",
+                                                            "cost_multiplier": 0.5}]},
+        {"id": "claude", "label": "Claude Code", "models": [{"id": "auto", "label": "Auto"},
+                                                            {"id": "opus-5.5", "label": "Claude Opus 5.5",
+                                                             "cost_multiplier": 3}]},
+        {"id": "codex", "label": "Codex", "models": [{"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol",
+                                                      "cost_multiplier": 1.5}]}]
+    assert rc["chosen"] == {"agent": "opencode", "model": "auto"}  # (as Aura's chat starts: on Auto)
+    link.sent.clear()
+    account.send_state(link)  # (asked a moment ago: not asked again)
+    assert len(accounts_after(link, 1)) == 1 and len(signed_in.asked) == 1
+    signed_in.now[0] += account.MODELS_SECONDS + 1  # (after a while it is asked again, in case it changed)
+    account.send_state(link)
+    accounts_after(link, 2, seconds=1)
+    assert len(signed_in.asked) == 2
+
+
+def test_only_the_agents_that_run_here_are_offered_and_a_model_left_without_one_is_greyed(signed_in):
+    aura_with_list(signed_in)
+    signed_in.machine.ready(codex=False)  # (no codex extra: OpenCode plays an OpenAI model, as aura.playable says)
+    models = {m["id"]: m for m in account.state(Link())["run_choices"]["models"]}
+    assert models["gpt-6.1-sol"]["agents"] == ["opencode"] and models["opus-5.5"]["agents"] == ["claude"]
+    signed_in.machine.ready(opencode=False)  # (and no Bun)
+    rc = account.state(Link())["run_choices"]
+    models = {m["id"]: m for m in rc["models"]}
+    assert models["auto"] == {"id": "auto", "label": "Auto", "agents": ["claude"], "playable": True}
+    for key in ("gpt-6.1-sol", "deepseek-v4-pro"):
+        assert models[key]["playable"] is False and models[key]["agents"] == [], models[key]
+        assert "Bun" in models[key]["reason"]
+    assert [a["id"] for a in rc["agents"]] == ["claude"]
+    assert rc["chosen"] == {"agent": "claude", "model": "auto"}
+
+
+@pytest.mark.parametrize("answer, again", [(("missing", "HTTP 404"), None), (("later", "HTTP 503"), 300),
+                                           (("later", "timed out"), 300), (("later", "an answer it couldn't read"),
+                                                                           300),
+                                           (("later", "HTTP 401"), 300)])
+def test_with_no_list_the_run_box_stays_on_today_s_one_item(signed_in, capsys, answer, again):
+    signed_in.answer = answer
+    link = Link()
+    link.auth_token = "aura-session"
+    account.send_state(link)
+    frames = accounts_after(link, 2, seconds=1)
+    assert [f["run_choices"] for f in frames] == [ONE_ITEM]  # (no list: not resent, today's one item)
+    said = [line for line in capsys.readouterr().out.splitlines() if "model list" in line]
+    assert len(said) == 1 and answer[1] in said[0], said
+    signed_in.now[0] += 299  # (asked again only later: never in a loop)
+    account.send_state(link)
+    accounts_after(link, 2, seconds=0.3)
+    assert len(signed_in.asked) == 1
+    signed_in.now[0] += 3600 if again is None else 2
+    account.send_state(link)
+    accounts_after(link, 3, seconds=0.5)
+    assert len(signed_in.asked) == (1 if again is None else 2)  # (a 404: not asked again this session)
+    # The run box still works: its one item is saved and played as today
+    account.handle(link, {"type": "save_preferences", "run_choice": ONE_ITEM["chosen"]}, None)
+    assert link.frames("preferences_saved")[-1]["ok"] is True
+    assert run_choice.for_aura(ONE_ITEM["chosen"], link) is None and not link.frames("status")
+
+
+def test_aura_s_bundled_plugin_triggers_no_fetch(signed_in):
+    link = Link(mode=aura.AURA_VERIFICATION)
+    account.send_state(link)
+    frames = accounts_after(link, 2, seconds=0.5)
+    assert len(frames) == 1 and "run_choices" not in frames[0] and signed_in.asked == []
+
+
+def aura_with_list(signed_in):
+    account.send_state(Link())
+    deadline = time.time() + 5
+    while account.aura_models() is None and time.time() < deadline:
+        time.sleep(0.02)
+    assert account.aura_models() is not None
+
+
+def test_a_listed_pick_is_saved_and_one_aura_can_t_play_here_is_refused_with_why(signed_in):
+    aura_with_list(signed_in)
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "codex", "model": "gpt-6.1-sol"}}, None)
+    assert link.frames("preferences_saved") == [{"type": "preferences_saved", "ok": True}]
+    assert json.loads(signed_in.machine.prefs.read_text())["run_choice"] == {
+        "aura": {"agent": "codex", "model": "gpt-6.1-sol"}}
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "codex", "model": "gpt-6.1-sol"}
+    before = signed_in.machine.prefs.read_text()
+    for pick, why in (({"agent": "opencode", "model": "grok-9"}, "not available for Autopilot runs yet"),
+                      ({"agent": "claude", "model": "gemini-9"}, "gemini-9"),
+                      ({"agent": "opencode", "model": "opus-5.5"}, "Claude Code"),
+                      ({"agent": "codex", "model": "deepseek-v4-pro"}, "OpenCode")):
+        link = Link()
+        account.handle(link, {"type": "save_preferences", "run_choice": pick}, None)
+        saved = link.frames("preferences_saved")[0]
+        assert saved["ok"] is False and why in saved["message"], (pick, saved)
+        assert signed_in.machine.prefs.read_text() == before
+    signed_in.machine.ready(opencode=False)
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "opencode",
+                                                                     "model": "deepseek-v4-pro"}}, None)
+    saved = link.frames("preferences_saved")[0]
+    assert saved["ok"] is False and "Bun" in saved["message"]
+
+
+def test_a_saved_pick_aura_no_longer_lists_falls_back_to_the_first_playable_model(signed_in):
+    signed_in.machine.prefs.write_text(json.dumps({"access": "aura", "run_choice": {
+        "aura": {"agent": "claude", "model": "opus-4.1"}}}))
+    aura_with_list(signed_in)
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto"}
+
+
+def started_aura(agent=None):
+    """A fake Aura's requests.Session: what each run start posted, answered with `agent` (Aura's answer's)."""
+    calls = []
+
+    class FakeAura:
+        def post(self, url, json=None, headers=None, timeout=None):
+            calls.append((url, json))
+            body = ({"run_id": "r_1", "token": "grt1.run-token", "expires_at": "", "finish": f"{SERVER}/f",
+                     "relay": {"anthropic": f"{SERVER}/a", "typesafe": f"{SERVER}/t", "openai": f"{SERVER}/o",
+                               "openrouter": f"{SERVER}/r"}, **({"agent": agent[0]} if agent[0] else {})}
+                    if url.endswith("/api/autopilot/runs") else {"billed": True, "usd": 0.5})
+            return types.SimpleNamespace(status_code=200, json=lambda: body, text="")
+
+    agent = [agent]
+    FakeAura.calls, FakeAura.agent = calls, agent
+    return FakeAura
+
+
+def test_a_listed_pick_is_asked_of_aura_and_aura_s_answer_is_what_plays(signed_in, monkeypatch, played):
+    fake = started_aura({"name": "codex", "provider": "openai", "model": "gpt-6.1-sol"})
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    aura_with_list(signed_in)
+    link = Link()
+    link.auth_token = "aura-session"
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "codex", "model": "gpt-6.1-sol"})
+    assert fake.calls[0][1]["model"] == "gpt-6.1-sol" and played[-1]["agent"] == "codex"
+    assert not [f for f in link.frames("status") if "Aura plays" in f["text"]]  # (what was picked plays)
+    # On the free allowance Aura names another agent and model: that plays, and the user is told in one line
+    fake.agent[0] = {"name": "opencode", "provider": "openrouter", "model": "deepseek/deepseek-v4-flash",
+                     "required": True}
+    link = Link()
+    link.auth_token = "aura-session"
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "codex", "model": "gpt-6.1-sol"})
+    assert fake.calls[-2][1]["model"] == "gpt-6.1-sol" and played[-1]["agent"] == "opencode"
+    said = [f["text"] for f in link.frames("status") if "Aura plays" in f["text"]]
+    assert len(said) == 1 and "OpenCode" in said[0] and "deepseek/deepseek-v4-flash" in said[0], said
+    # Auto: Aura names what plays (the list's first agent is not started): said in one line
+    fake.agent[0] = {"name": "claude", "provider": "anthropic", "model": "claude-sonnet-5"}
+    link = Link()
+    link.auth_token = "aura-session"
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "opencode", "model": "auto"})
+    assert fake.calls[-2][1]["model"] == "auto" and played[-1]["agent"] == "claude"
+    said = [f["text"] for f in link.frames("status") if "Aura plays" in f["text"]]
+    assert len(said) == 1 and "Claude Code" in said[0], said
+
+
+@pytest.mark.parametrize("pick, why", [({"agent": "opencode", "model": "grok-9"}, "not available"),
+                                       ({"agent": "claude", "model": "gemini-9"}, "gemini-9"),
+                                       ({"agent": "codex", "model": "deepseek-v4-pro"}, "OpenCode")])
+def test_a_pick_aura_can_t_play_here_asks_aura_for_no_model_and_says_why(signed_in, monkeypatch, played, pick, why):
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    aura_with_list(signed_in)
+    link = Link()
+    link.auth_token = "aura-session"
+    cli.run_prompt(link, "Sell three crops", choice=pick)
+    assert "model" not in fake.calls[0][1]  # (as the base: Autopilot's own model)
+    said = [f["text"] for f in link.frames("status") if "can't play" in f["text"]]
+    assert len(said) == 1 and why in said[0], link.sent
+
+
+def test_through_the_serve_loop_a_pick_posts_its_key_and_aura_s_relay_posts_as_before(signed_in, monkeypatch,
+                                                                                       tmp_path):
+    """The serve loop and a fake Aura: a run box's pick of a listed model asks Aura for that key; Aura's own relay
+    (a model, no agent) and a frame with neither post exactly what they posted before the list."""
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path / "memory"))
+    monkeypatch.setattr(cli, "prepare", lambda link, *a, **k: ("Farm", object()))
+    monkeypatch.setattr(cli.runtime, "jev_client", lambda: None)
+    monkeypatch.setattr(cli.agents, "select", lambda name=None: types.SimpleNamespace(
+        implement=lambda *a, **k: {"outcome": "achieved", "summary": "", "evidence": []}))
+    ended = []
+    monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: ended.append(1))
+    link = ServedPlugin()
+    link.auth_token = "aura-session"
+    thread = threading.Thread(target=lambda: pytest.raises(KeyboardInterrupt, cli.cmd_serve, link,
+                                                           types.SimpleNamespace(path=None, model=None, control=None)),
+                              daemon=True)
+    thread.start()
+    deadline = time.time() + 5
+    while account.aura_models() is None and time.time() < deadline:  # (serve's first account frame fetches it)
+        time.sleep(0.02)
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto"}
+    for run in ({"kind": "goal", "goal": "Sell three crops", "agent": "claude", "model": "opus-5.5"},  # (a pick)
+                {"kind": "goal", "goal": "Sell three crops", "model": "deepseek-v4-pro"},  # (Aura's relay's)
+                {"kind": "goal", "goal": "Sell three crops"}):  # (neither)
+        before = len(ended)
+        link.messages.put({"type": "start", "run": run})
+        deadline = time.time() + 10
+        while len(ended) == before and time.time() < deadline:
+            time.sleep(0.02)
+        time.sleep(0.2)
+    link.done.set()
+    thread.join(5)
+    starts = [body for url, body in fake.calls if url.endswith("/api/autopilot/runs")]
+    assert starts == [{"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm",
+                       "model": "opus-5.5"},
+                      {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm",
+                       "model": "deepseek-v4-pro"},
+                      {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm"}]
+
+
+def test_signing_in_or_out_forgets_the_list(signed_in, monkeypatch):
+    aura_with_list(signed_in)
+    monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)  # (Aura isn't told)
+    account.SignIn(Link()).sign_out()
+    assert account.aura_models() is None and len(signed_in.asked) == 1  # (signed out: not asked)
+    account.forget_models()  # (what a sign-in does: the next frame asks again, maybe for another user)
+    from autopilot import aura_login
+
+    aura_login.save(SERVER, {"access_token": "b", "refresh_token": "r", "expires_at": time.time() + 3600})
+    aura_with_list(signed_in)
+    assert len(signed_in.asked) == 2
+
+
+def test_the_route_s_answer_is_read_with_care():
+    assert run_choice.aura_list(None) is None and run_choice.aura_list({"models": "x"}) is None
+    assert run_choice.aura_list({"models": []}) is None  # (an empty list is no list)
+    kept = run_choice.aura_list({"models": [
+        {"key": " opus-5.5 ", "displayName": "Opus", "agents": ["claude", "aider", 7], "playable": True,
+         "costMultiplier": "3"},
+        {"key": "opus-5.5", "agents": ["claude"], "playable": True},  # (a key twice: the first kept)
+        {"key": "", "agents": ["claude"]}, {"key": "x" * 500}, "auto", {"displayName": "no key"},
+        {"key": "gemini-9", "agents": "opencode", "playable": "yes"}]})
+    assert kept == [{"key": "opus-5.5", "label": "Opus", "agents": ["claude"], "playable": True},
+                    {"key": "gemini-9", "label": "gemini-9", "agents": [], "playable": False}]

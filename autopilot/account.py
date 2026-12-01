@@ -9,7 +9,9 @@
                       null until Aura says), and "out_of_credits" Aura's words when the team has no credits left for a
                       run ({"message", "url"}: where to add some, when Aura names it), else null. "run_choices": the
                       run box's agents and models and the pair it starts on (autopilot/run_choice.py), on every
-                      plugin's frame but Aura's own (a link whose mode is aura_verification)
+                      plugin's frame but Aura's own (a link whose mode is aura_verification); signed in to Aura, Aura's
+                      chat models once Aura says them (GET /api/autopilot/models, asked in the background: the frame
+                      is sent again when they come)
     bill frame        {"type": "bill", "usd", "billed"}: what Aura billed a run, sent before its result
     aura_sign_in      the plugin asks for a sign-in on Aura's website: the browser opens (autopilot/aura_login.py), and
                       the plugin is told "waiting" (with the page's url), then "signed_in" or "error". With
@@ -55,6 +57,22 @@ BILL_TIMEOUT = 10.0
 # (with it, "credits": Aura's out-of-credits words for that server's account, None while it has credits or until known)
 _bill = {"value": None, "at": 0.0, "server": None, "asking": False, "credits": None}
 _bill_lock = threading.Lock()
+# Aura's chat model list for the run box (GET /api/autopilot/models, autopilot/run_choice.py): kept MODELS_SECONDS,
+# asked again MODELS_RETRY_SECONDS after Aura gave none (503, a timeout...), never again this session from a server
+# without the route (404, an older Aura)
+MODELS_SECONDS = 600.0
+MODELS_RETRY_SECONDS = 300.0
+MODELS_TIMEOUT = 10.0
+_clock = time.time
+
+
+def fresh_models():
+    """The model list's state before Aura is asked: "value" the list (None: none), for "server", asked again from
+    "next"; "missing" the servers without the route."""
+    return {"value": None, "server": None, "next": 0.0, "asking": False, "missing": set()}
+
+
+_models = fresh_models()
 _from_preferences = False  # AUTOPILOT_AURA_URL was set here from the setup's choice (so it can be taken back)
 # Whether Aura was chosen when Autopilot started (AUTOPILOT_AURA_URL or --aura): kept whatever the setup says
 _fixed = None
@@ -190,6 +208,55 @@ def fetch_bill(link=None, http=requests):
         return None
     return {"usd": round(float(data["usd"]), 6), "runs": int(data.get("runs") or 0), "from": data.get("from"),
             "to": data.get("to")}
+
+
+def fetch_models(link=None, http=requests):
+    """Aura's chat model list for the signed-in user (GET /api/autopilot/models), each session in turn as the bill's:
+    ("ok", the list, run_choice.aura_list's), ("missing", why) when this Aura server has no such route (404: an older
+    one), ("later", why) for anything else (signed out, 503, a timeout, an answer it can't read). No app version is
+    sent: the list is the one a current Aura app's chat offers."""
+    from . import run_choice
+
+    status = None
+    for token in aura.session_tokens(link, None, http, server()):
+        try:
+            r = http.get(f"{server().rstrip('/')}/api/autopilot/models", headers={"Authorization": f"Bearer {token}"},
+                         timeout=MODELS_TIMEOUT)
+        except requests.RequestException as e:
+            return "later", f"Aura couldn't be reached ({type(e).__name__})"
+        status = r.status_code
+        if status != 401:
+            break
+    else:
+        return "later", "signed out" if status is None else "Aura took no session (HTTP 401)"
+    if status == 404:
+        return "missing", "this Aura server has none (HTTP 404)"
+    if status != 200:
+        return "later", f"HTTP {status}"
+    try:
+        listed = run_choice.aura_list(r.json())
+    except ValueError:
+        listed = None
+    return ("ok", listed) if listed else ("later", "an answer it couldn't read")
+
+
+def aura_models():
+    """Aura's chat model list as last asked (run_choice.aura_list's), None when Aura gave none for this server."""
+    with _bill_lock:
+        return _models["value"] if _models["server"] == server() else None
+
+
+def models_stale():
+    with _bill_lock:
+        if server() in _models["missing"]:
+            return False
+        return _models["server"] != server() or _clock() >= _models["next"]
+
+
+def forget_models():
+    """Signed in or out (maybe another user): the list is asked for again (a server without the route is not)."""
+    with _bill_lock:
+        _models.update(value=None, next=0.0)
 
 
 def out_of_credits_notice(message):
@@ -330,6 +397,8 @@ def send_state(link):
         pass
     if frame["mode"] == "aura" and frame["signed_in"] and bill_stale():
         _refresh_bill(link)
+    if "run_choices" in frame and frame["mode"] == "aura" and frame["signed_in"] and models_stale():
+        _refresh_models(link)  # (never for Aura's own plugin: it has no run box)
 
 
 def _refresh_bill(link):
@@ -361,6 +430,46 @@ def _refresh_bill(link):
                 pass
 
     threading.Thread(target=ask, name="aura-bill", daemon=True).start()
+
+
+def _refresh_models(link):
+    """Ask Aura for its model list in the background; the account frame is sent again once it changed. Aura giving
+    none is an everyday state (an older server, one busy for a moment): the run box keeps its one item, one log line."""
+    with _bill_lock:
+        if _models["asking"]:
+            return
+        _models["asking"] = True
+
+    def ask():
+        changed = False
+        try:
+            asked_of = server()
+            kind, value = fetch_models(link)
+            with _bill_lock:
+                if _models["server"] != asked_of:
+                    _models.update(value=None, server=asked_of)
+                if kind == "ok":
+                    changed = _models["value"] != value
+                    _models.update(value=value, next=_clock() + MODELS_SECONDS)
+                elif kind == "missing":
+                    changed = _models["value"] is not None
+                    _models["value"] = None
+                    _models["missing"].add(asked_of)
+                else:  # (the last list Aura gave, if any, is kept until it gives another)
+                    _models["next"] = _clock() + MODELS_RETRY_SECONDS
+            if kind != "ok":
+                print(f"Aura's model list: {value}; the run box offers Autopilot's own model"
+                      + ("" if kind == "missing" else f", and asks again in {MODELS_RETRY_SECONDS / 60:g} minutes"))
+        finally:
+            with _bill_lock:
+                _models["asking"] = False
+        if changed:
+            try:
+                link.send(state(link))
+            except Exception:
+                pass
+
+    threading.Thread(target=ask, name="aura-models", daemon=True).start()
 
 
 class SignIn:
@@ -409,6 +518,7 @@ class SignIn:
         try:
             session = aura_login.sign_in(server(), open_browser=opened, say=lambda text: None,
                                          cancelled=self.cancel.is_set, choose_account=another_account)
+            forget_models()  # (maybe another user's list)
             self._send(state="signed_in", email=session.get("email"))
         except aura_login.SignInError as e:
             text = str(e)
@@ -429,6 +539,7 @@ class SignIn:
     def sign_out(self):
         self.stop()
         aura_login.sign_out(server())
+        forget_models()
         send_state(self.link)
 
 

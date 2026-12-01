@@ -91,14 +91,18 @@ def own_preferences(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_aura_bill(monkeypatch):
-    """Tests never ask Aura for the period's bill or the team's credits (autopilot/account.py): they answer what a test
-    sets ({} = signed out: "credits" is fetch_credits' answer, (False, None) when Aura didn't say)."""
+    """Tests never ask Aura for the period's bill, the team's credits or its model list (autopilot/account.py): they
+    answer what a test sets ({} = signed out: "credits" is fetch_credits' answer, (False, None) when Aura didn't say;
+    "models" fetch_models')."""
     from autopilot import account
 
     answer = {}
     monkeypatch.setattr(account, "fetch_bill", lambda link=None, http=None: answer.get("bill"))
     monkeypatch.setattr(account, "fetch_credits", lambda link=None, http=None: answer.get("credits", (False, None)))
+    # (and Aura's model list for the run box: "models" is fetch_models' answer; by default Aura gave none)
+    monkeypatch.setattr(account, "fetch_models", lambda link=None, http=None: answer.get("models", ("later", "none")))
     monkeypatch.setitem(account._bill, "credits", None)
+    monkeypatch.setattr(account, "_models", account.fresh_models())
     return answer
 
 

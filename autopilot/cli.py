@@ -868,8 +868,9 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
     the game playing, never stopping play (a run of several in one game); research: the start frame's run `research`
     (Aura's Research agent switch), whether the run has the background researcher (None: the plugin's choice, else
     on: agents/researcher.enabled); choice: the start frame's run `agent` and `model` (the plugin's run box), which play
-    a run with the user's own keys when they can play here, else the pair the run box remembers, else as before
-    (autopilot/run_choice.py; None, for a run the tab didn't start: as before).
+    a run with the user's own keys when they can play here, else the pair the run box remembers, else as before, and
+    through Aura ask Aura for that model when Aura's list offers the pair (autopilot/run_choice.py; None, for a run the
+    tab didn't start: as before).
 
     The plugin is told the tokens the run uses as it goes (telemetry.RunTelemetry). When the run's data is shared
     (telemetry.sharing, and for a run through Aura the user's Aura account), it is kept whole in the run's
@@ -910,12 +911,18 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
 
     try:
         if aura.enabled():
+            # (a run box's pair asks Aura for its model's key in Aura's list, when the list offers it: Aura answers
+            # with what plays)
+            picked = run_choice.for_aura(choice, link)
             # (a kind not known yet is told to Aura as a goal: Aura bills every kind the same)
             run = start_aura_run(link, kind or "goal", (link.hello or {}).get("project") or "game", path,
-                                 trace=trace, model=aura_model, disable_premium_models=disable_premium_models,
+                                 trace=trace, model=picked or aura_model, disable_premium_models=disable_premium_models,
                                  thinking_level=thinking_level,
                                  client=(desk.client or "mcp") if desk is not None else None)
             account.note_credits(None)  # (Aura started it: the team has credits)
+            said = run_choice.aura_said(choice, picked, getattr(run, "agent", None))
+            if said:
+                link.status(said)
     except aura.Refused as e:
         report = {"outcome": "INCONCLUSIVE" if kind == "verify" else "not_achieved",
                   "summary": e.message, "evidence": []}
@@ -1709,8 +1716,8 @@ def cmd_serve(link, args):
                            stop=stop.is_set, steering=steering,
                            kind=run.get("kind") if run.get("kind") in aura.KINDS else None,
                            play_minutes=play_minutes(run), trace=run.get("trace"), desk=desk, level=run.get("level"),
-                           # (a run box's pair names an agent: its model is the brain's id, not one of Aura's chat
-                           # keys, so Aura is asked for none, as before the run box)
+                           # (a run box's pair names an agent: through Aura, run_prompt asks Aura for its model only
+                           # when Aura's list offers the pair, run_choice.for_aura)
                            aura_model=None if str(run.get("agent") or "").strip() else run.get("model"),
                            disable_premium_models=run.get("disable_premium_models") is True,
                            thinking_level=run.get("thinking_level"),

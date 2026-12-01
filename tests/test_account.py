@@ -467,3 +467,48 @@ def test_a_start_frame_without_an_agent_or_model_plays_as_before(monkeypatch, ow
     for choice in ({}, None):  # (the serve loop's start frame, and every other caller of run_prompt)
         assert cli.run_prompt(link, "Sell three crops", model="the-model-flag", choice=choice) == 0
     assert played == [(None, "the-model-flag")] * 2
+
+
+FETCH_MODELS = account.fetch_models  # (the real one: conftest's no_aura_bill stands in for it in every test)
+
+
+def test_aura_s_model_list_is_asked_with_the_sign_in_and_every_failure_is_no_list(monkeypatch):
+    """GET /api/autopilot/models with the session, as the bill: ("ok", the list) when Aura gives one; ("missing", why)
+    for an older Aura server without the route (404); ("later", why) for anything else."""
+    import requests
+
+    monkeypatch.setattr(aura, "client_session", lambda *a, **k: (None, None))
+    asked = []
+
+    class Http:
+        def __init__(self, status=200, body=None, error=None):
+            self.status, self.body, self.error = status, body, error
+
+        def get(self, url, headers=None, timeout=None):
+            asked.append((url, headers, timeout))
+            if self.error:
+                raise self.error
+            body = self.body
+
+            def json():
+                if isinstance(body, Exception):
+                    raise body
+                return body
+
+            return types.SimpleNamespace(status_code=self.status, json=json)
+
+    listed = {"models": [{"key": "auto", "displayName": "Auto", "agents": ["claude"], "playable": True}]}
+    kind, why = FETCH_MODELS(http=Http(200, listed))
+    assert kind == "later" and not asked  # (signed out: Aura isn't asked)
+    aura_login.save(aura.DEFAULT_URL, {"access_token": "a", "refresh_token": "r", "expires_at": time.time() + 3600})
+    assert FETCH_MODELS(http=Http(200, listed)) == ("ok", [{"key": "auto", "label": "Auto", "agents": ["claude"],
+                                                            "playable": True}])
+    assert asked[-1] == (f"{aura.DEFAULT_URL}/api/autopilot/models", {"Authorization": "Bearer a"},
+                         account.MODELS_TIMEOUT)  # (no app version is sent)
+    assert FETCH_MODELS(http=Http(404, {"error": "Not found"}))[0] == "missing"
+    for http in (Http(503, {"code": "UNAVAILABLE", "retryable": True}), Http(401, {"error": "no"}),
+                 Http(500, {}), Http(200, {"models": "all"}), Http(200, ValueError("not JSON")),
+                 Http(200, {"models": []}), Http(error=requests.Timeout("slow")),
+                 Http(error=requests.ConnectionError("down"))):
+        kind, why = FETCH_MODELS(http=http)
+        assert kind == "later" and why, (http.status, http.body, http.error)
