@@ -138,9 +138,12 @@ the account frame offers the choices (`run_choices`, not to Aura's own plugin), 
 start frame's run `agent` and `model` play that run with your own keys. Signed in to Aura, the run box lists Aura's
 chat models once Aura says them (`GET /api/autopilot/models`, asked in the background with the sign-in; the frame's
 `run_choices.models`, each with the agents that play it here and `playable`), and a pick is asked of Aura as that
-model's key; what plays is still the agent and model Aura's answer names. With no list (an older Aura answers 404 and is
-not asked again; a 503 or any other failure is asked again after 5 minutes) the run box lists the one model that plays
-through Aura, as before. With your own keys the order is: the run box's pick (the start frame's pair) >
+model's key alone; what plays is still the agent and model Aura's answer names. The list is kept for the account it was
+asked for (the connection's session, the Aura app's, the website sign-in's) and shown to no other. With the list the
+run box starts on the last pick, else on Aura's first model that plays here (Auto when listed); `serve --model` and
+`AUTOPILOT_MODEL` set what it starts on only while there is no list. With no list (an older Aura answers 404 and is
+not asked again; a 503 or any other failure is asked again after 5 minutes, and a list kept over it is shown at most
+30 minutes after Aura gave it) the run box lists the one model that plays through Aura, as before. With your own keys the order is: the run box's pick (the start frame's pair) >
 `serve --model` > the pair saved > `AUTOPILOT_AGENT` with `AUTOPILOT_MODEL` (or the provider's default), as before;
 the run box starts on the same order (`--model`, else the pair saved, else `AUTOPILOT_MODEL`). An agent is offered
 only with a key for its provider (Claude Code also on your own Claude Code sign-in, with no key). The run box never changes
