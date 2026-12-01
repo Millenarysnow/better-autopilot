@@ -158,10 +158,11 @@ def test_signing_out_forgets_the_sign_in_for_every_editor(monkeypatch, own_prefe
     link = Link()
     account.handle(link, {"type": "aura_sign_out"}, account.SignIn(link))
     assert aura_login.saved(aura.DEFAULT_URL) is None
-    assert link.frames("account")[-1] == {"type": "account", "mode": "aura", "signed_in": False, "email": None,
-                                          "bill": None, "out_of_credits": None,
-                                          "keys": {"decision": None, "llm": None},
-                                          "coding_agent": "opencode", "llm_provider": "anthropic", "share_data": True}
+    frame = dict(link.frames("account")[-1])
+    assert frame.pop("run_choices")["agents"]  # (the run box's agents and models: tests/test_run_choice.py)
+    assert frame == {"type": "account", "mode": "aura", "signed_in": False, "email": None, "bill": None,
+                     "out_of_credits": None, "keys": {"decision": None, "llm": None}, "coding_agent": "opencode",
+                     "llm_provider": "anthropic", "share_data": True}
 
 
 def test_the_period_s_bill_is_asked_of_aura_in_the_background_and_told_again(monkeypatch, own_preferences,
@@ -400,3 +401,43 @@ def test_a_plugin_without_files_saves_the_setup_through_the_agent_service(monkey
     account.handle(far, {"type": "save_setup", "access": "aura"}, None)
     assert far.frames("setup_saved")[0]["ok"] is False
     assert json.loads(own_preferences.read_text())["access"] == "own_keys"
+
+
+def test_a_plugin_s_account_frame_keeps_every_older_field_as_it_was(monkeypatch, own_preferences):
+    """The run box's choices (run_choices) are a field more on a plugin's account frame: an older plugin reads every
+    field it knew, the same as before, in every mode."""
+    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
+    monkeypatch.setattr(aura, "client_session", lambda *a, **k: (None, None))
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-123456789a91f")
+    for prefs in ({}, {"access": "own_keys", "share_data": False}, {"access": "aura"}):
+        own_preferences.write_text(json.dumps(prefs))
+        link = Link()
+        account.send_state(link)
+        sent = dict(link.frames("account")[-1])
+        assert set(sent.pop("run_choices")) == {"agents", "chosen"}
+        assert sent == account.state()  # (no link: the frame as it was before the run box)
+
+
+def test_a_start_frame_without_an_agent_or_model_plays_as_before(monkeypatch, own_preferences, tmp_path):
+    """Nothing remembered and no agent or model in the start frame: the setup's agent (AUTOPILOT_AGENT) and serve's
+    --model, as before."""
+    from autopilot import cli
+
+    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
+    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-123456789a91f")
+    monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path / "memory"))
+    monkeypatch.setattr(cli, "prepare", lambda link, *a, **k: ("Farm", object()))
+    monkeypatch.setattr(cli.runtime, "jev_client", lambda: None)
+    played = []
+
+    def select(name=None):
+        return types.SimpleNamespace(implement=lambda *a, model=None, **k: played.append((name, model)) or {
+            "outcome": "achieved", "summary": "", "evidence": []})
+
+    monkeypatch.setattr(cli.agents, "select", select)
+    link = Link()
+    link.hello, link.mode = {"project": "Farm", "share": False}, None
+    link.status = lambda text: None
+    for choice in ({}, None):  # (the serve loop's start frame, and every other caller of run_prompt)
+        assert cli.run_prompt(link, "Sell three crops", model="the-model-flag", choice=choice) == 0
+    assert played == [(None, "the-model-flag")] * 2

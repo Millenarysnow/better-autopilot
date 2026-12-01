@@ -7,7 +7,9 @@
                       keys, masked, and "llm_provider" whose LLM key "llm" is ("anthropic" or "openai"). With Aura,
                       "bill" is what Aura billed for Autopilot this billing period ({"usd", "runs", "from", "to"}, or
                       null until Aura says), and "out_of_credits" Aura's words when the team has no credits left for a
-                      run ({"message", "url"}: where to add some, when Aura names it), else null
+                      run ({"message", "url"}: where to add some, when Aura names it), else null. "run_choices": the
+                      run box's agents and models and the pair it starts on (autopilot/run_choice.py), on every
+                      plugin's frame but Aura's own (a link whose mode is aura_verification)
     bill frame        {"type": "bill", "usd", "billed"}: what Aura billed a run, sent before its result
     aura_sign_in      the plugin asks for a sign-in on Aura's website: the browser opens (autopilot/aura_login.py), and
                       the plugin is told "waiting" (with the page's url), then "signed_in" or "error". With
@@ -21,8 +23,11 @@
                       plugins save them; answered {"type": "setup_saved", "ok", "message"?}, then the account frame.
                       Only from this machine. Saved credentials and access mode apply before the next run;
                       saving and reporting them never changes an active run's environment
-    save_preferences  {"type": "save_preferences", "share": bool}: explicitly change the saved sharing preference
-                      from a local editor; answered {"type": "preferences_saved", "ok", "message"?}, then account
+    save_preferences  {"type": "save_preferences", "share"?: bool, "run_choice"?: {"agent", "model"}}: explicitly
+                      change the saved sharing preference, or the run box's agent and model (one of the account
+                      frame's "run_choices", remembered for the machine: autopilot/run_choice.py), from a local editor;
+                      at least one of the two, and nothing is saved when either is refused. Answered
+                      {"type": "preferences_saved", "ok", "message"?}, then account
 
 The plugin never holds Aura's tokens: the sign-in is this agent service's, kept for the computer
 (Autopilot/aura-session.json), so every editor's Autopilot and every `autopilot serve` use it.
@@ -282,8 +287,16 @@ def llm_keys(provider):
     return opencode.PROVIDER_KEYS.get(provider) or (provider.upper().replace("-", "_") + "_API_KEY",)
 
 
-def state():
-    """The account frame."""
+def through_aura(access=None):
+    """Whether runs go through Aura, as the account frame says (access: preferences.json's, read when not given)."""
+    access = preferences().get("access") if access is None else access
+    return bool(_fixed or (aura.enabled() and not _from_preferences) or access == "aura")
+
+
+def state(link=None):
+    """The account frame; for a plugin's link, with the run box's choices when it is offered them."""
+    from . import run_choice
+
     prefs = preferences()
     access = prefs.get("access")
     saved = user_settings()  # (the next run's keys: the setup's, else the environment's)
@@ -295,20 +308,22 @@ def state():
              "share_data": prefs.get("share_data") is not False}
     # A kept sign-in is told whatever the mode: the plugin's first-run setup signs in before it records the choice
     kept = aura_login.saved(server())
-    if _fixed or (aura.enabled() and not _from_preferences) or access == "aura":
+    if through_aura(access):
         signed_in = bool(kept) or aura.app_running()
         frame.update(mode="aura", signed_in=signed_in, email=(kept or {}).get("email"),
                      bill=bill() if signed_in else None, out_of_credits=out_of_credits() if signed_in else None)
     else:
         mode = "own_keys" if access == "own_keys" or any(frame["keys"].values()) else "none"
         frame.update(mode=mode, signed_in=bool(kept), email=(kept or {}).get("email"))
+    if run_choice.offered(link):
+        frame["run_choices"] = run_choice.frame(run_choice.slot(frame["mode"] == "aura"))
     return frame
 
 
 def send_state(link):
     """Send the account frame; with Aura, the period's bill and whether the team has credits are asked for in the
     background when stale, and the frame sent again once Aura says (the serve loop never waits on Aura)."""
-    frame = state()
+    frame = state(link)
     try:
         link.send(frame)
     except Exception:
@@ -341,7 +356,7 @@ def _refresh_bill(link):
                 _bill["asking"] = False
         if changed:
             try:
-                link.send(state())
+                link.send(state(link))
             except Exception:
                 pass
 
@@ -483,6 +498,30 @@ def save_setup(frame):
     return True, None
 
 
+def save_preferences(link, frame):
+    """Save what a plugin's save_preferences sends (above): sharing and the run box's choice, both or neither.
+    Returns (ok, why not)."""
+    from . import run_choice
+
+    changes = {}
+    if "share" in frame or "run_choice" not in frame:
+        if not isinstance(frame.get("share"), bool):
+            return False, "share must be a boolean"
+        changes["share_data"] = frame["share"]
+    if "run_choice" in frame:
+        if not run_choice.offered(link):
+            return False, "the run's agent and model are picked in Aura here"
+        chosen, why = run_choice.to_save(frame["run_choice"], run_choice.slot(through_aura()))
+        if why:
+            return False, why
+        changes.update(chosen)
+    try:
+        _save_preferences(changes)
+    except OSError as e:
+        return False, f"couldn't write the settings: {e}"
+    return True, None
+
+
 def handle(link, frame, sign_in):
     """A plugin frame about the account; returns whether it was one."""
     kind = frame.get("type")
@@ -492,14 +531,7 @@ def handle(link, frame, sign_in):
         if getattr(link, "loopback", None) is not True:
             ok, why = False, "the setup is saved only for an editor on this computer"
         elif kind == "save_preferences":
-            if not isinstance(frame.get("share"), bool):
-                ok, why = False, "share must be a boolean"
-            else:
-                try:
-                    _save_preferences({"share_data": frame["share"]})
-                    ok, why = True, None
-                except OSError as e:
-                    ok, why = False, f"couldn't write the settings: {e}"
+            ok, why = save_preferences(link, frame)
         else:
             ok, why = save_setup(frame)
         if ok and isinstance(frame.get("share"), bool) and getattr(link, "hello", None) is not None:

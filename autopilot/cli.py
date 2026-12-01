@@ -57,6 +57,7 @@ from . import (
     engines,
     memory,
     processes,
+    run_choice,
     runtime,
     telemetry,
     training,
@@ -840,7 +841,7 @@ LAST_REPORT = {}  # the report of the run run_prompt finished last (`play --even
 def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sent=None, steering=None, kind=None,
                play_minutes=None, trace=None, desk=None, level=None, aura_model=None, disable_premium_models=False,
                feed=None, explore_minutes=None, design_brief=None, thinking_level=None, keep_game_open=False,
-               restart_in_place=False, research=None):
+               restart_in_place=False, research=None, choice=None):
     """Research, write and run a harness for prompt; send the plugin the result and return the exit code.
 
     path: the project on this machine (--project); model: the language model; timeout: the agent's budget in
@@ -866,7 +867,9 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
     start_run's keep_game_open), unless the run was stopped; restart_in_place: the run's restarts reopen the level in
     the game playing, never stopping play (a run of several in one game); research: the start frame's run `research`
     (Aura's Research agent switch), whether the run has the background researcher (None: the plugin's choice, else
-    on: agents/researcher.enabled).
+    on: agents/researcher.enabled); choice: the start frame's run `agent` and `model` (the plugin's run box), which play
+    a run with the user's own keys when they can play here, else the pair the run box remembers, else as before
+    (autopilot/run_choice.py; None, for a run the tab didn't start: as before).
 
     The plugin is told the tokens the run uses as it goes (telemetry.RunTelemetry). When the run's data is shared
     (telemetry.sharing, and for a run through Aura the user's Aura account), it is kept whole in the run's
@@ -943,7 +946,10 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
             if desk is not None:
                 from .agents import external as agent
             else:
-                agent = agents.select(run.agent_name if run else None)
+                name = run.agent_name if run else None
+                if run is None:  # (with the user's own keys: the agent and model picked in the run box)
+                    name, model = run_choice.for_run(choice, model, link)
+                agent = agents.select(name)
             root = codexmod.project_dir(project)
             run_id = memory.new_run(root)  # (its own folder, even beside another service's run of this second)
             share = telemetry.sharing(getattr(link, "hello", None)) and (run is None or bool(run.training))
@@ -1672,6 +1678,7 @@ def cmd_serve(link, args):
     the user's own agent starts (`autopilot mcp`), one at a time with the tab's, or several at once when it asks
     (start_run's `parallel`) and the plugin plays games side by side (Lanes): each run plays a game of its own."""
     run = asked = link.hello.get("run")  # (a game started with a run on its command line)
+    run_choice.started_with(getattr(args, "model", None))  # (the model the run box starts on)
     send_memory_state(link)
     account.send_state(link)
     sign_in = account.SignIn(link)  # (the plugin's requests to sign in to Aura: autopilot/account.py)
@@ -1709,7 +1716,10 @@ def cmd_serve(link, args):
                            design_brief=str(run.get("design_brief") or "").strip() or None,
                            keep_game_open=bool(run.get("keep_game_open")) and lane is None,
                            restart_in_place=in_place,
-                           research=run.get("research") if isinstance(run.get("research"), bool) else None)
+                           research=run.get("research") if isinstance(run.get("research"), bool) else None,
+                           # (the run box's pair; none for the run on the game's command line: as before)
+                           choice=None if run is asked else {k: run[k] for k in ("agent", "model")
+                                                              if run.get(k) is not None})
         except Exception as e:
             print(f"The run failed: {type(e).__name__}: {e}")
             if desk is not None:
