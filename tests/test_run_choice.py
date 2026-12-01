@@ -181,8 +181,14 @@ def test_the_order_is_the_run_box_s_pick_then_the_model_flag_then_the_remembered
     cli.run_prompt(Link(), "Sell three crops", model="from-the-command-line",
                    choice={"agent": "claude", "model": OPUS})  # (the run box's pick wins over both)
     assert played[-1] == {"agent": "claude", "model": OPUS}
-    # AUTOPILOT_MODEL is where --model is unset, as before: it wins over the remembered pair too (the agent reads it)
+    # AUTOPILOT_MODEL (the environment's or autopilot.env's) is a default, not a model asked for by hand: the
+    # remembered pair still plays; with nothing remembered it plays as before (the agent reads it)
     monkeypatch.setenv("AUTOPILOT_MODEL", "from-the-environment")
+    cli.run_prompt(Link(), "Sell three crops", choice={})
+    assert played[-1] == {"agent": "opencode", "model": OPUS}
+    cli.run_prompt(Link(), "Sell three crops", model="from-the-command-line", choice={})  # (--model still wins)
+    assert played[-1] == {"agent": None, "model": "from-the-command-line"}
+    machine.prefs.write_text(json.dumps({"access": "own_keys"}))
     cli.run_prompt(Link(), "Sell three crops", choice={})
     assert played[-1] == {"agent": None, "model": None}
 
@@ -194,7 +200,13 @@ def test_the_run_box_starts_on_the_model_flag_before_the_remembered_pair(machine
     run_choice.started_with("from-the-command-line")
     assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": "from-the-command-line"}
     run_choice.started_with(None)
-    monkeypatch.setenv("AUTOPILOT_MODEL", "from-the-environment")
+    # AUTOPILOT_MODEL in autopilot.env: a pick saved right after it is what the run box starts on (no snap back)
+    machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001",
+                  ANTHROPIC_API_KEY="dummy-anthropic-0001", AUTOPILOT_MODEL="from-the-environment")
+    link = Link()
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "opencode", "model": OPUS}}, None)
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "opencode", "model": OPUS}
+    machine.prefs.write_text(json.dumps({"access": "own_keys"}))  # (nothing remembered: it starts on that model)
     assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": "from-the-environment"}
 
 

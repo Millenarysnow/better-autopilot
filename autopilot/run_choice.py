@@ -10,8 +10,8 @@ run box shows comes from here: the account frame and the runs only ask this modu
                   every project starts on it. The first-run setup's AUTOPILOT_AGENT in autopilot.env is left as it is
 
 A run the tab starts with the user's own keys plays the start frame's run "agent" and "model" when they can play here,
-else the pair remembered, else as before (AUTOPILOT_AGENT; serve's --model, else AUTOPILOT_MODEL). Through Aura, Aura
-names the agent and model, as before.
+else serve's --model (with AUTOPILOT_AGENT), else the pair remembered, else as before (AUTOPILOT_AGENT and
+AUTOPILOT_MODEL). Through Aura, Aura names the agent and model, as before.
 """
 
 import importlib.util
@@ -135,16 +135,16 @@ def remembered(which):
 
 
 def explicit_model(model=None):
-    """The model asked for by hand, which wins over the remembered pair (not over the run box's pick): `model` (serve's
-    --model, for a run), else serve's --model, else AUTOPILOT_MODEL (as before, the model wherever --model is unset)."""
-    from . import account
-
-    return (model or "").strip() or _cli_model or _setting(account.user_settings(), "AUTOPILOT_MODEL") or None
+    """The model asked for on the command line, which wins over the remembered pair (not over the run box's pick):
+    `model` (serve's --model, for a run), else serve's --model. AUTOPILOT_MODEL is not one: it stays the default, the
+    model a user who never picks plays as before and the run box starts on while nothing is remembered."""
+    return (model or "").strip() or _cli_model or None
 
 
 def frame(which):
     """The account frame's run_choices for the remembered pair `which`: it starts on the run box's last pick, unless
-    a model is asked for by hand (explicit_model): then on that, with the setup's agent."""
+    a model is asked for on the command line (explicit_model): then on that, with the setup's agent; with nothing
+    remembered, on the setup's agent and its first model (serve's --model, else AUTOPILOT_MODEL, else the default)."""
     listed = choices(which)
     pair = remembered(which)
     if pair is not None and not explicit_model() and check(pair, listed) is None:
@@ -175,7 +175,7 @@ def to_save(pair, which):
 def for_run(choice, model, link=None):
     """(agent, model) a run with the user's own keys plays: the start frame's pair (`choice`, its run's "agent" and
     "model"; the agent's first model when it names none) when it can play here, else (None, model) when a model is
-    asked for by hand (serve's --model, AUTOPILOT_MODEL), else the pair remembered, else (None, model): the setup's
+    asked for on the command line (serve's --model), else the pair remembered, else (None, model): the setup's
     agent (AUTOPILOT_AGENT) and serve's --model, as before. choice None (not a run the
     tab started) or Aura's own plugin: as before. A pair that can't play is said on the link."""
     if choice is None or not offered(link):
@@ -187,7 +187,7 @@ def for_run(choice, model, link=None):
     if agent:
         first = next((a["models"][0]["id"] for a in listed if a["id"] == agent), None)
         tried.append(("The run's", {"agent": agent, "model": choice.get("model") or first}))
-    # (the order: the run box's pick, then a model asked for by hand, then the remembered pair)
+    # (the order: the run box's pick, then serve's --model, then the remembered pair, then AUTOPILOT_MODEL)
     if remembered(OWN_KEYS) is not None and not explicit_model(model):
         tried.append(("The run box's", remembered(OWN_KEYS)))
     for whose, pair in tried:
