@@ -171,14 +171,31 @@ def test_a_start_frames_agent_and_model_play_the_run(machine, played):
     assert played[-1] == {"agent": "codex", "model": GPT}
 
 
-def test_with_no_pair_in_the_start_frame_the_remembered_one_plays(machine, played):
+def test_the_order_is_the_run_box_s_pick_then_the_model_flag_then_the_remembered_pair(machine, played, monkeypatch):
     machine.prefs.write_text(json.dumps({"access": "own_keys", "run_choice": {"own_keys": {"agent": "opencode",
                                                                                            "model": OPUS}}}))
-    cli.run_prompt(Link(), "Sell three crops", model="from-the-command-line", choice={})
-    assert played == [{"agent": "opencode", "model": OPUS}]
-    # The start frame's pair wins over the remembered one
-    cli.run_prompt(Link(), "Sell three crops", choice={"agent": "claude", "model": OPUS})
+    cli.run_prompt(Link(), "Sell three crops", choice={})  # (no --model: the remembered pair)
+    assert played[-1] == {"agent": "opencode", "model": OPUS}
+    cli.run_prompt(Link(), "Sell three crops", model="from-the-command-line", choice={})  # (--model, no pair)
+    assert played[-1] == {"agent": None, "model": "from-the-command-line"}
+    cli.run_prompt(Link(), "Sell three crops", model="from-the-command-line",
+                   choice={"agent": "claude", "model": OPUS})  # (the run box's pick wins over both)
     assert played[-1] == {"agent": "claude", "model": OPUS}
+    # AUTOPILOT_MODEL is where --model is unset, as before: it wins over the remembered pair too (the agent reads it)
+    monkeypatch.setenv("AUTOPILOT_MODEL", "from-the-environment")
+    cli.run_prompt(Link(), "Sell three crops", choice={})
+    assert played[-1] == {"agent": None, "model": None}
+
+
+def test_the_run_box_starts_on_the_model_flag_before_the_remembered_pair(machine, monkeypatch):
+    machine.prefs.write_text(json.dumps({"access": "own_keys", "run_choice": {"own_keys": {"agent": "opencode",
+                                                                                           "model": OPUS}}}))
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "opencode", "model": OPUS}
+    run_choice.started_with("from-the-command-line")
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": "from-the-command-line"}
+    run_choice.started_with(None)
+    monkeypatch.setenv("AUTOPILOT_MODEL", "from-the-environment")
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": "from-the-environment"}
 
 
 def test_a_pair_that_cant_play_here_falls_back_to_today_s_rule_and_says_why(machine, played):
@@ -186,8 +203,9 @@ def test_a_pair_that_cant_play_here_falls_back_to_today_s_rule_and_says_why(mach
                                                                                            "model": OPUS}}}))
     machine.ready(claude=False)  # (the claude extra went since it was picked)
     link = Link()
-    cli.run_prompt(link, "Sell three crops", model="from-the-command-line", choice={})
-    assert played == [{"agent": None, "model": "from-the-command-line"}]
+    cli.run_prompt(link, "Sell three crops", choice={})
+    assert played == [{"agent": None, "model": None}]
+    assert any("can't play" in f["text"] for f in link.frames("status")), link.sent
     link = Link()
     cli.run_prompt(link, "Sell three crops", model="from-the-command-line",
                    choice={"agent": "opencode", "model": "claude-nope"})
@@ -299,25 +317,32 @@ def test_through_aura_the_list_is_the_one_model_that_plays(machine, monkeypatch)
                                                                             "label": "gpt-6.2-test"}]
 
 
-def test_with_no_key_for_the_provider_no_agent_is_offered(machine, monkeypatch):
+def test_with_no_key_only_claude_code_on_its_own_sign_in_is_offered(machine, monkeypatch):
+    """With no Anthropic key Claude Code plays on the user's own Claude Code sign-in, as a run does today: offered
+    when Claude Code can run here (claude_ready); every other agent needs a key."""
     machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001")  # (no Anthropic key)
     frame = account.state(Link())
-    assert frame["mode"] == "own_keys" and frame["run_choices"] == {"agents": [], "chosen": None}
+    assert frame["mode"] == "own_keys" and frame["run_choices"] == {
+        "agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": OPUS, "label": "Claude Opus 5.5"}]}],
+        "chosen": {"agent": "claude", "model": OPUS}}
+    machine.ready(claude=False)
+    assert account.state(Link())["run_choices"] == {"agents": [], "chosen": None}
     link = Link()
     account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": OPUS}}, None)
     assert link.frames("preferences_saved")[0]["ok"] is False
     monkeypatch.setenv("ANTHROPIC_API_KEY", "dummy-anthropic-0002")  # (the environment's key counts too)
+    machine.ready(claude=True)
     assert ids(account.state(Link())) == ["opencode", "claude"]
 
 
 def test_a_key_removed_after_a_pick_falls_back_with_one_status_line(machine, played):
     link = Link()
-    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": OPUS}}, None)
+    account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "opencode", "model": OPUS}}, None)
     assert link.frames("preferences_saved")[0]["ok"] is True
     machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001")  # (the Anthropic key went)
     link = Link()
-    cli.run_prompt(link, "Sell three crops", model="from-the-command-line", choice={})
-    assert played == [{"agent": None, "model": "from-the-command-line"}]
+    cli.run_prompt(link, "Sell three crops", choice={})
+    assert played == [{"agent": None, "model": None}]
     said = [f["text"] for f in link.frames("status") if "can't play" in f["text"]]
     assert len(said) == 1, link.sent
 

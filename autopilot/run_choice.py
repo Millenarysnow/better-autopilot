@@ -65,11 +65,15 @@ def models(agent, provider, saved=None):
 
 
 def _has_key(agent, provider, saved):
-    """Whether `agent` has a key for `provider`, saved (autopilot.env) or in the environment: the provider's, and for
-    Codex its own CODEX_API_KEY too (agents/codex.py api_key). Claude Code with the user's own Claude Code sign-in and
-    no key is not offered: this is the one place to change if it should be."""
+    """Whether `agent` has what it plays with: a key for `provider`, saved (autopilot.env) or in the environment, and
+    for Codex its own CODEX_API_KEY too (agents/codex.py api_key). Claude Code needs none: with no Anthropic key it
+    plays on the user's own Claude Code sign-in (agents/claude_code.py _env keeps the user's Claude Code config then),
+    so it is offered whenever it can run here (_can_play: claude_ready, the run's own import of the Claude Agent SDK);
+    the sign-in itself is not checked, as a run doesn't check it either."""
     from . import account
 
+    if agent == "claude":
+        return True
     names = tuple(account.llm_keys(provider)) + (("CODEX_API_KEY",) if agent == "codex" else ())
     return any(_setting(saved, name) for name in names)
 
@@ -130,11 +134,20 @@ def remembered(which):
     return pair if isinstance(pair, dict) else None
 
 
+def explicit_model(model=None):
+    """The model asked for by hand, which wins over the remembered pair (not over the run box's pick): `model` (serve's
+    --model, for a run), else serve's --model, else AUTOPILOT_MODEL (as before, the model wherever --model is unset)."""
+    from . import account
+
+    return (model or "").strip() or _cli_model or _setting(account.user_settings(), "AUTOPILOT_MODEL") or None
+
+
 def frame(which):
-    """The account frame's run_choices for the remembered pair `which`."""
+    """The account frame's run_choices for the remembered pair `which`: it starts on the run box's last pick, unless
+    a model is asked for by hand (explicit_model): then on that, with the setup's agent."""
     listed = choices(which)
     pair = remembered(which)
-    if pair is not None and check(pair, listed) is None:
+    if pair is not None and not explicit_model() and check(pair, listed) is None:
         return {"agents": listed, "chosen": {"agent": pair["agent"], "model": pair["model"]}}
     if not listed:
         return {"agents": listed, "chosen": None}
@@ -161,8 +174,9 @@ def to_save(pair, which):
 
 def for_run(choice, model, link=None):
     """(agent, model) a run with the user's own keys plays: the start frame's pair (`choice`, its run's "agent" and
-    "model"; the agent's first model when it names none) when it can play here, else the pair remembered, else
-    (None, model): the setup's agent (AUTOPILOT_AGENT) and serve's --model, as before. choice None (not a run the
+    "model"; the agent's first model when it names none) when it can play here, else (None, model) when a model is
+    asked for by hand (serve's --model, AUTOPILOT_MODEL), else the pair remembered, else (None, model): the setup's
+    agent (AUTOPILOT_AGENT) and serve's --model, as before. choice None (not a run the
     tab started) or Aura's own plugin: as before. A pair that can't play is said on the link."""
     if choice is None or not offered(link):
         return None, model
@@ -173,8 +187,8 @@ def for_run(choice, model, link=None):
     if agent:
         first = next((a["models"][0]["id"] for a in listed if a["id"] == agent), None)
         tried.append(("The run's", {"agent": agent, "model": choice.get("model") or first}))
-    # (a remembered pair wins over serve's --model and AUTOPILOT_MODEL too)
-    if remembered(OWN_KEYS) is not None:
+    # (the order: the run box's pick, then a model asked for by hand, then the remembered pair)
+    if remembered(OWN_KEYS) is not None and not explicit_model(model):
         tried.append(("The run box's", remembered(OWN_KEYS)))
     for whose, pair in tried:
         why = check(pair, listed)

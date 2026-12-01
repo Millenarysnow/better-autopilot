@@ -419,7 +419,9 @@ def test_a_plugin_s_account_frame_keeps_every_older_field_as_it_was(monkeypatch,
     opus = {"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}
     none = {"type": "account", "keys": {"decision": None, "llm": None}, "coding_agent": "opencode",
             "llm_provider": "anthropic", "share_data": True, "mode": "none", "signed_in": False, "email": None,
-            "run_choices": {"agents": [], "chosen": None}}  # (no key yet: nothing can play)
+            # (no key yet: Claude Code alone, on the user's own Claude Code sign-in)
+            "run_choices": {"agents": [{"id": "claude", "label": "Claude Code", "models": [opus]}],
+                            "chosen": {"agent": "claude", "model": "claude-opus-5-5"}}}
     own = {"type": "account", "keys": {"decision": "••••a91f", "llm": "••••0001"}, "coding_agent": "opencode",
            "llm_provider": "anthropic", "share_data": False, "mode": "own_keys", "signed_in": False, "email": None,
            "run_choices": {"agents": [{"id": "opencode", "label": "OpenCode", "models": [opus]},
