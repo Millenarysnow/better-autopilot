@@ -740,6 +740,7 @@ def start_aura_run(link, kind, project, path=None, trace=None, model=None, disab
         aura_login.forget(aura.api_url())  # (a kept session Aura no longer takes)
         try:
             session = aura_login.sign_in(aura.api_url(), say=lambda text: link.status(text))
+            account.forget_models()  # (maybe another account: its own model list is asked for)
         except aura_login.SignInError as s:
             raise aura.Refused(401, f"{s} Sign in to Aura, then start the run again.", "UNAUTHENTICATED") from None
         try:
@@ -915,12 +916,15 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
             # with what plays)
             picked = run_choice.for_aura(choice, link)
             # (a kind not known yet is told to Aura as a goal: Aura bills every kind the same)
+            # (a pick asks for its key alone: the chat's thinking level and Disable Premium Models go with the chat's
+            # model only)
             run = start_aura_run(link, kind or "goal", (link.hello or {}).get("project") or "game", path,
-                                 trace=trace, model=picked or aura_model, disable_premium_models=disable_premium_models,
-                                 thinking_level=thinking_level,
+                                 trace=trace, model=picked or aura_model,
+                                 disable_premium_models=disable_premium_models and not picked,
+                                 thinking_level=None if picked else thinking_level,
                                  client=(desk.client or "mcp") if desk is not None else None)
             account.note_credits(None)  # (Aura started it: the team has credits)
-            said = run_choice.aura_said(choice, picked, getattr(run, "agent", None))
+            said = run_choice.aura_said(choice, picked, run)
             if said:
                 link.status(said)
     except aura.Refused as e:

@@ -592,12 +592,14 @@ def test_aura_s_bundled_plugin_triggers_no_fetch(signed_in):
     assert len(frames) == 1 and "run_choices" not in frames[0] and signed_in.asked == []
 
 
-def aura_with_list(signed_in):
-    account.send_state(Link())
+def aura_with_list(signed_in, link=None):
+    """Aura's list asked for the account `link` is on (its own session, or the machine's)."""
+    link = link or Link()
+    account.send_state(link)
     deadline = time.time() + 5
-    while account.aura_models() is None and time.time() < deadline:
+    while account.aura_models(link) is None and time.time() < deadline:
         time.sleep(0.02)
-    assert account.aura_models() is not None
+    assert account.aura_models(link) is not None
 
 
 def test_a_listed_pick_is_saved_and_one_aura_can_t_play_here_is_refused_with_why(signed_in):
@@ -654,9 +656,9 @@ def started_aura(agent=None):
 def test_a_listed_pick_is_asked_of_aura_and_aura_s_answer_is_what_plays(signed_in, monkeypatch, played):
     fake = started_aura({"name": "codex", "provider": "openai", "model": "gpt-6.1-sol"})
     monkeypatch.setattr(cli.aura.requests, "Session", fake)
-    aura_with_list(signed_in)
     link = Link()
     link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
     cli.run_prompt(link, "Sell three crops", choice={"agent": "codex", "model": "gpt-6.1-sol"})
     assert fake.calls[0][1]["model"] == "gpt-6.1-sol" and played[-1]["agent"] == "codex"
     assert not [f for f in link.frames("status") if "Aura plays" in f["text"]]  # (what was picked plays)
@@ -685,9 +687,9 @@ def test_a_listed_pick_is_asked_of_aura_and_aura_s_answer_is_what_plays(signed_i
 def test_a_pick_aura_can_t_play_here_asks_aura_for_no_model_and_says_why(signed_in, monkeypatch, played, pick, why):
     fake = started_aura()
     monkeypatch.setattr(cli.aura.requests, "Session", fake)
-    aura_with_list(signed_in)
     link = Link()
     link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
     cli.run_prompt(link, "Sell three crops", choice=pick)
     assert "model" not in fake.calls[0][1]  # (as the base: Autopilot's own model)
     said = [f["text"] for f in link.frames("status") if "can't play" in f["text"]]
@@ -760,3 +762,259 @@ def test_the_route_s_answer_is_read_with_care():
         {"key": "gemini-9", "agents": "opencode", "playable": "yes"}]})
     assert kept == [{"key": "opus-5.5", "label": "Opus", "agents": ["claude"], "playable": True},
                     {"key": "gemini-9", "label": "gemini-9", "agents": [], "playable": False}]
+
+
+# -- one account's list is never shown to another (and the other fix-round cases) --------------------------------------
+
+USER2_LIST = {"models": [{"key": "team-two-model", "displayName": "Team Two Only", "agents": ["claude"],
+                          "playable": True}]}
+
+
+def keys_shown(link=None):
+    return [m["id"] for m in account.state(link or Link())["run_choices"].get("models", [])]
+
+
+def sign_in_as(token, email=None):
+    from autopilot import aura_login
+
+    aura_login.save(SERVER, {"access_token": token, "refresh_token": f"r-{token}", "expires_at": time.time() + 3600,
+                             **({"email": email} if email else {})})
+
+
+def wait_until(check, seconds=5):
+    deadline = time.time() + seconds
+    while not check() and time.time() < deadline:
+        time.sleep(0.02)
+    return check()
+
+
+def test_a_list_asked_for_one_account_is_never_shown_to_the_next(signed_in, monkeypatch):
+    """User 1's fetch is in flight; user 1 signs out and user 2 signs in before it answers: user 1's answer is
+    dropped when it lands, and user 2 is asked for theirs."""
+    from autopilot import aura_login
+
+    gate, started, answered = threading.Event(), threading.Event(), []
+
+    def fetch(link=None, http=None):
+        token = aura_login.access_token(SERVER)
+        answered.append(token)
+        started.set()
+        if token == "user1":
+            gate.wait(5)
+            return "ok", run_choice.aura_list(AURA_LIST)
+        return "ok", run_choice.aura_list(USER2_LIST)
+
+    monkeypatch.setattr(account, "fetch_models", fetch)
+    monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)
+    sign_in_as("user1", "one@x")
+    link = Link()
+    account.send_state(link)  # (user 1's fetch starts and waits)
+    assert started.wait(2)
+    account.SignIn(link).sign_out()
+    sign_in_as("user2", "two@x")
+    account.forget_models()  # (what a sign-in does)
+    account.send_state(link)  # (user 2's frame, while user 1's fetch is still out)
+    assert "opus-5.5" not in keys_shown(link)
+    gate.set()
+    assert wait_until(lambda: keys_shown(link) == ["team-two-model"]), keys_shown(link)
+    assert answered == ["user1", "user2"]
+    assert account.state(link)["email"] == "two@x"
+
+
+def test_a_sign_out_while_asking_shows_no_list(signed_in, monkeypatch):
+    gate = threading.Event()
+    monkeypatch.setattr(account, "fetch_models",
+                        lambda link=None, http=None: gate.wait(5) and ("ok", run_choice.aura_list(AURA_LIST)))
+    monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)
+    link = Link()
+    account.send_state(link)
+    account.SignIn(link).sign_out()
+    gate.set()
+    time.sleep(0.3)
+    assert account.aura_models(link) is None and "models" not in account.state(link)["run_choices"]
+
+
+@pytest.mark.parametrize("change", ["plugin_sign_in", "sign_out", "aura_app", "autopilot_login", "run_sign_in",
+                                    "connection", "server"])
+def test_every_account_change_hides_the_last_account_s_list(signed_in, monkeypatch, tmp_path, change):
+    """Each way the session can change: the plugin's sign-in and sign-out (account.SignIn), the Aura app switching
+    account (its session comes first), `autopilot login` in a terminal (the kept session changes on disk), the run
+    start's own sign-in (cli.start_aura_run), another connection's own session, another Aura server."""
+    from autopilot import aura_login
+
+    sign_in_as("user1", "one@x")
+    aura_with_list(signed_in)
+    signed_in.answer = ("ok", run_choice.aura_list(USER2_LIST))
+    link = Link()
+    assert "opus-5.5" in keys_shown(link)
+    if change == "plugin_sign_in":
+        monkeypatch.setattr(aura_login, "sign_in", lambda *a, **k: sign_in_as("user2", "two@x") or {"email": "two@x"})
+        signer = account.SignIn(link)
+        signer.start()
+        signer.thread.join(5)
+    elif change == "sign_out":
+        monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)
+        account.SignIn(link).sign_out()
+    elif change == "aura_app":
+        monkeypatch.setattr(aura, "client_session", lambda *a, **k: ("http://127.0.0.1:41200", "app-user2"))
+    elif change == "autopilot_login":
+        sign_in_as("user2", "two@x")  # (another process wrote the kept session)
+    elif change == "run_sign_in":
+        refused = types.SimpleNamespace(status_code=401, json=lambda: {"error": "no"}, text="")
+
+        class FakeAura:
+            def post(self, url, json=None, headers=None, timeout=None):
+                if headers["Authorization"] != "Bearer user2":
+                    return refused
+                body = {"run_id": "r_1", "token": "grt1.t", "expires_at": "", "finish": f"{SERVER}/f",
+                        "relay": {"anthropic": f"{SERVER}/a", "typesafe": f"{SERVER}/t"}}
+                return types.SimpleNamespace(status_code=200, json=lambda: body, text="")
+
+        monkeypatch.setattr(cli.aura.requests, "Session", FakeAura)
+        monkeypatch.setattr(aura_login, "sign_in", lambda *a, **k: sign_in_as("user2", "two@x") or {
+            "access_token": "user2", "email": "two@x"})
+        monkeypatch.setattr(cli, "remember_project", lambda *a, **k: None)
+        monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path / "memory"))
+        run = cli.start_aura_run(link, "goal", "Farm")
+        run.finish()
+        assert account._models["value"] is None  # (forgotten by the run's sign-in itself)
+    elif change == "connection":
+        link = Link()
+        link.auth_token = "another-session"
+    elif change == "server":
+        monkeypatch.setenv("AUTOPILOT_AURA_URL", "https://other.aura.test/")
+        aura_login.save("https://other.aura.test", {"access_token": "o", "refresh_token": "r", "expires_at":
+                                                    time.time() + 3600})
+    # (no list, or the new account's own once it is asked for: never the last account's)
+    assert [m["key"] for m in account.aura_models(link) or []] in ([], ["team-two-model"])
+    assert "opus-5.5" not in keys_shown(link)
+
+
+def test_a_kept_list_ends_after_a_while_and_with_a_refusal(signed_in, capsys):
+    aura_with_list(signed_in)
+    link = Link()
+    signed_in.answer = ("later", "HTTP 503")
+    signed_in.now[0] += account.MODELS_SECONDS + 1
+    account.send_state(link)
+    accounts_after(link, 2, seconds=0.5)
+    assert "opus-5.5" in keys_shown(link)  # (a busy moment keeps the last list)
+    signed_in.now[0] += account.MODELS_KEEP_SECONDS  # (but not for ever)
+    assert "models" not in account.state(link)["run_choices"]
+    signed_in.now[0] = 1000.0  # (a fresh list, then Aura refuses the session: it goes at once)
+    signed_in.answer = ("ok", run_choice.aura_list(AURA_LIST))
+    account.forget_models()
+    aura_with_list(signed_in)
+    signed_in.answer = ("refused", "Aura took no session (HTTP 401)")
+    signed_in.now[0] += account.MODELS_SECONDS + 1
+    account.send_state(link)
+    assert wait_until(lambda: account.aura_models(link) is None)
+
+
+def test_an_unexpected_error_in_the_fetch_is_one_line_and_waits_like_a_503(signed_in, monkeypatch, capsys):
+    def fetch(link=None, http=None):
+        signed_in.asked.append(link)
+        raise OSError("boom")
+
+    monkeypatch.setattr(account, "fetch_models", fetch)
+    link = Link()
+    for _ in range(5):
+        account.send_state(link)
+        time.sleep(0.1)
+    assert len(signed_in.asked) == 1
+    said = [line for line in capsys.readouterr().out.splitlines() if "model list" in line]
+    assert len(said) == 1 and "OSError" in said[0], said
+
+
+def test_a_server_without_the_route_stays_off_after_a_sign_in(signed_in):
+    signed_in.answer = ("missing", "HTTP 404")
+    account.send_state(Link())
+    assert wait_until(lambda: len(signed_in.asked) == 1)
+    time.sleep(0.2)
+    account.forget_models()
+    account.send_state(Link())
+    time.sleep(0.3)
+    assert len(signed_in.asked) == 1
+
+
+def test_aura_s_list_is_cut_to_its_first_200_models():
+    listed = run_choice.aura_list({"models": [{"key": f"m{i}", "agents": ["claude"], "playable": True}
+                                              for i in range(250)]})
+    assert len(listed) == run_choice.MAX_LISTED == 200 and listed[-1]["key"] == "m199"
+
+
+def test_the_free_allowance_is_said_also_when_it_plays_the_picked_agent(signed_in, monkeypatch, played):
+    fake = started_aura({"name": "claude", "provider": "anthropic", "model": "claude-haiku-5", "required": True})
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    signed_in.answer = ("ok", run_choice.aura_list(AURA_LIST))
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5"})
+    said = [f["text"] for f in link.frames("status") if "Aura plays" in f["text"]]
+    assert len(said) == 1 and "free allowance" in said[0], link.sent
+
+
+def ran_through_aura(signed_in, monkeypatch, played, choice, agent=None, with_list=True, **run):
+    """A run through a fake Aura from a link with its own session, Aura's list asked for that session first (unless
+    with_list is false): what it posted to start the run, and its status lines."""
+    fake = started_aura(agent)
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    link = Link()
+    link.auth_token = "aura-session"
+    if with_list:
+        aura_with_list(signed_in, link)
+    cli.run_prompt(link, "Sell three crops", choice=choice, **run)
+    return fake.calls[0][1], [f["text"] for f in link.frames("status")]
+
+
+def test_a_pick_asks_aura_for_its_key_and_nothing_else(signed_in, monkeypatch, played):
+    """The chat's thinking level and Disable Premium Models are sent with the chat's model, not with a pick."""
+    aura_with_list(signed_in)
+    signed_in.answer = ("ok", run_choice.aura_list(AURA_LIST))
+    body, _ = ran_through_aura(signed_in, monkeypatch, played, {"agent": "claude", "model": "opus-5.5"},
+                               thinking_level="max", disable_premium_models=True)
+    assert body == {"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm", "model": "opus-5.5"}
+
+
+def test_an_agent_with_no_model_asks_aura_for_none_as_before(signed_in, monkeypatch, played):
+    aura_with_list(signed_in)
+    body, said = ran_through_aura(signed_in, monkeypatch, played, {"agent": "claude"})
+    assert "model" not in body and not [s for s in said if "can't" in s or "Aura plays" in s]
+
+
+def test_the_one_item_pair_plays_silently_whether_the_list_is_there_or_not(signed_in, monkeypatch, played):
+    aura_with_list(signed_in)
+    body, said = ran_through_aura(signed_in, monkeypatch, played, ONE_ITEM["chosen"])
+    assert "model" not in body and not [s for s in said if "can't" in s or "Aura plays" in s], said
+
+
+def test_a_listed_pick_with_no_list_here_says_autopilot_s_own_model_plays(signed_in, monkeypatch, played):
+    signed_in.answer = ("later", "HTTP 503")
+    body, said = ran_through_aura(signed_in, monkeypatch, played, {"agent": "opencode", "model": "deepseek-v4-pro"},
+                                  with_list=False)
+    assert "model" not in body
+    told = [s for s in said if "Autopilot's own model" in s]
+    assert len(told) == 1, said
+
+
+def test_a_refused_pick_says_what_plays_instead(signed_in, monkeypatch, played):
+    aura_with_list(signed_in)
+    _, said = ran_through_aura(signed_in, monkeypatch, played, {"agent": "opencode", "model": "grok-9"})
+    told = [s for s in said if "can't play" in s]
+    assert len(told) == 1 and "Autopilot's own model" in told[0], said
+
+
+def test_aura_s_own_plugin_never_asks_aura_for_a_pick(signed_in):
+    aura_with_list(signed_in)
+    link = Link(mode=aura.AURA_VERIFICATION)
+    assert run_choice.for_aura({"agent": "claude", "model": "opus-5.5"}, link) is None
+
+
+def test_without_bun_one_line_says_what_plays(signed_in, monkeypatch, played):
+    """Aura names OpenCode for Auto, and there is no Bun: aura.playable says Claude plays instead; no second line."""
+    aura_with_list(signed_in)
+    signed_in.machine.ready(opencode=False)
+    _, said = ran_through_aura(signed_in, monkeypatch, played, {"agent": "claude", "model": "auto"},
+                               agent={"name": "opencode", "provider": "openrouter", "model": "deepseek/deepseek-v4"})
+    assert len([s for s in said if "instead" in s or "Aura plays" in s]) == 1, said
+

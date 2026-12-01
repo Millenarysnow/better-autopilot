@@ -156,11 +156,12 @@ def _why_not(model):
     return "needs Bun, which isn't installed on this machine"
 
 
-def aura_view():
-    """The frame's "models" for Aura's list as last asked (account.aura_models), None when Aura gave none."""
+def _aura_view(link=None):
+    """The frame's "models" for Aura's list as last asked for the account `link` is on (account.aura_models), None
+    when Aura gave none."""
     from . import account
 
-    listed = account.aura_models()
+    listed = account.aura_models(link)
     if not listed:
         return None
     view = []
@@ -185,16 +186,39 @@ def _by_agent(view):
     return [{"id": name, "label": AGENT_LABELS.get(name, name), "models": listed} for name, listed in found.items()]
 
 
-def choices(which):
-    """The run box's agents, each with its models, for the remembered pair `which` (slot())."""
+def aura_menu(link=None):
+    """With Aura's list for the account `link` is on: the run box's {"agents", "models", "chosen"} through Aura, else
+    None. What the run box lists first and starts on is decided here alone: Aura's list in Aura's order, starting on
+    the last pick when it is still offered, else on the first model that can play here (Auto when listed), as Aura's
+    chat starts."""
+    view = _aura_view(link)
+    if view is None:
+        return None
+    listed, pair = _by_agent(view), remembered(AURA)
+    if pair is None or check(pair, listed, view) is not None:
+        first = next((m for m in view if m["playable"]), None)
+        pair = {"agent": first["agents"][0], "model": first["id"]} if first else None
+    return {"agents": listed, "models": view,
+            "chosen": {"agent": pair["agent"], "model": pair["model"]} if pair else None}
+
+
+def _own_item(saved=None):
+    """Through Aura with no list: the one pair offered, Claude Code on the one model that plays whatever is picked
+    (serve's --model, else AUTOPILOT_MODEL, else Autopilot's own)."""
+    return {"id": "claude", "label": AGENT_LABELS["claude"], "models": models("claude", "anthropic", saved)[:1]}
+
+
+def choices(which, link=None):
+    """The run box's agents, each with its models, for the remembered pair `which` (slot()); through Aura, for the
+    account `link` is on."""
     from . import account
 
     saved = account.user_settings()
-    if which == AURA and (view := aura_view()) is not None:  # (Aura's list)
-        return _by_agent(view)
+    if which == AURA and (menu := aura_menu(link)) is not None:  # (Aura's list)
+        return menu["agents"]
     if which == AURA:  # (Aura names the agent: with no model picked in its chat, Claude Code on the one model that
         # plays whatever is picked, serve's --model, else AUTOPILOT_MODEL, else Autopilot's own)
-        return [{"id": "claude", "label": AGENT_LABELS["claude"], "models": models("claude", "anthropic", saved)[:1]}]
+        return [_own_item(saved)]
     provider = account.llm_provider(saved)
     return [{"id": name, "label": AGENT_LABELS.get(name, name), "models": models(name, provider, saved)}
             for name in agents.NAMES if _can_play(name, provider, saved) and _has_key(name, provider, saved)]
@@ -202,7 +226,7 @@ def choices(which):
 
 def check(pair, listed, view=None):
     """Why `pair` ({"agent", "model"}) isn't one of the `listed` choices, or None when it is; `view`: Aura's list
-    (aura_view), which says why one of its models can't be picked."""
+    (aura_menu's "models"), which says why one of its models can't be picked."""
     if not isinstance(pair, dict):
         return "it must be {agent, model}"
     agent, model = pair.get("agent"), pair.get("model")
@@ -229,9 +253,13 @@ def _why_aura(agent, model, view):
     return f"{m['label']} plays with {plays} here, not {AGENT_LABELS.get(agent, _short(agent))}"
 
 
-def refusal(pair, which):
-    """Why `pair` can't be picked for the remembered pair `which`, or None."""
-    return check(pair, choices(which), aura_view() if which == AURA else None)
+def refusal(pair, which, link=None):
+    """Why `pair` can't be picked for the remembered pair `which` (through Aura, for the account `link` is on), or
+    None."""
+    menu = aura_menu(link) if which == AURA else None
+    if menu is not None:
+        return check(pair, menu["agents"], menu["models"])
+    return check(pair, choices(which, link))
 
 
 def remembered(which):
@@ -250,19 +278,13 @@ def explicit_model(model=None):
     return (model or "").strip() or _cli_model or None
 
 
-def frame(which):
+def frame(which, link=None):
     """The account frame's run_choices for the remembered pair `which`: it starts on the run box's last pick, unless
     a model is asked for on the command line (explicit_model): then on that, with the setup's agent; with nothing
     remembered, on the setup's agent and its first model (serve's --model, else AUTOPILOT_MODEL, else the default)."""
-    if which == AURA and (view := aura_view()) is not None:  # (Aura's list: the last pick, else as Aura's chat starts,
-        # on its first model that can play here, Auto when listed)
-        listed, pair = _by_agent(view), remembered(AURA)
-        if pair is None or check(pair, listed, view) is not None:
-            first = next((m for m in view if m["playable"]), None)
-            pair = {"agent": first["agents"][0], "model": first["id"]} if first else None
-        return {"agents": listed, "models": view,
-                "chosen": {"agent": pair["agent"], "model": pair["model"]} if pair else None}
-    listed = choices(which)
+    if which == AURA and (menu := aura_menu(link)) is not None:  # (Aura's list: aura_menu)
+        return menu
+    listed = choices(which, link)
     pair = remembered(which)
     if pair is not None and not explicit_model() and check(pair, listed) is None:
         return {"agents": listed, "chosen": {"agent": pair["agent"], "model": pair["model"]}}
@@ -275,12 +297,12 @@ def frame(which):
     return {"agents": listed, "chosen": {"agent": agent["id"], "model": agent["models"][0]["id"]}}
 
 
-def to_save(pair, which):
+def to_save(pair, which, link=None):
     """save_preferences' run_choice as preferences.json changes ({"run_choice": ...}, None), the other way's pair kept;
     (None, why) when it isn't offered. Never autopilot.env: the setup's agent stays the terminal's default."""
     from . import account
 
-    why = refusal(pair, which)
+    why = refusal(pair, which, link)
     if why:
         return None, why
     kept = account.preferences().get("run_choice")
@@ -317,30 +339,44 @@ def for_run(choice, model, link=None):
 
 
 def for_aura(choice, link=None):
-    """The model a run through Aura asks Aura for, from the start frame's run box pair (`choice`, which names an
-    agent; the agent's first model when it names none): that model's key in Aura's list when the pair is offered here.
-    None otherwise: with no list (the run box offered its one item, which asks for no model, as before), or a pair
-    the list doesn't offer, said on the link (Aura then plays Autopilot's own model, as for a run with none)."""
+    """The model a run through Aura asks Aura for, from the start frame's run box pair (`choice`, which names an agent
+    and a model): that model's key in Aura's list when the pair is offered to the account `link` is on. None
+    otherwise, as before the list: a pair with no model; the one pair offered with no list (_own_item), silently;
+    a pair while there is no list here, or one the list doesn't offer, said on the link. Aura then plays Autopilot's
+    own model, as for a run with none."""
     agent = choice.get("agent") if isinstance(choice, dict) else None
     agent = agent.strip() if isinstance(agent, str) else agent
-    if not agent or not offered(link) or (view := aura_view()) is None:
+    model = choice.get("model") if isinstance(choice, dict) else None
+    model = model.strip() if isinstance(model, str) else model
+    if not agent or not model or not offered(link):
         return None
-    model = choice.get("model") or next((m["id"] for m in view if agent in m["agents"]), None)
-    why = check({"agent": agent, "model": model}, _by_agent(view), view)
-    if why:
-        if link is not None and hasattr(link, "status"):
-            link.status(f"The run's agent and model can't play here: {why}")
-        return None
-    return model.strip()
+    own = _own_item()
+    if agent == own["id"] and model in [m["id"] for m in own["models"]]:
+        return None  # (the one pair offered with no list: what plays with no model, as before)
+    menu = aura_menu(link)
+    if menu is None:
+        why = "Aura's model list isn't here right now"
+    else:
+        why = check({"agent": agent, "model": model}, menu["agents"], menu["models"])
+        if why is None:
+            return model
+        why = f"The run's agent and model can't play here: {why}"
+    if link is not None and hasattr(link, "status"):
+        link.status(f"{why}; Aura plays this run with Claude Code on Autopilot's own model")
+    return None
 
 
-def aura_said(choice, key, agent):
-    """What the user is told when Aura plays a run box's pick (`key`, asked of Aura) otherwise: `agent` Aura's answer
-    (aura.Run.agent; None: Claude Code on Autopilot's own model). Said when it is another agent than the one picked,
-    the team's free allowance's (required), or Auto's pick; None when the pick plays as picked."""
+def aura_said(choice, key, run):
+    """What the user is told when Aura plays a run box's pick (`key`, asked of Aura) otherwise: `run` the aura.Run
+    started (its agent is Aura's answer as it plays here; None: Claude Code on Autopilot's own model). Said when it is
+    another agent than the one picked, the team's free allowance's (required), or Auto's pick; None when the pick
+    plays as picked, or when aura.playable already said what plays instead (no Bun here)."""
     if not key:
         return None
+    agent = getattr(run, "agent", None)
     if agent is None:
+        if getattr(run, "named", None) is not None:
+            return None  # (aura.playable said it)
         return f"Aura plays this run with Claude Code on Autopilot's own model, not {key}"
     picked = choice.get("agent").strip() if isinstance(choice, dict) and isinstance(choice.get("agent"), str) else None
     if key != AUTO and agent["name"] == picked and not agent.get("required"):

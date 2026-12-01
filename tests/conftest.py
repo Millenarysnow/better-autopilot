@@ -16,12 +16,12 @@ wall_clock = pytest.mark.skipif(sys.platform == "darwin" and os.environ.get("GIT
 
 @pytest.fixture(autouse=True)
 def no_account_threads_left(monkeypatch):
-    """A test's sign-in and bill threads (autopilot/account.py) end inside it, while its stand-ins are still in place.
-    One left running (a sign-in thread still sending its account frame) once finished during a later test, under that
-    test's stand-ins, and asked for its bill first: the later test never saw the bill come in."""
+    """A test's sign-in, bill and model-list threads (autopilot/account.py) end inside it, while its stand-ins are
+    still in place. One left running (a sign-in thread still sending its account frame) once finished during a later
+    test, under that test's stand-ins, and asked for its bill first: the later test never saw the bill come in."""
     yield
     for t in threading.enumerate():
-        if t.name in ("aura-sign-in", "aura-bill"):
+        if t.name in ("aura-sign-in", "aura-bill", "aura-models"):
             t.join(10)
 
 

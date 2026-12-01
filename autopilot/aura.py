@@ -327,6 +327,7 @@ class Run:
         # The thinking level picked in Aura's chat for that model (the start frame's run "thinking_level")
         self.thinking_level = thinking_level_of(thinking_level) if self.model is not None else None
         self.agent = None  # the agent and model Aura answered with for it (agent_of), once started
+        self.named = None  # what Aura's answer named, before playable (None: it named none it can play here)
         self.vision = None  # the model Aura named to describe its frames (vision_of), once started; None: Opus 5.5
         self._rooted = set()  # the providers whose <PROVIDER>_BASE_URL the run pointed at the relay (_relay_env)
         self.kind = kind if kind in KINDS else "goal"
@@ -371,7 +372,8 @@ class Run:
 
             self.memory = MemorySync(answer["memory"], self.run_token, say=self.say)
         try:
-            self.agent = playable(agent_of(answer.get("agent"), self.relay), self.say)
+            self.named = agent_of(answer.get("agent"), self.relay)
+            self.agent = playable(self.named, self.say)
         except Refused:
             self.finish()  # (nothing was played: Aura has nothing to bill)
             raise

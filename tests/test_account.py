@@ -499,16 +499,19 @@ def test_aura_s_model_list_is_asked_with_the_sign_in_and_every_failure_is_no_lis
 
     listed = {"models": [{"key": "auto", "displayName": "Auto", "agents": ["claude"], "playable": True}]}
     kind, why = FETCH_MODELS(http=Http(200, listed))
-    assert kind == "later" and not asked  # (signed out: Aura isn't asked)
+    assert kind == "refused" and not asked  # (signed out: Aura isn't asked)
     aura_login.save(aura.DEFAULT_URL, {"access_token": "a", "refresh_token": "r", "expires_at": time.time() + 3600})
     assert FETCH_MODELS(http=Http(200, listed)) == ("ok", [{"key": "auto", "label": "Auto", "agents": ["claude"],
                                                             "playable": True}])
     assert asked[-1] == (f"{aura.DEFAULT_URL}/api/autopilot/models", {"Authorization": "Bearer a"},
                          account.MODELS_TIMEOUT)  # (no app version is sent)
     assert FETCH_MODELS(http=Http(404, {"error": "Not found"}))[0] == "missing"
-    for http in (Http(503, {"code": "UNAVAILABLE", "retryable": True}), Http(401, {"error": "no"}),
-                 Http(500, {}), Http(200, {"models": "all"}), Http(200, ValueError("not JSON")),
-                 Http(200, {"models": []}), Http(error=requests.Timeout("slow")),
-                 Http(error=requests.ConnectionError("down"))):
+    assert FETCH_MODELS(http=Http(401, {"error": "no"}))[0] == "refused"  # (the list goes with the session)
+    for http in (Http(503, {"code": "UNAVAILABLE", "retryable": True}), Http(500, {}), Http(200, {"models": "all"}),
+                 Http(200, ValueError("not JSON")), Http(error=requests.Timeout("slow")),
+                 Http(error=requests.ConnectionError("down")), Http(error=OSError("raw"))):
         kind, why = FETCH_MODELS(http=http)
         assert kind == "later" and why, (http.status, http.body, http.error)
+    assert FETCH_MODELS(http=Http(200, {"models": []})) == ("later", "an empty list")
+    aura_login.forget(aura.DEFAULT_URL)
+    assert FETCH_MODELS(http=Http(200, listed))[0] == "refused"  # (signed out)
