@@ -188,18 +188,23 @@ def _by_agent(view):
 
 def aura_menu(link=None):
     """With Aura's list for the account `link` is on: the run box's {"agents", "models", "chosen"} through Aura, else
-    None. What the run box lists first and starts on is decided here alone: Aura's list in Aura's order, starting on
-    the last pick when it is still offered, else on the first model that can play here (Auto when listed), as Aura's
-    chat starts."""
+    None. What the run box lists first and starts on is decided here alone: Autopilot's own model first (_own_item:
+    what a run with no model plays, as before the list; told apart from Aura's own Claude models by its label), then
+    Aura's chat models in Aura's order. It starts as without the list: on serve's --model, else the last pick when it
+    is still offered, else on Autopilot's own model, so a user who never picks asks Aura for no model, as before."""
+    from . import account
+
     view = _aura_view(link)
     if view is None:
         return None
+    own = _own_item(account.user_settings())
+    first = own["models"][0]
+    view = [{"id": first["id"], "label": f"Autopilot's own ({first['label']})", "agents": [own["id"]],
+             "playable": True}] + [m for m in view if m["id"] != first["id"]]
     listed, pair = _by_agent(view), remembered(AURA)
-    if pair is None or check(pair, listed, view) is not None:
-        first = next((m for m in view if m["playable"]), None)
-        pair = {"agent": first["agents"][0], "model": first["id"]} if first else None
-    return {"agents": listed, "models": view,
-            "chosen": {"agent": pair["agent"], "model": pair["model"]} if pair else None}
+    if pair is None or explicit_model() or check(pair, listed, view) is not None:
+        pair = {"agent": own["id"], "model": first["id"]}
+    return {"agents": listed, "models": view, "chosen": {"agent": pair["agent"], "model": pair["model"]}}
 
 
 def _own_item(saved=None):

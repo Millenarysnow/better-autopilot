@@ -140,8 +140,9 @@ chat models once Aura says them (`GET /api/autopilot/models`, asked in the backg
 `run_choices.models`, each with the agents that play it here and `playable`), and a pick is asked of Aura as that
 model's key alone; what plays is still the agent and model Aura's answer names. The list is kept for the account it was
 asked for (the connection's session, the Aura app's, the website sign-in's) and shown to no other. With the list the
-run box starts on the last pick, else on Aura's first model that plays here (Auto when listed); `serve --model` and
-`AUTOPILOT_MODEL` set what it starts on only while there is no list. With no list (an older Aura answers 404 and is
+run box lists Autopilot's own model first (the one item it offers without the list), then Aura's chat models, and
+starts as without the list: on `serve --model`, else the last pick, else Autopilot's own model, which asks Aura for no
+model, so a user who never picks plays and is billed as before. With no list (an older Aura answers 404 and is
 not asked again; a 503 or any other failure is asked again after 5 minutes, and a list kept over it is shown at most
 30 minutes after Aura gave it) the run box lists the one model that plays through Aura, as before. With your own keys the order is: the run box's pick (the start frame's pair) >
 `serve --model` > the pair saved > `AUTOPILOT_AGENT` with `AUTOPILOT_MODEL` (or the provider's default), as before;
