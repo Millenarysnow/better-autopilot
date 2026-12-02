@@ -515,3 +515,62 @@ def test_the_roblox_mirror_gets_the_text_only_when_it_changed():
     assert "local told = if ed.instructions ~= ed.instructionsSent then ed.instructions else nil" in state
     assert "instructions = told," in state and "instructions = ed.instructions," not in state
     assert "s.ed.instructions = ed.instructions" in dock  # (the snapshot: whole)
+
+
+# Windows paths (checked with ntpath on any machine: not run on Windows itself)
+
+@pytest.mark.parametrize("name", ["D:foo", "D:", "C:foo", "\\\\server\\share\\x", "//server/share/x", "C:\\mem2"])
+def test_a_windows_drive_or_share_in_the_name_is_refused(name):
+    import ntpath
+
+    assert instructions._bad_name(name, ntpath)  # (a drive or a share: another place than the memory folder)
+
+
+@pytest.mark.parametrize("full", ["D:foo", "D:\\mem\\Game", "\\\\server\\share\\mem\\Game", "C:\\other\\Game"])
+def test_a_path_on_another_drive_or_share_is_not_inside_and_never_raises(full):
+    import ntpath
+
+    assert instructions._inside(full, "C:\\mem", ntpath) is False
+    assert instructions._inside("C:\\mem\\Game", "C:\\mem", ntpath) is True
+
+
+def test_a_containment_check_that_fails_is_a_refusal_not_an_end_of_the_service(mem, quiet, monkeypatch):
+    def no_common(paths):
+        raise ValueError("Paths don't have the same drive")
+
+    monkeypatch.setattr(instructions.os.path, "commonpath", no_common)
+    link = Plugin()
+    cli.answer_instructions(link, {"type": "instructions", "text": "x"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and answer["path"] == ""
+
+
+def test_a_folder_that_cant_be_made_is_a_refusal(mem, quiet, monkeypatch):
+    # (project_of records the project's id in its folder: a name too long for the disk, or a file in the way)
+    def broken(hello):
+        raise OSError("File name too long")
+
+    monkeypatch.setattr(codex, "project_of", broken)
+    link = Plugin()
+    cli.answer_instructions(link, {"type": "instructions"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and "File name too long" in answer["message"]
+
+
+@pytest.mark.parametrize("name", [".restore-backup", ".restore-staging", ".reset-backup", ".hidden"])
+def test_a_name_that_starts_with_a_dot_is_refused(mem, quiet, name):
+    # (the sync's and the reset's own folders sit beside the projects' and start with a dot)
+    link = Plugin()
+    link.hello = {"project": name}
+    cli.answer_instructions(link, {"type": "instructions", "text": "x"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and not (mem / name).exists()
+
+
+def test_saving_the_text_the_file_already_holds_is_taken_whatever_the_base(mem, quiet):
+    folder = str(mem / "Game")
+    instructions.write(folder, "same words")
+    link = Plugin()
+    cli.answer_instructions(link, {"type": "instructions", "text": "same words", "base": "an old read"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is True and instructions.read(folder) == "same words"

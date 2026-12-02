@@ -59,9 +59,22 @@ def form(text):
     return text.replace("\r\n", "\n").replace("\r", "\n").strip()
 
 
-def _inside(full, root):
-    full, root = os.path.realpath(full), os.path.realpath(root)
-    return os.path.commonpath([full, root]) == root and full != root
+def _inside(full, root, paths=os.path):
+    """Whether full is under root once both are resolved (symlinks followed). False, never an error, for a path on
+    another drive or share (Windows: commonpath raises then). paths: os.path, or ntpath to check Windows rules."""
+    full, root = paths.realpath(full), paths.realpath(root)
+    try:
+        return paths.commonpath([full, root]) == root and full != root
+    except ValueError:
+        return False
+
+
+def _bad_name(name, paths=os.path):
+    """Whether a project name can't be one folder's name in the memory folder: not text, empty, ".", "..", a name
+    that starts with a dot (the sync's and a reset's own folders beside the projects' do), a separator, a NUL, an
+    absolute path, or a drive or share (Windows: "D:foo", "\\\\server\\share")."""
+    return (not isinstance(name, str) or not name.strip() or name.startswith(".") or any(c in name for c in "/\\\0")
+            or paths.isabs(name) or bool(paths.splitdrive(name)[0]))
 
 
 def folder_of(hello):
@@ -70,8 +83,7 @@ def folder_of(hello):
     symlink that leads out included). Checked before project_of, which may record the project's id in its folder."""
     hello = hello or {}
     name = hello.get("project")
-    if (not isinstance(name, str) or not name.strip() or name in (".", "..") or any(c in name for c in "/\\\0")
-            or os.path.isabs(name)):
+    if _bad_name(name):
         raise Unsafe(f"the editor's project name {name!r} isn't a folder name Autopilot can use")
     pid = re.sub(r"[^0-9a-z]", "", str(hello.get("project_id") or "").strip().lower())
     for candidate in dict.fromkeys((name, f"{name}-{pid[:8]}", f"{name}-{pid}") if pid else (name,)):
@@ -104,7 +116,7 @@ def write(folder, text, base=None):
         raise BadText(f"a broken character at {e.start + 1:,} (half of an emoji?)") from None
     if len(text) > LIMIT:
         raise TooLong(len(text))
-    if base is not None and form(base) != read(folder):
+    if base is not None and form(base) != read(folder) and text != read(folder):  # (the same words: nothing to lose)
         raise Changed("they were changed elsewhere since this box read them")
     if not text:
         try:

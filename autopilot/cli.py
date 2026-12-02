@@ -1096,6 +1096,10 @@ def answer_instructions(link, msg):
         print(f"Instructions for Autopilot refused: {e}")
         answer.update(ok=False, message=f"{e}: nothing was read or written")
         folder = None
+    except (OSError, ValueError) as e:  # (the folder can't be made or checked: a name too long, a file in the way)
+        print(f"Instructions for Autopilot refused: {e}")
+        answer.update(ok=False, message=f"the project's folder can't be used ({e}): nothing was read or written")
+        folder = None
     if folder is not None:
         why = None
         if "text" in msg:
