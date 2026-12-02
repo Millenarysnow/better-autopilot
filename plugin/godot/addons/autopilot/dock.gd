@@ -557,6 +557,7 @@ func toggle_settings() -> void:
 	settings_open = not settings_open
 	if settings_open:
 		ask_account()
+		bridge.read_instructions()  # (the Instructions for Autopilot box shows the file as it is now)
 	_render()
 
 
@@ -738,6 +739,7 @@ func _build() -> void:
 	_settings_page.brief_changed.connect(set_design_brief)
 	_settings_page.policy_log_toggled.connect(set_show_policy_log)
 	_settings_page.instructions_changed.connect(_on_instructions_changed)
+	_settings_page.instructions_typed.connect(func(text: String) -> void: bridge.typed_instructions(text))
 	_pages.add_child(_settings_page)
 
 	_footer_slot = VBoxContainer.new()
@@ -3276,16 +3278,17 @@ func _on_detectors_toggled(on: bool) -> void:
 		_show_detectors(true)
 
 
-## The Settings page's Instructions for Autopilot box, left with new words: sent to the agent service, which saves them
-## as the project's workflows/all.md and answers with what the file holds (bridge.instructions_received). Not sent (not
-## connected, or an agent service older than this plugin): the status line says why and the box shows the last text.
+## The Settings page's Instructions for Autopilot box, left: its words, when changed, sent to the agent service, which
+## saves them as the project's workflows/all.md and answers with what the file holds (bridge.instructions_received). Not
+## connected, or an agent service older than this plugin: the status line says why, and what was typed stays in the box.
 func _on_instructions_changed(text: String) -> void:
-	if not bridge.set_instructions(text):
-		if bridge.instructions_older():
-			_set_status(SettingsPage.INSTRUCTIONS_OLDER)
-		else:
-			_set_status("Not connected: connect first to save the Instructions for Autopilot")
-		_show_instructions()
+	if bridge.instructions_older():
+		_set_status(SettingsPage.INSTRUCTIONS_OLDER)
+	elif not bridge.is_connected_to_brain():
+		_set_status("Not connected: connect first to save the Instructions for Autopilot")
+	else:
+		bridge.set_instructions(text)
+	_show_instructions()
 
 
 ## The Instructions for Autopilot as the agent service last said, set in place on the Settings page (its box keeps the

@@ -28,6 +28,8 @@ signal brief_changed(text: String)
 signal policy_log_toggled(on: bool)
 ## The Instructions for Autopilot box left with new words (the dock sends them to the agent service, which saves them)
 signal instructions_changed(text: String)
+## The Instructions for Autopilot box's words changed as typed (kept by the bridge as a draft until saved)
+signal instructions_typed(text: String)
 
 const HT = preload("autopilot_theme.gd")
 const W = preload("widgets.gd")
@@ -78,6 +80,9 @@ const INSTRUCTIONS_TEXT := ("How to play this game: pitfalls to avoid, the steps
 	+ "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
 	+ "saved when you leave the box.")
 ## (under the box: an agent service older than this plugin, which can't read or save them; the same words in every plugin)
+## (under the box: not connected; and typed, not saved yet; the same words in every plugin)
+const INSTRUCTIONS_AWAY := "Connect to the agent service to edit these instructions."
+const INSTRUCTIONS_UNSAVED := "Not saved yet: leave the box to save."
 const INSTRUCTIONS_OLDER := ("Update Autopilot to edit these instructions here: the agent service in use is older than "
 	+ "this plugin.")
 ## The setting plates' spacing (Sharing, Research agent, Bug detectors, Claude Code & Codex): title to subtitle,
@@ -99,10 +104,11 @@ var _busy := false  # a run is going: the buttons that change the account are di
 var instructions_box: TextEdit = null  # the Instructions for Autopilot box (for the checks)
 var _instructions_count: Label = null
 var _instructions_line: Label = null  # where they are saved, why not, or to update Autopilot
-var _instructions_draft = null  # what was typed in the box and not saved yet (kept when the page is built again)
-## What the box shows (the dock's bridge.instructions_view(): text, path, limit, message, live, older)
+var _setting_instructions := false  # (the box's text set here, not typed: no instructions_typed)
+## What the box shows (the dock's bridge.instructions_view(): text, path, limit, message, live, older, connected,
+## draft)
 var _instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": "", "live": false,
-	"older": false}
+	"older": false, "connected": false, "draft": null}
 var _last := []  # show_data's arguments (built again when Sign out asks to confirm)
 var brief_box: TextEdit = null  # the Design brief's box (for the checks)
 var policy_switch: CheckBox = null  # Show Policy Log's switch
@@ -304,25 +310,26 @@ func _brief_card(text: String) -> PanelContainer:
 	return _setting_card(BRIEF_TITLE, BRIEF_TEXT, box)
 
 
-## Instructions for Autopilot: the box (the agent service's text; saved when left: instructions_changed), its count,
-## and a line under it: where they are saved, why the last save was refused, or, with an agent service older than this
-## plugin, to update Autopilot. Not editable until read, nor while it can't be saved.
+## Instructions for Autopilot: the box (the agent service's text, or what was typed and not saved yet; saved when left:
+## instructions_changed), its count, and a line under it: to update Autopilot (an older agent service), to connect, why
+## the last save was refused (the typed words stay in the box), not saved yet, or where they are saved. Not editable
+## until read, nor while it can't be saved.
 func _instructions_card() -> PanelContainer:
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", HT.px(6))
 	var box := TextEdit.new()
-	box.text = str(_instructions_draft) if _instructions_draft != null else str(_instructions.get("text", ""))
+	box.text = _shown_instructions()
 	box.placeholder_text = "Optional"
 	box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
 	box.custom_minimum_size = Vector2(0, HT.px(120))
 	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.text_changed.connect(func() -> void:
-		_instructions_draft = box.text
+		if not _setting_instructions and box.editable:
+			instructions_typed.emit(box.text)
 		_instructions_counted())
 	box.focus_exited.connect(func() -> void:
-		if box.editable and box.text != str(_instructions.get("text", "")):
-			instructions_changed.emit(box.text)
-		_instructions_draft = null)
+		if box.editable:
+			instructions_changed.emit(box.text))
 	col.add_child(box)
 	instructions_box = box
 	_instructions_count = _label("", "AutopilotSmall")
@@ -339,9 +346,17 @@ func show_instructions(state: Dictionary) -> void:
 	_instructions = state.duplicate()
 	if instructions_box == null or not is_instance_valid(instructions_box):
 		return
-	if not instructions_box.has_focus():
-		instructions_box.text = str(_instructions.get("text", ""))
+	if not instructions_box.has_focus() and instructions_box.text != _shown_instructions():
+		_setting_instructions = true
+		instructions_box.text = _shown_instructions()
+		_setting_instructions = false
 	_instructions_live()
+
+
+## What the box shows: the draft (typed, not saved yet), else the agent service's text.
+func _shown_instructions() -> String:
+	var draft = _instructions.get("draft")
+	return str(draft) if draft != null else str(_instructions.get("text", ""))
 
 
 func _instructions_live() -> void:
@@ -353,8 +368,12 @@ func _instructions_live() -> void:
 	var line := ""
 	if _instructions.get("older", false) == true:
 		line = INSTRUCTIONS_OLDER
+	elif _instructions.get("connected", false) != true:
+		line = INSTRUCTIONS_AWAY
 	elif message != "":
 		line = "Not saved: " + message
+	elif _instructions.get("draft") != null:
+		line = INSTRUCTIONS_UNSAVED
 	elif path != "":
 		line = "Saved in " + path
 	_instructions_line.text = line

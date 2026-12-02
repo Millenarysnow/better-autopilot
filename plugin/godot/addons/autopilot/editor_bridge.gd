@@ -81,6 +81,13 @@ var brain_instructions := false
 ## The project's Instructions for Autopilot as the agent service last said them (an `instructions` frame: asked for when
 ## connected, and the answer to each save): known once read; message: why the last save was refused ("" when it wasn't).
 var instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": ""}
+## What was typed in the box and not saved yet (null: nothing), the text it was typed over (sent as the save's "base": a
+## file changed since is not replaced), whether it changed since the last save or answer, and whether a save's answer is
+## awaited. A refused save keeps the draft.
+var instructions_draft = null
+var instructions_base := ""
+var instructions_dirty := false
+var instructions_saving := false
 ## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
 ## Aura); account, its last account frame ({} until one came; kept after the connection closes).
 var brain_account := false
@@ -323,12 +330,37 @@ func set_detectors(on: bool) -> bool:
 	return true
 
 
-## The Settings page's Instructions for Autopilot box, left with new words: `{"type": "instructions", "text": ...}` to the
-## agent service, which saves them as the project's workflows/all.md ("" removes it) and answers with an `instructions`
-## frame saying what the file holds now. Whether it was sent (not without a connection, nor to an agent service older
-## than this plugin: instructions_older()).
+## The Settings page's Instructions for Autopilot box, left: when the user changed its words since the last read or
+## answer, `{"type": "instructions", "text", "base"}` to the agent service, which saves them as the project's
+## workflows/all.md ("" removes it) unless the file changed since the box read it, and answers with an `instructions`
+## frame saying what the file holds now. Whether it was sent (not without a change or a connection, nor to an agent
+## service older than this plugin: instructions_older()).
 func set_instructions(text: String) -> bool:
-	return can_set_instructions() and link.send({"type": "instructions", "text": text})
+	if not instructions_dirty or not can_set_instructions():
+		return false
+	instructions_dirty = false
+	if text == str(instructions["text"]):
+		instructions_draft = null
+		return false
+	if not link.send({"type": "instructions", "text": text, "base": instructions_base}):
+		return false
+	instructions_saving = true
+	return true
+
+
+## The box's words changed as the user typed: kept as a draft until a save is taken.
+func typed_instructions(text: String) -> void:
+	if instructions_draft == null:
+		instructions_base = str(instructions["text"])
+	instructions_draft = text
+	instructions_dirty = true
+
+
+## Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind it,
+## from Aura's box, a hand edit or the team's sync before a run).
+func read_instructions() -> void:
+	if can_set_instructions():
+		link.send({"type": "instructions"})
 
 
 ## Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it.
@@ -342,11 +374,14 @@ func instructions_older() -> bool:
 	return is_connected_to_brain() and not brain_instructions
 
 
-## What the Settings page's box shows: instructions, with "live" (it can be saved) and "older" (instructions_older()).
+## What the Settings page's box shows: instructions, with "live" (it can be saved), "older" (instructions_older()),
+## "connected" and "draft" (typed and not saved yet, or null).
 func instructions_view() -> Dictionary:
 	var view := instructions.duplicate()
 	view["live"] = can_set_instructions()
 	view["older"] = instructions_older()
+	view["connected"] = is_connected_to_brain()
+	view["draft"] = instructions_draft
 	return view
 
 
@@ -522,6 +557,12 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			instructions = {"known": true, "text": str(frame.get("text", "")), "path": str(frame.get("path", "")),
 				"limit": maxi(1, int(limit)) if typeof(limit) in [TYPE_INT, TYPE_FLOAT] else 8000,
 				"message": "" if saved else str(frame.get("message", ""))}
+			if instructions_saving:  # (the answer to a save: taken, the draft goes; refused, it stays in the box)
+				instructions_saving = false
+				if saved:
+					instructions_draft = null
+				else:
+					instructions_base = str(instructions["text"])
 			if not saved:
 				status("Instructions for Autopilot not saved: %s" % instructions["message"])
 			instructions_received.emit()
