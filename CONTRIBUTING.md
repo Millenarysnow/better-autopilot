@@ -144,7 +144,9 @@ run box lists Autopilot's own model first (the one item it offers without the li
 starts as without the list: on `serve --model`, else the last pick, else Autopilot's own model, which asks Aura for no
 model, so a user who never picks plays and is billed as before. With no list (an older Aura answers 404 and is
 not asked again; a 503 or any other failure is asked again after 5 minutes, and a list kept over it is shown at most
-30 minutes after Aura gave it) the run box lists the one model that plays through Aura, as before. With your own keys the order is: the run box's pick (the start frame's pair) >
+30 minutes after Aura gave it; a run started with a pick after that asks Aura for the list once more) the run box
+lists the one model that plays through Aura, as before. With your own keys the order is: the run box's pick (the
+start frame's pair) >
 `serve --model` > the pair saved > `AUTOPILOT_AGENT` with `AUTOPILOT_MODEL` (or the provider's default), as before;
 the run box starts on the same order (`--model`, else the pair saved, else `AUTOPILOT_MODEL`). An agent is offered
 only with a key for its provider (Claude Code also on your own Claude Code sign-in, with no key). The run box never changes
