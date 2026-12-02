@@ -1,7 +1,7 @@
 // The Autopilot window's Settings page: how Autopilot runs (the account card: Aura, the Aura app, BYOK, or not set up,
 // from the agent service's account frame and preferences.json), this project's runs and, for runs through Aura, what
 // Autopilot billed (the project's total and run by run), whether runs' data is shared, whether runs use the research
-// agent, whether the game's bug detectors run for this project, how to run Autopilot from the user's own Claude Code or Codex, and Remove Autopilot (AutopilotView.Remove.cs;
+// agent, whether the game's bug detectors run for this project, the Design brief and Instructions for Autopilot, how to run Autopilot from the user's own Claude Code or Codex, and Remove Autopilot (AutopilotView.Remove.cs;
 // AutopilotView.cs has the rest of the window).
 
 using System;
@@ -28,7 +28,8 @@ namespace Autopilot.Playtest.Editor
             var prefs = Preferences.Current;
             return $"settings|{Wide}|{AutopilotUsage.Version}|{SelectedId}|{share}|{research}|{client != null && client.Connected}|{client != null && client.RunActive}|" +
                    $"{client?.AccountVersion}|{client != null && client.CanSignIn}|{SigningIn}|{signOutConfirm}|{setupProblem}|{prefs.Access}|{PlaytestSettings.Get().UseWithAura}|{removeConfirm}|" +
-                   $"{AgentService.Current}|{AgentService.Version}|{PlaytestSettings.Get().ShowPolicyLog}|{client == null || client.BugDetectors}|{client != null && client.CanSetBugDetectors}";
+                   $"{AgentService.Current}|{AgentService.Version}|{PlaytestSettings.Get().ShowPolicyLog}|{client == null || client.BugDetectors}|{client != null && client.CanSetBugDetectors}|" +
+                   $"{client?.InstructionsVersion}|{client != null && client.CanSetInstructions}";
         }
 
         void BuildSettings()
@@ -46,6 +47,7 @@ namespace Autopilot.Playtest.Editor
             box.Add(ResearchCard());
             box.Add(DetectorsCard());
             box.Add(BriefCard());
+            box.Add(InstructionsCard());
             box.Add(PolicyLogCard());
             box.Add(AssistantsCard());
             box.Add(RemoveCard());
@@ -265,6 +267,59 @@ namespace Autopilot.Playtest.Editor
             field.AddToClassList("brief-field");
             control.Add(field);
             return card;
+        }
+
+        public const string InstructionsTitle = "Instructions for Autopilot";
+        public const string InstructionsLine = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box.";
+        // What was typed in the box and not saved yet: kept when the page is drawn again meanwhile
+        static string instructionsDraft;
+
+        /// <summary>Instructions for Autopilot: the project's workflows/all.md, read through the agent service
+        /// (PlaytestClient.Instructions) and saved when the box is left (SetInstructions), with its count and where it
+        /// is. Not connected, or not read yet: as last read, greyed. An agent service older than this plugin
+        /// (PlaytestClient.InstructionsOlder): greyed, a line under it saying to update Autopilot.</summary>
+        static VisualElement InstructionsCard()
+        {
+            var card = SettingCard(InstructionsTitle, InstructionsLine, "instructions", out var control);
+            var client = EditorHost.Client;
+            var limit = client?.InstructionsLimit ?? 8000;
+            var count = Para("", "small t-sec2 instructions-count");
+            void Counted(string v) => count.text = string.Format(CultureInfo.InvariantCulture, "{0:N0} / {1:N0} characters", Characters(v), limit);
+            TextField field = null;
+            field = Field(instructionsDraft ?? client?.Instructions ?? "", true, v =>
+            {
+                instructionsDraft = v;
+                Counted(v);
+            }, "Optional");
+            field.AddToClassList("brief-field");
+            field.AddToClassList("instructions-field");
+            field.RegisterCallback<FocusOutEvent>(_ =>
+            {
+                var c = EditorHost.Client;
+                if (instructionsDraft == null || c == null || !c.CanSetInstructions) return;
+                if (instructionsDraft != c.Instructions) c.SetInstructions(instructionsDraft);
+                instructionsDraft = null;
+            });
+            field.SetEnabled(client != null && client.CanSetInstructions && client.InstructionsKnown);
+            Counted(field.value);
+            control.Add(field);
+            control.Add(count);
+            if (client != null && client.InstructionsOlder)
+                control.Add(Para(PlaytestClient.InstructionsOlderWhy, "small t-sec2 instructions-why"));
+            else if (client != null && client.InstructionsMessage != "")
+                control.Add(Para("Not saved: " + client.InstructionsMessage, "small t-sec2 instructions-why"));
+            else if (client != null && client.InstructionsPath != "")
+                control.Add(Para("Saved in " + client.InstructionsPath, "small t-sec2 instructions-path"));
+            return card;
+        }
+
+        /// <summary>Characters as the agent service counts them (code points: a pair of UTF-16 halves is one).</summary>
+        static int Characters(string v)
+        {
+            var n = 0;
+            foreach (var ch in v ?? "")
+                if (!char.IsLowSurrogate(ch)) n++;
+            return n;
         }
 
         public const string PolicyLogTitle = "Policy log";

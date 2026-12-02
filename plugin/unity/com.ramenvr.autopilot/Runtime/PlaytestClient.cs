@@ -174,6 +174,23 @@ namespace Autopilot.Playtest
         // Why the Bug detectors switch can't be flipped with an agent service that can't turn them off (the card and the
         // status line say it; the same words in every plugin)
         public const string BugDetectorsFixedOnWhy = "The agent service in use is older than this plugin and can't turn them off.";
+        // The project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+        // `instructions` frame: asked for when connected, and the answer to each save). InstructionsMessage: why the last
+        // save was refused ("" when it wasn't). InstructionsVersion counts the frames (the Settings page draws again)
+        public string Instructions { get; private set; } = "";
+        public string InstructionsPath { get; private set; } = "";
+        public int InstructionsLimit { get; private set; } = 8000;
+        public string InstructionsMessage { get; private set; } = "";
+        public bool InstructionsKnown { get; private set; }
+        public int InstructionsVersion { get; private set; }
+        // The welcome's features had "instructions": the brain reads and saves them (an `instructions` frame)
+        public bool BrainInstructions { get; private set; }
+        // Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it
+        public bool CanSetInstructions => Connected && BrainRole != null && BrainInstructions;
+        // Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it
+        // would ignore the box's frames, so the box can't be edited and the card says to update Autopilot
+        public bool InstructionsOlder => Connected && BrainRole != null && !BrainInstructions;
+        public const string InstructionsOlderWhy = "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin.";
         public string Problem { get; private set; } = "";
         public int ProblemCode { get; private set; }
         public string LastStatus { get; private set; } = "";
@@ -852,6 +869,20 @@ namespace Autopilot.Playtest
             Send(new Dictionary<string, object> { ["type"] = "detectors", ["enabled"] = on });
         }
 
+        // The Instructions for Autopilot box, left with new words: the agent service saves them as the project's
+        // workflows/all.md ("" removes it) and answers with an `instructions` frame saying what the file holds now. An
+        // agent service older than this plugin: nothing sent, and the status line says to update Autopilot
+        public void SetInstructions(string text)
+        {
+            if (!Connected) return;
+            if (!CanSetInstructions)
+            {
+                Status(InstructionsOlderWhy);
+                return;
+            }
+            Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text ?? "" });
+        }
+
         // -- the account (docs/protocol.md, Account) ------------------------------------------------------------
 
         void AccountChanged()
@@ -1132,6 +1163,7 @@ namespace Autopilot.Playtest
                     BrainSteerModes = false;
                     BrainHasAccount = false;
                     BrainDetectors = false;
+                    BrainInstructions = false;
                     var features = Json.List(m, "features");
                     if (features != null)
                         foreach (var feature in features)
@@ -1140,6 +1172,7 @@ namespace Autopilot.Playtest
                             BrainSteerModes |= feature is string mode && mode == "steer_mode";
                             BrainHasAccount |= feature is string acc && acc == "account";
                             BrainDetectors |= feature is string det && det == "detectors";
+                            BrainInstructions |= feature is string ins && ins == "instructions";
                         }
                     var session = Json.Str(m, "session");
                     // (a resume the brain didn't take is a new connection: no recording goes on)
@@ -1154,6 +1187,8 @@ namespace Autopilot.Playtest
                     if (BrainRole == "cli") RunActive = true;
                     // (every connection: what this client knew of the account may be stale)
                     AskAccount();
+                    // (and the project's Instructions for Autopilot, for the Settings page's box)
+                    if (BrainInstructions) Send(new Dictionary<string, object> { ["type"] = "instructions" });
                     break;
                 case "status":
                     Status(Json.Str(m, "text"));
@@ -1196,6 +1231,16 @@ namespace Autopilot.Playtest
                     BugDetectors = Json.Bool(m, "detectors", true);
                     MemoryKnown = true;
                     OnMemoryState?.Invoke();
+                    break;
+                case "instructions":
+                    // The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+                    Instructions = Json.Str(m, "text");
+                    InstructionsPath = Json.Str(m, "path");
+                    InstructionsLimit = Math.Max(1, (int)Json.Num(m, "limit", 8000));
+                    InstructionsMessage = Json.Bool(m, "ok", false) ? "" : Json.Str(m, "message");
+                    InstructionsKnown = true;
+                    ++InstructionsVersion;
+                    if (InstructionsMessage != "") Status("Instructions for Autopilot not saved: " + InstructionsMessage);
                     break;
                 case "memory_cleared":
                     Status(Json.Bool(m, "ok", false)
