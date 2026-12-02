@@ -523,8 +523,9 @@ void SPlaytestPanel::Tick(const FGeometry& AllottedGeometry, const double InCurr
 		if (Told && InstructionsBox.IsValid() && Told->GetInstructionsRevision() != InstructionsSeen && !InstructionsBox->HasKeyboardFocus())
 		{
 			InstructionsSeen = Told->GetInstructionsRevision();
-			InstructionsBox->SetText(FText::FromString(Told->GetInstructions()));
-			bInstructionsDraft = false;
+			bSettingInstructions = true;
+			InstructionsBox->SetText(FText::FromString(Told->HasInstructionsDraft() ? Told->GetInstructionsDraft() : Told->GetInstructions()));
+			bSettingInstructions = false;
 		}
 	}
 }
@@ -1070,6 +1071,7 @@ void SPlaytestPanel::ToggleSettings()
 		if (UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get())
 		{
 			Bridge->RequestAccount();
+			Bridge->ReadInstructions();  // (the Instructions for Autopilot box shows the file as it is now)
 		}
 	}
 }
@@ -3556,7 +3558,7 @@ TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
 	// saying to update Autopilot. Under the box: "n / 8,000 characters", then where it is saved or why it wasn't)
 	const UPlaytestSubsystem* Now = DetectorsBridge();
 	InstructionsSeen = Now ? Now->GetInstructionsRevision() : -1;
-	const FString Shown = bInstructionsDraft ? InstructionsDraft : (Now ? Now->GetInstructions() : FString());
+	const FString Shown = Now ? (Now->HasInstructionsDraft() ? Now->GetInstructionsDraft() : Now->GetInstructions()) : FString();
 	TSharedRef<SWidget> Box = AutopilotUI::Box(AutopilotColor::Well(), AutopilotColor::Line(), AutopilotRadius::Plate, FMargin(12.f, 8.f, 12.f, 8.f),
 		SNew(SBox).MinDesiredHeight(6.f * 13.f * 1.55f)
 		[
@@ -3572,20 +3574,17 @@ TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
 			})
 			.OnTextChanged_Lambda([this](const FText& Text)
 			{
-				InstructionsDraft = Text.ToString();
-				bInstructionsDraft = true;
+				UPlaytestSubsystem* B = DetectorsBridge();
+				if (B && !bSettingInstructions && B->CanSetInstructions())
+				{
+					B->TypedInstructions(Text.ToString());
+				}
 			})
 			.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
 			{
-				if (!bInstructionsDraft)
+				if (UPlaytestSubsystem* B = DetectorsBridge())
 				{
-					return;
-				}
-				bInstructionsDraft = false;
-				UPlaytestSubsystem* B = DetectorsBridge();
-				if (B && Text.ToString() != B->GetInstructions())
-				{
-					B->SetInstructions(Text.ToString());
+					B->SetInstructions(Text.ToString());  // (sent only when the words changed since the last read)
 				}
 			})
 		]);
@@ -3593,7 +3592,9 @@ TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
 	{
 		const UPlaytestSubsystem* B = DetectorsBridge();
 		const int32 Len = InstructionsBox.IsValid() ? InstructionsLength(InstructionsBox->GetText().ToString()) : 0;
-		return FText::Format(LOCTEXT("InstructionsCount", "{0} / {1} characters"), FText::AsNumber(Len), FText::AsNumber(B ? B->GetInstructionsLimit() : 8000));
+		// (commas in every locale, as the other plugins: "8,000")
+		return FText::Format(LOCTEXT("InstructionsCount", "{0} / {1} characters"), FText::FromString(FString::FormatAsNumber(Len)),
+			FText::FromString(FString::FormatAsNumber(B ? B->GetInstructionsLimit() : 8000)));
 	}), 12.f, AutopilotColor::Text3());
 	TSharedRef<STextBlock> Line = AutopilotUI::Body(TAttribute<FText>::CreateLambda([this]()
 	{
@@ -3606,9 +3607,17 @@ TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
 		{
 			return FText::FromString(UPlaytestSubsystem::InstructionsOlderWhy());
 		}
+		if (!B->IsWelcomed())
+		{
+			return LOCTEXT("InstructionsAway", "Connect to the agent service to edit these instructions.");
+		}
 		if (!B->GetInstructionsMessage().IsEmpty())
 		{
 			return FText::Format(LOCTEXT("InstructionsNotSaved", "Not saved: {0}"), FText::FromString(B->GetInstructionsMessage()));
+		}
+		if (B->HasInstructionsDraft())
+		{
+			return LOCTEXT("InstructionsUnsaved", "Not saved yet: leave the box to save.");
 		}
 		if (!B->GetInstructionsPath().IsEmpty())
 		{

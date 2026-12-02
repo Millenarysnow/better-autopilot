@@ -755,6 +755,10 @@ void UPlaytestSubsystem::SetDetectorsEnabled(bool bOn)
 
 void UPlaytestSubsystem::SetInstructions(const FString& Text)
 {
+	if (!bInstructionsDirty)
+	{
+		return;  // (not changed since the last read or answer: nothing to save)
+	}
 	if (!bConnected)
 	{
 		Status(TEXT("Not connected: connect first to save the Instructions for Autopilot"));
@@ -765,10 +769,38 @@ void UPlaytestSubsystem::SetInstructions(const FString& Text)
 		Status(InstructionsOlderWhy());
 		return;
 	}
+	bInstructionsDirty = false;
+	if (Text.Equals(Instructions, ESearchCase::CaseSensitive))
+	{
+		bInstructionsDraft = false;
+		InstructionsDraft.Empty();
+		return;
+	}
 	TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
 	Message->SetStringField(TEXT("type"), TEXT("instructions"));
 	Message->SetStringField(TEXT("text"), Text);
+	Message->SetStringField(TEXT("base"), InstructionsBase);
+	bInstructionsSaving = true;
 	Send(Message);
+}
+
+void UPlaytestSubsystem::TypedInstructions(const FString& Text)
+{
+	if (!bInstructionsDraft)
+	{
+		InstructionsBase = Instructions;
+	}
+	InstructionsDraft = Text;
+	bInstructionsDraft = true;
+	bInstructionsDirty = true;
+}
+
+void UPlaytestSubsystem::ReadInstructions()
+{
+	if (CanSetInstructions())
+	{
+		SendType(TEXT("instructions"));
+	}
 }
 
 UWorld* UPlaytestSubsystem::GetGameWorld() const
@@ -1063,6 +1095,20 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 			Status(FString::Printf(TEXT("Instructions for Autopilot not saved: %s"), *InstructionsMessage));
 		}
 		bInstructionsKnown = true;
+		if (bInstructionsSaving)
+		{
+			// (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
+			bInstructionsSaving = false;
+			if (bSaved)
+			{
+				bInstructionsDraft = false;
+				InstructionsDraft.Empty();
+			}
+			else
+			{
+				InstructionsBase = Instructions;
+			}
+		}
 		++InstructionsRevision;
 	}
 	else if (Type == TEXT("usage"))

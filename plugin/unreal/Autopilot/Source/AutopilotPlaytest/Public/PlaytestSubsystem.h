@@ -112,10 +112,20 @@ public:
 	 *  would ignore the box's messages, so the box can't be edited and the card says to update Autopilot. */
 	bool AreInstructionsOlder() const { return IsWelcomed() && !bBrainInstructions; }
 	static const TCHAR* InstructionsOlderWhy() { return TEXT("Update Autopilot to edit these instructions here: the agent service in use is older than this plugin."); }
-	/** The Instructions for Autopilot box, left with new words: `{"type": "instructions", "text"}` to the agent service,
-	 *  which saves them as the project's workflows/all.md ("" removes it) and answers with what the file holds now. Not
-	 *  connected, or an agent service older than this plugin: nothing is sent, and the status line says why. */
+	/** The Instructions for Autopilot box, left: when the user changed its words since the last read or answer,
+	 *  `{"type": "instructions", "text", "base"}` to the agent service, which saves them as the project's
+	 *  workflows/all.md ("" removes it) unless the file changed since the box read it ("base"), and answers with what the
+	 *  file holds now. Not connected, or an agent service older than this plugin: nothing is sent, the status line says
+	 *  why, and the words stay in the box. */
 	void SetInstructions(const FString& Text);
+	/** The box's words changed as the user typed: kept as a draft until a save is taken (a refused one keeps them). */
+	void TypedInstructions(const FString& Text);
+	/** Reads the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
+	 *  the box, from Aura's box, a hand edit or the team's sync before a run). */
+	void ReadInstructions();
+	/** What was typed in the box and not saved yet (HasInstructionsDraft), else nothing. */
+	bool HasInstructionsDraft() const { return bInstructionsDraft; }
+	const FString& GetInstructionsDraft() const { return InstructionsDraft; }
 	/** Whether the user can steer the run going now (the agent service takes `steer`: its welcome said so). */
 	bool CanSteer() const { return bConnected && bRunActive && bBrainSteers; }
 	/** And whether a steer can say how it lands (its welcome's features had "steer_mode"): a hint that lets play go on
@@ -384,6 +394,11 @@ private:
 	int32 InstructionsLimit = 8000;
 	bool bInstructionsKnown = false;
 	int32 InstructionsRevision = 0;
+	FString InstructionsDraft;  // typed and not saved yet (bInstructionsDraft), kept until a save is taken
+	bool bInstructionsDraft = false;
+	FString InstructionsBase;   // the text the draft was typed over: the save's "base"
+	bool bInstructionsDirty = false;   // changed since the last save or answer
+	bool bInstructionsSaving = false;  // a save's answer is awaited
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
 	FPlaytestSignIn SignIn;

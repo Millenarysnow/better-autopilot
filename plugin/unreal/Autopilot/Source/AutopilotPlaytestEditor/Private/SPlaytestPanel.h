@@ -351,8 +351,7 @@ private:
 	int32 UsageSeen = -1;
 	TSharedPtr<SMultiLineEditableTextBox> InstructionsBox;  // (the Settings page's Instructions for Autopilot box)
 	int32 InstructionsSeen = -1;  // the subsystem's instructions revision the box shows
-	FString InstructionsDraft;    // typed and not saved yet (kept when the Settings page is made again)
-	bool bInstructionsDraft = false;
+	bool bSettingInstructions = false;  // (the box's text set here, not typed)
 
 	FPlaytestPreferences Prefs;  // preferences.json as last read or written
 	bool bSetupOpen = false;     // the setup, opened again from the Settings page
