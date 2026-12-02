@@ -8,8 +8,9 @@ The defaults are the package's (autopilot/workflows/<kind>.md); a project's own 
 <memory>/<project>/workflows/all.md is the user's: how to play this game (pitfalls to avoid, the steps for basic
 things; always check the HUD after a death; never use the debug menu in play), typed in the plugins' Settings box
 "Instructions for Autopilot" (autopilot/instructions.py) or written by hand. Every run of every kind is shown it, apart
-from the workflow, as "How to play this game", and told to follow it and never edit it: Autopilot's agents can't
-write it (autopilot/agents/files.py and each agent's guard).
+from the workflow, as "How to play this game", and told to follow it and never edit it: Autopilot's agents' file
+tools can't write it (autopilot/agents/files.py and each agent's guard; the harness code an agent writes runs as
+Python, which these don't hold: autopilot/sandbox.py).
 
     text(kind, root)       the workflow for a run of `kind` on the project whose memory folder is root, as the
                            briefing shows it ("" when there is none); a kind that has no file falls back on "goal"

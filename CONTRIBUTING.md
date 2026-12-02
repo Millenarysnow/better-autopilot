@@ -328,8 +328,9 @@ box "Instructions for Autopilot" (at most 8,000 characters) or written by hand. 
 play this game", apart from the workflow for the request (`autopilot/workflows.py`). The plugins read and save it through
 the agent service's `instructions` frame (`autopilot/cli.py`, `autopilot/instructions.py`), offered in the welcome's
 features as `"instructions"`; a plugin connected to an agent service without it shows the box read-only and says to
-update Autopilot. Autopilot's own agents never write it: keep `workflows/` out of what `autopilot/agents/files.py`, the
-Claude Code guard and OpenCode's rules let them write (`tests/test_instructions.py` fails otherwise).
+update Autopilot. Autopilot's agents' file tools can't write it: keep `workflows/` out of what `autopilot/agents/files.py`,
+the Claude Code guard and OpenCode's rules let them write (`tests/test_instructions.py` fails otherwise). The harness and
+probe code an agent writes runs as Python (`autopilot/sandbox.py`), which those rules don't cover.
 
 ## Evolve
 
