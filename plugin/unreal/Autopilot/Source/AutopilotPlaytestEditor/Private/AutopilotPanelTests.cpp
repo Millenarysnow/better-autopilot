@@ -3023,7 +3023,7 @@ bool FAutopilotRunModelTest::RunTest(const FString& Parameters)
 	// Set from code (as the box opens): nothing kept
 	TestTrue(TEXT("set from code: nothing said"), Panel->OnRunModelSelected(Item(1), ESelectInfo::Direct).IsEmpty());
 	TestTrue(TEXT("set from code: nothing kept"), Settings->RunPickAura.Model.IsEmpty());
-	// A greyed one clicked: its reason said, nothing kept
+	// A greyed one clicked: its reason returned for the status line (not said here), nothing kept
 	TestEqual(TEXT("greyed: its reason said"), Panel->OnRunModelSelected(Item(2), ESelectInfo::OnMouseClick),
 		FString(TEXT("Grok 9: not available for Autopilot runs yet")));
 	TestTrue(TEXT("greyed: nothing kept"), Settings->RunPickAura.Model.IsEmpty());

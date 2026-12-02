@@ -126,8 +126,8 @@ private:
 	/** A Model picked: kept for this project only (nothing is sent to the agent service). */
 	void PickRunModel(const FPlaytestRunModel& Item);
 	/**
-	 * The dropdown's selection: set from code (Direct), nothing; a greyed entry, its reason said (and returned); else
-	 * PickRunModel.
+	 * The dropdown's selection: set from code (Direct), nothing; a greyed entry, nothing kept and its reason returned
+	 * (the dropdown says it on the status line); else PickRunModel.
 	 */
 	FString OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& Item, ESelectInfo::Type How);
 	/**

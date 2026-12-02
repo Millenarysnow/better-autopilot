@@ -51,7 +51,7 @@ def test_the_run_box_starts_on_the_run_box_s_pick_then_the_model_flag_then_this_
 
 
 def test_the_pick_goes_with_the_run_and_is_never_saved_for_the_computer():
-    """Per project only (Jay, 3 Dec): a pick never becomes the agent service's pair for the computer, so the other
+    """Per project only: a pick never becomes the agent service's pair for the computer, so the other
     plugins' runs play as before. No save_preferences anywhere in the Unreal plugin, nor its answer."""
     source = _read(PLAYTEST, "Private", "PlaytestAccount.cpp")
     add = _body(source, "void AddRunPick(")
@@ -86,11 +86,14 @@ def test_the_composer_has_the_model_dropdown_and_run_sends_its_pick():
     assert "AddRunPick" not in run and "FAutopilotSession::RunFrame(" not in run  # (one place builds the frame)
     pick = _body(panel, "void SPlaytestPanel::PickRunModel(", "\n}\n")
     assert "Settings->SaveConfig();" in pick and "Bridge" not in pick  # (this project's settings, nothing sent)
-    # (the dropdown hands a selection to OnRunModelSelected, which the editor test calls as a click would)
-    dropdown = _body(panel, "TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()", "\n}\n")
+    # (the dropdown hands a selection to OnRunModelSelected, which the editor test calls as a click would, and says
+    # the words it returns: the handler itself never writes the status line, so the test leaves the live one alone)
+    dropdown = _folded(_body(panel, "TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()", "\n}\n"))
     assert "OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How) " \
-           "{ OnRunModelSelected(Item, How); })" in _folded(dropdown)
+           "{ const FString Said = OnRunModelSelected(Item, How); if (!Said.IsEmpty()) " \
+           "{ FAutopilotSession::Get().Say(Said); } })" in dropdown
     selected = _body(panel, "FString SPlaytestPanel::OnRunModelSelected(", "\n}\n")
+    assert "Say(" not in selected
     assert "ESelectInfo::Direct" in selected  # (the box set from code saves nothing)
     assert selected.index("bPlayable") < selected.index("PickRunModel(*Item)")  # (a greyed model: said, not picked)
     # (Run again keeps the run's own pair: it copies the run's frame)

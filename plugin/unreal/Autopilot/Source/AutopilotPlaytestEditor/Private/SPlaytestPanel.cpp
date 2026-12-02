@@ -2025,7 +2025,14 @@ TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()
 						.ColorAndOpacity(FSlateColor(bPlayable ? AutopilotColor::Text() : AutopilotColor::Muted()))
 					];
 			})
-			.OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How) { OnRunModelSelected(Item, How); })
+			.OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How)
+			{
+				const FString Said = OnRunModelSelected(Item, How);
+				if (!Said.IsEmpty())
+				{
+					FAutopilotSession::Get().Say(Said);
+				}
+			})
 			[
 				SNew(STextBlock)
 				.Font(FAutopilotStyle::Font(EAutopilotFont::Body, 13.f))
@@ -2045,10 +2052,8 @@ FString SPlaytestPanel::OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& 
 	}
 	if (!Item->bPlayable)
 	{
-		// (said, and the pick stays: a model Aura's list greys)
-		const FString Said = FString::Printf(TEXT("%s: %s"), *Item->Label, Item->Reason.IsEmpty() ? TEXT("can't be picked here") : *Item->Reason);
-		FAutopilotSession::Get().Say(Said);
-		return Said;
+		// (its words for the status line, and the pick stays: a model Aura's list greys)
+		return FString::Printf(TEXT("%s: %s"), *Item->Label, Item->Reason.IsEmpty() ? TEXT("can't be picked here") : *Item->Reason);
 	}
 	PickRunModel(*Item);
 	return FString();
