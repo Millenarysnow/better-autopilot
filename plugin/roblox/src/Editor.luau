@@ -410,7 +410,8 @@ function Editor:_onBrainFrame(frame: any)
 		self.link.role = tostring(frame.role or "")
 		self.connection += 1
 		self.brainSteers, self.brainAccount, self.brainSetup = false, false, false
-		self.brainSteerModes, self.brainDetectors, self.brainInstructions = false, false, false
+		self.brainSteerModes, self.brainDetectors = false, false
+		self.brainInstructions = false
 		for _, f in ipairs(frame.features or {}) do
 			if f == "steer" then
 				self.brainSteers = true
