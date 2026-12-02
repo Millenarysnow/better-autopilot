@@ -341,16 +341,6 @@ namespace PlaytestAccount
 		}
 	}
 
-	TSharedRef<FJsonObject> SaveRunChoiceFrame(const FPlaytestRunChoices& Choices, const FPlaytestRunModel& Item)
-	{
-		TSharedRef<FJsonObject> Pair = MakeShared<FJsonObject>();
-		AddRunPick(Pair, Choices, Item);
-		TSharedRef<FJsonObject> Frame = MakeShared<FJsonObject>();
-		Frame->SetStringField(TEXT("type"), TEXT("save_preferences"));
-		Frame->SetObjectField(TEXT("run_choice"), Pair);
-		return Frame;
-	}
-
 	const TArray<FString>& CodingAgents()
 	{
 		static const TArray<FString> Agents = { TEXT("claude"), TEXT("codex"), TEXT("opencode") };

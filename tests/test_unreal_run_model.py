@@ -1,8 +1,9 @@
 """The Unreal plugin's run box model dropdown: the account frame's run_choices read, the pick sent with the run and
-saved (for this project in the editor's per-project settings, and for the machine through save_preferences), and the
-order (the run box's pick > serve's --model > a remembered pick). The plugin is C++, built separately: these read its
-source as text. They are tripwires for the pinned lines, not runs of the plugin (a reformat fails them; a bug beside a
-pinned line passes). Its automation tests (PlaytestRunChoicesTests.cpp, AutopilotPanelTests.cpp) run in the editor."""
+kept for this project only (the editor's per-project settings; never the agent service's pair for the computer),
+and the order (the run box's pick > serve's --model > a remembered pick). The plugin is C++, built separately: these
+read its source as text. They are tripwires for the pinned lines, not runs of the plugin (a reformat fails them; a
+bug beside a pinned line passes). Its automation tests (PlaytestRunChoicesTests.cpp, AutopilotPanelTests.cpp) run in
+the editor."""
 
 import os
 import re
@@ -49,18 +50,19 @@ def test_the_run_box_starts_on_the_run_box_s_pick_then_the_model_flag_then_this_
     assert "bOutProjectMissing = true;" in start
 
 
-def test_the_pick_goes_with_the_run_and_is_saved_for_the_machine():
+def test_the_pick_goes_with_the_run_and_is_never_saved_for_the_computer():
+    """Per project only (Jay, 3 Dec): a pick never becomes the agent service's pair for the computer, so the other
+    plugins' runs play as before. No save_preferences anywhere in the Unreal plugin, nor its answer."""
     source = _read(PLAYTEST, "Private", "PlaytestAccount.cpp")
     add = _body(source, "void AddRunPick(")
     assert 'SetStringField(TEXT("agent"), Item.Agent)' in add and 'SetStringField(TEXT("model"), Item.Model)' in add
     assert 'SetBoolField(TEXT("own"), Item.bOwn)' in add and "Choices.bAuraList || Item.bOwn" in add
-    save = _body(source, "TSharedRef<FJsonObject> SaveRunChoiceFrame(")
-    assert 'TEXT("save_preferences")' in save and 'TEXT("run_choice")' in save and "AddRunPick(" in save
-    subsystem = _read(PLAYTEST, "Private", "PlaytestSubsystem.cpp")
-    assert "Send(PlaytestAccount::SaveRunChoiceFrame(Choices, Item));" in subsystem
-    # (a save the agent service refused is said, not dropped: a remote agent service saves nothing)
-    said = _body(subsystem, 'else if (Type == TEXT("preferences_saved"))')
-    assert "Status(" in said
+    for folder, _dirs, files in os.walk(SOURCE):
+        for name in files:
+            text = _read(folder, name)
+            for word in ("save_preferences", "SaveRunChoice", "preferences_saved", "remembered for this computer",
+                         "not remembered for this computer"):
+                assert word not in text, (name, word)
 
 
 def test_this_project_s_pick_is_kept_with_the_time_limit():
@@ -83,7 +85,7 @@ def test_the_composer_has_the_model_dropdown_and_run_sends_its_pick():
         < run.index("FAutopilotSession::Get().StartRun(")
     assert "AddRunPick" not in run and "FAutopilotSession::RunFrame(" not in run  # (one place builds the frame)
     pick = _body(panel, "void SPlaytestPanel::PickRunModel(", "\n}\n")
-    assert "Settings->SaveConfig();" in pick and "SaveRunChoice(" in pick
+    assert "Settings->SaveConfig();" in pick and "Bridge" not in pick  # (this project's settings, nothing sent)
     # (the dropdown hands a selection to OnRunModelSelected, which the editor test calls as a click would)
     dropdown = _body(panel, "TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()", "\n}\n")
     assert "OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How) " \
@@ -106,10 +108,11 @@ def test_a_kept_autopilot_s_own_pick_is_the_own_entry_whatever_its_id_now():
 
 
 def test_the_editor_test_checks_what_a_pick_sends_and_what_run_starts_with():
-    """The pick's save and Run's frame, as the editor test drives them (it can't press Run: that starts a run on the
-    agent service the editor is connected to)."""
+    """That a pick sends nothing, and Run's frame, as the editor test drives them (it can't press Run: that starts a
+    run on the agent service the editor is connected to)."""
     body = _folded(_body(_read(EDITOR, "AutopilotPanelTests.cpp"), "bool FAutopilotRunModelTest::RunTest(", "\n}\n"))
-    assert "Bridge->TestSent = " in body and '"save_preferences"' in body and '"run_choice"' in body
     assert "OnRunModelSelected(" in body and "ESelectInfo::OnMouseClick" in body and "ESelectInfo::Direct" in body
+    assert 'TestEqual(TEXT("kept for this project"), Settings->RunPickAura.Model' in body
     assert "RunStartFrame(" in body
-    assert "friend class FAutopilotRunModelTest;" in _read(PLAYTEST, "Public", "PlaytestSubsystem.h")
+    # (no subsystem is needed: a pick sends nothing, which the whole-source check above proves)
+    assert "TestSent" not in body and "FAutopilotRunModelTest" not in _read(PLAYTEST, "Public", "PlaytestSubsystem.h")

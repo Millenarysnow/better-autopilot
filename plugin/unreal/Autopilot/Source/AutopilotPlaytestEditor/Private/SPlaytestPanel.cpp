@@ -2081,10 +2081,9 @@ FPlaytestRunPick SPlaytestPanel::ProjectRunPick(bool bAura) const
 
 void SPlaytestPanel::PickRunModel(const FPlaytestRunModel& Item)
 {
-	// Kept for this project (beside the Time limit), one for each way runs go, and for the computer: a project with no
-	// pick of its own starts on it
-	const FPlaytestAccount Account = ShownAccount();
-	const bool bAura = Account.Mode == TEXT("aura");
+	// Kept for this project only (beside the Time limit), one for each way runs go: never the agent service's pair for
+	// the computer, so the other editors' runs and a project with no pick of its own play as the agent service says
+	const bool bAura = ShownAccount().Mode == TEXT("aura");
 	UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
 	FPlaytestRunPickSetting& Kept = bAura ? Settings->RunPickAura : Settings->RunPickOwnKeys;
 	Kept.Agent = Item.Agent;
@@ -2092,11 +2091,6 @@ void SPlaytestPanel::PickRunModel(const FPlaytestRunModel& Item)
 	Kept.bOwn = Item.bOwn;
 	Settings->SaveConfig();
 	bRunModelPicked[bAura ? 1 : 0] = true;  // (picked here: it wins over serve's --model from now on)
-	// (the tests' subsystem when they set one: a test never saves to the agent service the editor is connected to)
-	if (UPlaytestSubsystem* Bridge = TestBridge.IsValid() ? TestBridge.Get() : UPlaytestSubsystem::Get())
-	{
-		Bridge->SaveRunChoice(Account.RunChoices, Item);
-	}
 }
 
 TSharedRef<SWidget> SPlaytestPanel::MakeOutOfCredits()

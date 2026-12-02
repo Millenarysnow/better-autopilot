@@ -1,5 +1,5 @@
 // Automation tests of the run box's Model dropdown (Session Frontend > Automation: AutopilotPlaytest.RunChoices): the
-// account frame's run_choices read, the entry the run box starts on, and what a run and a save send. The frames are
+// account frame's run_choices read, the entry the run box starts on, and what a run sends. The frames are
 // the agent service's (autopilot/run_choice.py; tests/test_run_choice.py has them).
 
 #include "Misc/AutomationTest.h"
@@ -181,13 +181,6 @@ bool FPlaytestRunChoicesFramesTest::RunTest(const FString& Parameters)
 	TSharedRef<FJsonObject> OneRun = MakeShared<FJsonObject>();
 	PlaytestAccount::AddRunPick(OneRun, One, One.Items[0]);
 	TestTrue(TEXT("no list: own sent"), OneRun->TryGetBoolField(TEXT("own"), bOwn) && bOwn);
-
-	const TSharedRef<FJsonObject> Save = PlaytestAccount::SaveRunChoiceFrame(Aura, Aura.Items[3]);
-	TestEqual(TEXT("save_preferences"), Save->GetStringField(TEXT("type")), FString(TEXT("save_preferences")));
-	const TSharedPtr<FJsonObject>* Pair = nullptr;
-	TestTrue(TEXT("run_choice"), Save->TryGetObjectField(TEXT("run_choice"), Pair) && Pair
-		&& (*Pair)->GetStringField(TEXT("agent")) == TEXT("codex") && (*Pair)->GetStringField(TEXT("model")) == TEXT("gpt-6.1-sol"));
-	TestFalse(TEXT("no share sent with it"), Save->HasField(TEXT("share")));
 	return true;
 }
 

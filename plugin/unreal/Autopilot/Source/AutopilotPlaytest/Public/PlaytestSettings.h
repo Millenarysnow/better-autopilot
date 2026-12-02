@@ -76,9 +76,9 @@ public:
 	int32 RunTimeLimitMinutes = 30;
 
 	/**
-	 * The Autopilot tab's Model as last picked on this project, one for runs through Aura and one for your own keys (as
-	 * the agent service keeps one of each for the computer). The run box starts on it while it is offered, unless the
-	 * agent service was started with --model; empty: the agent service's choice. Set in the tab's composer.
+	 * The Autopilot tab's Model as last picked on this project, one for runs through Aura and one for your own keys. Kept
+	 * here only (never sent to the agent service for the computer). The run box starts on it while it is offered, unless
+	 * the agent service was started with --model; empty: the agent service's choice. Set in the tab's composer.
 	 */
 	UPROPERTY(config)
 	FPlaytestRunPickSetting RunPickAura;

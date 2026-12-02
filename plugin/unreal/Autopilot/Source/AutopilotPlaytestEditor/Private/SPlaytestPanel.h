@@ -123,7 +123,7 @@ private:
 	bool ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const;
 	/** This project's pick for the way runs go (bAura: through Aura, else your own keys). */
 	FPlaytestRunPick ProjectRunPick(bool bAura) const;
-	/** A Model picked: kept for this project and for the computer (the agent service's save_preferences). */
+	/** A Model picked: kept for this project only (nothing is sent to the agent service). */
 	void PickRunModel(const FPlaytestRunModel& Item);
 	/**
 	 * The dropdown's selection: set from code (Direct), nothing; a greyed entry, its reason said (and returned); else
@@ -412,7 +412,7 @@ private:
 	TOptional<FPlaytestAccount> TestAccount;  // (the layout test's account, in place of the agent service's)
 	TOptional<bool> TestRunning;              // (the tests' run going, in place of the session's)
 	TOptional<bool> TestConnected;            // (the tests' connection, in place of the subsystem's)
-	TWeakObjectPtr<UPlaytestSubsystem> TestBridge;  // (the tests' subsystem for the Bug detectors switch and the Model dropdown's save, in place of the engine's)
+	TWeakObjectPtr<UPlaytestSubsystem> TestBridge;  // (the tests' subsystem for the Bug detectors switch, in place of the engine's)
 	TOptional<EMemoryView> TestMemory;        // (the tests' memory_state, in place of the subsystem's)
 	TOptional<FString> TestMemoryLine;        // (the tests' words after Memory, in place of the subsystem's)
 	TOptional<bool> TestAuraApp;              // (the tests': the Aura app installed or not)

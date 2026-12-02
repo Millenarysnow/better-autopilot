@@ -1083,18 +1083,6 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 			}
 		}
 	}
-	else if (Type == TEXT("preferences_saved"))
-	{
-		// (a run box's pick the agent service didn't keep, e.g. one not on this computer: said, the run box keeps it here)
-		bool bOk = true;
-		Message->TryGetBoolField(TEXT("ok"), bOk);
-		if (!bOk)
-		{
-			FString Why;
-			Message->TryGetStringField(TEXT("message"), Why);
-			Status(FString::Printf(TEXT("Model not remembered for this computer: %s"), *Why));
-		}
-	}
 	else if (Type == TEXT("aura_sign_in"))
 	{
 		FPlaytestSignIn Said;
@@ -1153,14 +1141,6 @@ void UPlaytestSubsystem::RequestAccount()
 	if (HasAccountFeature())
 	{
 		SendType(TEXT("account"));
-	}
-}
-
-void UPlaytestSubsystem::SaveRunChoice(const FPlaytestRunChoices& Choices, const FPlaytestRunModel& Item)
-{
-	if (HasAccountFeature())
-	{
-		Send(PlaytestAccount::SaveRunChoiceFrame(Choices, Item));
 	}
 }
 

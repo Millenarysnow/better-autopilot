@@ -182,9 +182,6 @@ namespace PlaytestAccount
 	/** Adds Item to a run's start frame: "agent", "model", and "own" with Aura's list or for Autopilot's own model. */
 	AUTOPILOTPLAYTEST_API void AddRunPick(const TSharedRef<FJsonObject>& Frame, const FPlaytestRunChoices& Choices, const FPlaytestRunModel& Item);
 
-	/** {"type": "save_preferences", "run_choice": {agent, model, own?}}: the agent service remembers Item for the machine. */
-	AUTOPILOTPLAYTEST_API TSharedRef<FJsonObject> SaveRunChoiceFrame(const FPlaytestRunChoices& Choices, const FPlaytestRunModel& Item);
-
 	/** The Coding Agents the first-run setup offers, in its dropdown's order: "claude", "codex", "opencode" (the default). */
 	AUTOPILOTPLAYTEST_API const TArray<FString>& CodingAgents();
 
