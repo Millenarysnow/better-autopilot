@@ -1196,8 +1196,10 @@ def test_after_a_long_idle_with_aura_down_the_run_plays_autopilot_s_own_and_says
     assert len(said) == 1, link.sent
 
 
-def test_a_read_that_fails_once_in_the_fetch_thread_leaves_the_list_asked_for_later(signed_in, monkeypatch):
-    real, failed = account.aura_models, []
+def test_a_read_that_fails_once_in_the_fetch_thread_leaves_the_list_asked_for_later(signed_in, monkeypatch, capsys):
+    """Not a dead thread: one log line, and the next account frame asks Aura."""
+    real, failed, died = account.aura_models, [], []
+    monkeypatch.setattr(threading, "excepthook", lambda args: died.append(args.exc_type.__name__))
 
     def aura_models(link=None):
         if threading.current_thread().name == "aura-models" and not failed:
@@ -1211,6 +1213,9 @@ def test_a_read_that_fails_once_in_the_fetch_thread_leaves_the_list_asked_for_la
     assert wait_until(lambda: failed and not account._models["asking"])
     account.send_state(link)
     assert wait_until(lambda: len(signed_in.asked) == 1), signed_in.asked
+    assert died == []
+    said = [line for line in capsys.readouterr().out.splitlines() if "model list" in line]
+    assert len(said) == 1 and "OSError" in said[0], said
 
 
 def test_a_connection_s_own_session_changing_hides_the_list(signed_in):
