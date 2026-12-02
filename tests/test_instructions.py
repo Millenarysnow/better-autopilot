@@ -428,3 +428,90 @@ def test_clearing_the_box_clears_it_for_the_team(storage, tmp_path):
     storage.sync().save(a)
     storage.sync().restore(b)
     assert instructions.read(b) == "" and "workflows/all.md" not in storage.files
+
+
+# The four plugins, read as source (no editor here: what each one's code says, not how it draws). Each one fails if
+# its box goes back to throwing away a refused save, saving without the text it was typed over, or reading only on
+# connect, or if its words drift from the others'.
+
+PLUGINS = {
+    "roblox": ("roblox/src/Editor.luau", "roblox/src/SettingsPage.luau", "roblox/src/Dock.luau"),
+    "godot": ("godot/addons/autopilot/editor_bridge.gd", "godot/addons/autopilot/ui/settings_page.gd",
+              "godot/addons/autopilot/dock.gd"),
+    "unity": ("unity/com.ramenvr.autopilot/Runtime/PlaytestClient.cs",
+              "unity/com.ramenvr.autopilot/Editor/AutopilotView.Settings.cs",
+              "unity/com.ramenvr.autopilot/Editor/AutopilotView.cs"),
+    "unreal": ("unreal/Autopilot/Source/AutopilotPlaytest/Private/PlaytestSubsystem.cpp",
+               "unreal/Autopilot/Source/AutopilotPlaytestEditor/Private/SPlaytestPanel.cpp",
+               "unreal/Autopilot/Source/AutopilotPlaytestEditor/Private/SPlaytestPanel.cpp"),
+}
+
+
+def _plugin(name):
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent / "plugin"
+    client, page, opener = (" ".join((root / rel).read_text("utf-8").split()) for rel in PLUGINS[name])
+    return client, page, opener
+
+
+@pytest.mark.parametrize("name", sorted(PLUGINS))
+def test_each_plugin_sends_the_base_and_keeps_a_refused_save_in_the_box(name):
+    client, page, _ = _plugin(name)
+    sends_base = {"roblox": 'base = self.instructionsBase', "godot": '"base": instructions_base',
+                  "unity": '["base"] = instructionsBase', "unreal": 'SetStringField(TEXT("base"), InstructionsBase)'}
+    assert sends_base[name] in client
+    # (the answer to a save: the draft goes only when it was taken; refused, the base moves to the file's text)
+    kept = {"roblox": "if frame.ok == false then self.instructionsBase = self.instructions.text else "
+                      "self.instructionsDraft = nil end",
+            "godot": "if saved: instructions_draft = null else: instructions_base = str(instructions[\"text\"])",
+            "unity": 'if (InstructionsMessage == "") InstructionsDraft = null; else instructionsBase = Instructions;',
+            "unreal": "if (bSaved) { bInstructionsDraft = false; InstructionsDraft.Empty(); } else { "
+                      "InstructionsBase = Instructions; }"}
+    assert kept[name] in client
+    # (a save only when the words changed since the last read or answer)
+    dirty = {"roblox": "if not self.instructionsDirty then return false end",
+             "godot": "if not instructions_dirty or not can_set_instructions(): return false",
+             "unity": "if (!instructionsDirty) return;", "unreal": "if (!bInstructionsDirty) {"}
+    assert dirty[name] in client
+
+
+@pytest.mark.parametrize("name", sorted(PLUGINS))
+def test_each_plugin_reads_again_when_settings_opens(name):
+    _, _, opener = _plugin(name)
+    opens = {"roblox": "self.editor:askAccount() self.editor:readInstructions()",
+             "godot": "ask_account() bridge.read_instructions()",
+             "unity": 'if (Page == "settings") EditorHost.Client?.ReadInstructions();',
+             "unreal": "Bridge->RequestAccount(); Bridge->ReadInstructions();"}
+    assert opens[name] in opener
+
+
+def test_the_four_plugins_say_the_same_words():
+    words = ("Instructions for Autopilot",
+             "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, "
+             "and Autopilot never edits them.",
+             "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin.",
+             "Connect to the agent service to edit these instructions.",
+             "Not saved yet: leave the box to save.",
+             "Not connected: connect first to save the Instructions for Autopilot")
+    import pathlib
+
+    header = (pathlib.Path(__file__).resolve().parent.parent / "plugin" / "unreal" / "Autopilot" / "Source" /
+              "AutopilotPlaytest" / "Public" / "PlaytestSubsystem.h").read_text("utf-8")  # (the older-service line)
+    for name in PLUGINS:
+        text = " ".join(_plugin(name)) + (header if name == "unreal" else "")
+        text = text.replace('" .. "', "").replace('" + "', "").replace('"\n\t+ "', "")
+        for w in words:
+            assert w in text, (name, w)
+
+
+def test_the_roblox_mirror_gets_the_text_only_when_it_changed():
+    import pathlib
+
+    root = pathlib.Path(__file__).resolve().parent.parent / "plugin"
+    dock = (root / "roblox" / "src" / "Dock.luau").read_text("utf-8")
+    state = dock[dock.index("function Dock.editorState(ed: any): any"):]
+    state = state[:state.index("\nend\n")]
+    assert "local told = if ed.instructions ~= ed.instructionsSent then ed.instructions else nil" in state
+    assert "instructions = told," in state and "instructions = ed.instructions," not in state
+    assert "s.ed.instructions = ed.instructions" in dock  # (the snapshot: whole)
