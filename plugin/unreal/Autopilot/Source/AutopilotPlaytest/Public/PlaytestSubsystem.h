@@ -149,6 +149,11 @@ public:
 	void SignOutOfAura();
 	/** Forget the last sign-in frame (the tab shows nothing for it). */
 	void ClearSignIn();
+	/**
+	 * The agent service remembers Item, picked in the run box's Model dropdown, for the computer ("save_preferences",
+	 * "run_choice"): a project with no pick of its own starts on it. Nothing when it doesn't take account frames.
+	 */
+	void SaveRunChoice(const FPlaytestRunChoices& Choices, const FPlaytestRunModel& Item);
 
 	/** Ask the brain to start a run: {"kind": "verify"|"explore"|"goal", ...} (see docs/protocol.md). */
 	void StartRun(const TSharedRef<FJsonObject>& Run);

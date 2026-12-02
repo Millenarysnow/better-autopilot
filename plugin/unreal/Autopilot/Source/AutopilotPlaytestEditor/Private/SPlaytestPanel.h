@@ -57,6 +57,7 @@ class SPlaytestPanel : public SCompoundWidget
 	friend class FAutopilotSettingCardsTest; // (the Settings page's Time limit, sharing and Claude Code & Codex plates: AutopilotPanelTests.cpp)
 	friend class FAutopilotActivityTest;     // (the activity feed: the Feed tab's stage groups, folds; the Live page's lines: AutopilotPanelTests.cpp)
 	friend class FAutopilotDetectorsSwitchTest;  // (the Settings page's Bug detectors switch and what it sends: AutopilotPanelTests.cpp)
+	friend class FAutopilotRunModelTest;     // (the composer's Model dropdown: AutopilotPanelTests.cpp)
 public:
 	SLATE_BEGIN_ARGS(SPlaytestPanel) {}
 		/** The folder of autopilot.env, which the setup's keys go to ("": the user settings folder; the layout test's own). */
@@ -113,6 +114,17 @@ private:
 	/** Connect now when set up and not connected (or connecting): not after the user's Disconnect, nor while a refusal stands. */
 	void AutoConnect();
 	TSharedRef<SWidget> MakeComposer();
+	/** The composer's Model dropdown (the account frame's run_choices); collapsed when the agent service offers none. */
+	TSharedRef<SWidget> MakeRunModel();
+	/**
+	 * The Model the run box shows and Run sends (PlaytestAccount::StartRunModel's order), false when none is offered.
+	 * bOutProjectMissing: this project's pick isn't offered now (Run says so in one status line).
+	 */
+	bool ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const;
+	/** This project's pick for the way runs go now (through Aura or your own keys). */
+	FPlaytestRunPick ProjectRunPick() const;
+	/** A Model picked: kept for this project and for the computer (the agent service's save_preferences). */
+	void PickRunModel(const FPlaytestRunModel& Item);
 	TSharedRef<SWidget> MakeLive();
 	TSharedRef<SWidget> MakeStageTrack();
 	/** The stage bar's width: the Live page's, less its margins. */
@@ -299,6 +311,9 @@ private:
 
 	int32 Minutes = 10;     // the first-run Explore card's minutes of play
 	int32 TimeLimit = 30;   // the composer's Time limit
+	TArray<TSharedPtr<FPlaytestRunModel>> RunModelItems;  // the Model dropdown's entries, filled when it opens
+	TSharedPtr<SComboBox<TSharedPtr<FPlaytestRunModel>>> RunModelCombo;
+	bool bRunModelPicked[2] = { false, false };  // a Model picked in this run box since the tab opened: own keys, Aura
 	int32 SelectedId = INDEX_NONE;  // INDEX_NONE: New run (the composer)
 	int32 Tab = TabMain;
 	bool bNarrow = false;
@@ -387,7 +402,7 @@ private:
 	TOptional<FPlaytestAccount> TestAccount;  // (the layout test's account, in place of the agent service's)
 	TOptional<bool> TestRunning;              // (the tests' run going, in place of the session's)
 	TOptional<bool> TestConnected;            // (the tests' connection, in place of the subsystem's)
-	TWeakObjectPtr<UPlaytestSubsystem> TestBridge;  // (the tests' subsystem for the Bug detectors switch, in place of the engine's)
+	TWeakObjectPtr<UPlaytestSubsystem> TestBridge;  // (the tests' subsystem for the Bug detectors switch and the Model dropdown's save, in place of the engine's)
 	TOptional<EMemoryView> TestMemory;        // (the tests' memory_state, in place of the subsystem's)
 	TOptional<FString> TestMemoryLine;        // (the tests' words after Memory, in place of the subsystem's)
 	TOptional<bool> TestAuraApp;              // (the tests': the Aura app installed or not)

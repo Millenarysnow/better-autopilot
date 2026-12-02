@@ -211,6 +211,15 @@ The processes are watched on threads of their own: nothing waits on the editor's
    - **Goal**: something to get done, e.g. "Kill the boss while keeping your health above 20% of its maximum
      value.". The Time limit is the whole run's.
 
+   The **Model** dropdown left of the Time limit (shown when the agent service offers a choice) is what the run plays
+   with: signed in to Aura, **Autopilot's own** model first (what runs play when you never pick), then the models
+   Aura's chat offers, billed as Aura bills them (one greyed with why when it can't play here); with your own keys,
+   each Coding Agent's models for your key. Your pick is kept for this project (one for runs through Aura, one for your
+   own keys) and remembered by the agent service for the computer, so a project you haven't picked in starts on it. An
+   agent service started with `--model` starts the box on that model until you pick one in it. A model this project
+   kept that isn't offered now (e.g. while Aura's list hasn't come) leaves the box on the agent service's choice, and
+   **Run** says so on the status line. **Run again** plays the run's own model.
+
    The agent service reads the command line's prompts the same way. Runs are real time: the game runs on while the
    agent decides. The agent starts Play In Editor by itself when it needs the game running, and ends it when the run
    is done.
