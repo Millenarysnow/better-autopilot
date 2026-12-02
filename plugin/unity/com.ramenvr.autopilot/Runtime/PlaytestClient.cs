@@ -195,7 +195,10 @@ namespace Autopilot.Playtest
         // in the box), and the text it was typed over (sent as the save's "base": a file changed since is not replaced)
         public string InstructionsDraft { get; private set; }
         string instructionsBase = "";
-        bool instructionsDirty, instructionsSaving;
+        bool instructionsDirty;
+        // The answers awaited on this connection in the order asked (true: a save's, false: a read's; the agent service
+        // answers in order). A read's answer never replaces the draft
+        readonly Queue<bool> instructionsAwaited = new Queue<bool>();
         public string Problem { get; private set; } = "";
         public int ProblemCode { get; private set; }
         public string LastStatus { get; private set; } = "";
@@ -623,6 +626,7 @@ namespace Autopilot.Playtest
             Connected = connected;
             if (connected) ++connectionSerial;
             else ForgetMemoryState();
+            ForgetInstructionAnswers();  // (either way, no answer of the old connection will come)
             OnConnectionChanged?.Invoke(connected);
         }
 
@@ -898,7 +902,7 @@ namespace Autopilot.Playtest
                 InstructionsDraft = null;
                 return;
             }
-            instructionsSaving = true;
+            instructionsAwaited.Enqueue(true);
             Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text, ["base"] = instructionsBase });
         }
 
@@ -914,7 +918,17 @@ namespace Autopilot.Playtest
         // the box, from Aura's box, a hand edit or the team's sync before a run)
         public void ReadInstructions()
         {
-            if (CanSetInstructions) Send(new Dictionary<string, object> { ["type"] = "instructions" });
+            if (!CanSetInstructions) return;
+            instructionsAwaited.Enqueue(false);
+            Send(new Dictionary<string, object> { ["type"] = "instructions" });
+        }
+
+        // The connection ended or a new one began: no answer of the old one will come. What was typed and not saved
+        // stays in the box and is sent again the next time the box is left
+        void ForgetInstructionAnswers()
+        {
+            instructionsAwaited.Clear();
+            if (InstructionsDraft != null) instructionsDirty = true;
         }
 
         // -- the account (docs/protocol.md, Account) ------------------------------------------------------------
@@ -1222,7 +1236,8 @@ namespace Autopilot.Playtest
                     // (every connection: what this client knew of the account may be stale)
                     AskAccount();
                     // (and the project's Instructions for Autopilot, for the Settings page's box)
-                    if (BrainInstructions) Send(new Dictionary<string, object> { ["type"] = "instructions" });
+                    ForgetInstructionAnswers();
+                    ReadInstructions();
                     break;
                 case "status":
                     Status(Json.Str(m, "text"));
@@ -1273,10 +1288,9 @@ namespace Autopilot.Playtest
                     InstructionsLimit = Math.Max(1, (int)Json.Num(m, "limit", 8000));
                     InstructionsMessage = Json.Bool(m, "ok", false) ? "" : Json.Str(m, "message");
                     InstructionsKnown = true;
-                    if (instructionsSaving)
+                    if (instructionsAwaited.Count > 0 && instructionsAwaited.Dequeue())
                     {
                         // (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
-                        instructionsSaving = false;
                         if (InstructionsMessage == "") InstructionsDraft = null;
                         else instructionsBase = Instructions;
                     }
