@@ -82,12 +82,13 @@ var brain_instructions := false
 ## connected, and the answer to each save): known once read; message: why the last save was refused ("" when it wasn't).
 var instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": ""}
 ## What was typed in the box and not saved yet (null: nothing), the text it was typed over (sent as the save's "base": a
-## file changed since is not replaced), whether it changed since the last save or answer, and whether a save's answer is
-## awaited. A refused save keeps the draft.
+## file changed since is not replaced), whether it changed since the last save or answer, and the answers awaited on this
+## connection in the order asked (true: a save's, false: a read's; the agent service answers in order). A refused save
+## keeps the draft; a read never replaces it.
 var instructions_draft = null
 var instructions_base := ""
 var instructions_dirty := false
-var instructions_saving := false
+var instructions_awaited: Array[bool] = []
 ## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
 ## Aura); account, its last account frame ({} until one came; kept after the connection closes).
 var brain_account := false
@@ -164,6 +165,7 @@ func disconnect_from_brain() -> void:
 ## The connection closed: its memory_state isn't true any more (the agent service removed from this computer, say).
 ## The next connection's says again.
 func _forget_memory() -> void:
+	_forget_instruction_answers()  # (every way a connection ends comes here: its answers won't come)
 	if not memory_known:
 		return
 	memory_known = false
@@ -344,7 +346,7 @@ func set_instructions(text: String) -> bool:
 		return false
 	if not link.send({"type": "instructions", "text": text, "base": instructions_base}):
 		return false
-	instructions_saving = true
+	instructions_awaited.append(true)
 	return true
 
 
@@ -359,8 +361,16 @@ func typed_instructions(text: String) -> void:
 ## Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind it,
 ## from Aura's box, a hand edit or the team's sync before a run).
 func read_instructions() -> void:
-	if can_set_instructions():
-		link.send({"type": "instructions"})
+	if can_set_instructions() and link.send({"type": "instructions"}):
+		instructions_awaited.append(false)
+
+
+## The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays in the
+## box and is sent again the next time the box is left.
+func _forget_instruction_answers() -> void:
+	instructions_awaited.clear()
+	if instructions_draft != null:
+		instructions_dirty = true
 
 
 ## Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it.
@@ -499,8 +509,8 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			connection_changed.emit(true)
 			if brain_account:
 				request_account()  # (every connection: what the dock shows of the account may be stale)
-			if brain_instructions:
-				link.send({"type": "instructions"})  # (the project's Instructions for Autopilot, for the Settings' box)
+			_forget_instruction_answers()
+			read_instructions()  # (the project's Instructions for Autopilot, for the Settings' box)
 			# AUTOPILOT_PLAYTEST_START (a run as JSON, e.g. {"kind": "verify", "claim": "..."}): start it once connected, as
 			# the dock's buttons would (an editor run without anyone at it: automation, a headless editor)
 			var auto := OS.get_environment("AUTOPILOT_PLAYTEST_START")
@@ -557,8 +567,9 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			instructions = {"known": true, "text": str(frame.get("text", "")), "path": str(frame.get("path", "")),
 				"limit": maxi(1, int(limit)) if typeof(limit) in [TYPE_INT, TYPE_FLOAT] else 8000,
 				"message": "" if saved else str(frame.get("message", ""))}
-			if instructions_saving:  # (the answer to a save: taken, the draft goes; refused, it stays in the box)
-				instructions_saving = false
+			# (the answer to a save: taken, the draft goes; refused, it stays in the box. A read's never touches the draft)
+			var was_save: bool = not instructions_awaited.is_empty() and instructions_awaited.pop_front()
+			if was_save:
 				if saved:
 					instructions_draft = null
 				else:
