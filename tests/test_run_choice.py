@@ -1041,3 +1041,55 @@ def test_signing_in_again_asks_aura_at_once_even_for_the_same_account(signed_in,
         sign_in_as("user1", "one@x")  # (signed in again in a terminal: autopilot login)
         account.send_state(link)
     assert wait_until(lambda: len(signed_in.asked) == 2), signed_in.asked
+
+
+def test_an_answer_landing_after_the_aura_app_switched_account_is_dropped(signed_in, monkeypatch):
+    """The Aura app's session comes first: its account changes while the fetch is out (no forget_models here)."""
+    gate, started, asked_as = threading.Event(), threading.Event(), []
+    app = ["app-user1"]
+    monkeypatch.setattr(aura, "client_session", lambda *a, **k: ("http://127.0.0.1:41200", app[0]))
+
+    def fetch(link=None, http=None):
+        asked_as.append(app[0])
+        started.set()
+        if app[0] == "app-user1":
+            gate.wait(5)
+            return "ok", run_choice.aura_list(AURA_LIST)
+        return "ok", run_choice.aura_list(USER2_LIST)
+
+    monkeypatch.setattr(account, "fetch_models", fetch)
+    link = Link()
+    account.send_state(link)
+    assert started.wait(2)
+    app[0] = "app-user2"
+    gate.set()
+    assert wait_until(lambda: keys_shown(link) == ["team-two-model"]), keys_shown(link)
+    assert asked_as == ["app-user1", "app-user2"]
+
+
+def test_an_answer_landing_after_a_sign_out_and_in_here_is_dropped_even_for_the_same_account(signed_in, monkeypatch):
+    """Signed out and in again here while the fetch is out (same account, maybe another plan): its answer is dropped
+    and the list is asked for again."""
+    gate, started, answers = threading.Event(), threading.Event(), []
+
+    def fetch(link=None, http=None):
+        started.set()
+        if not answers:
+            answers.append("first")
+            gate.wait(5)
+            return "ok", run_choice.aura_list(AURA_LIST)
+        answers.append("again")
+        return "ok", run_choice.aura_list(USER2_LIST)
+
+    monkeypatch.setattr(account, "fetch_models", fetch)
+    monkeypatch.setattr(account.aura_login, "_end", lambda *a: None)
+    sign_in_as("user1", "one@x")
+    link = Link()
+    account.send_state(link)
+    assert started.wait(2)
+    account.SignIn(link).sign_out()
+    sign_in_as("user1", "one@x")
+    account.forget_models()  # (what the sign-in does)
+    gate.set()
+    assert wait_until(lambda: keys_shown(link) == ["team-two-model"]), keys_shown(link)
+    assert answers == ["first", "again"]
