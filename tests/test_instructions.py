@@ -574,3 +574,32 @@ def test_saving_the_text_the_file_already_holds_is_taken_whatever_the_base(mem, 
     cli.answer_instructions(link, {"type": "instructions", "text": "same words", "base": "an old read"})
     (answer,) = _answers(link)
     assert answer["ok"] is True and instructions.read(folder) == "same words"
+
+
+@pytest.mark.parametrize("name", sorted(PLUGINS))
+def test_each_plugin_forgets_awaited_answers_on_a_new_or_ended_connection_and_keeps_the_typed_text(name):
+    # (a source tripwire, not a run of the plugin: a save whose answer never came must not let the next read's answer
+    # drop the typed words; they are sent again the next time the box is left)
+    client, _, _ = _plugin(name)
+    forget = {"roblox": "self.instructionsAwaited = {} if self.instructionsDraft ~= nil then self.instructionsDirty = "
+                        "true end",
+              "godot": "instructions_awaited.clear() if instructions_draft != null: instructions_dirty = true",
+              "unity": "instructionsAwaited.Clear(); if (InstructionsDraft != null) instructionsDirty = true;",
+              "unreal": "InstructionsAwaited.Reset(); if (bInstructionsDraft) { bInstructionsDirty = true; }"}
+    assert forget[name] in client
+    on_welcome = {"roblox": "self:_forgetInstructionAnswers() self:readInstructions()",
+                  "godot": "_forget_instruction_answers() read_instructions()",
+                  "unity": "ForgetInstructionAnswers(); ReadInstructions();",
+                  "unreal": "ForgetInstructionAnswers(); ReadInstructions();"}
+    assert on_welcome[name] in client
+    on_end = {"roblox": 'self:_forgetInstructionAnswers() self:_fire("connection", false)',
+              "godot": "func _forget_memory() -> void: _forget_instruction_answers()",
+              "unity": "ForgetInstructionAnswers(); // (either way",
+              "unreal": "ForgetInstructionAnswers(); // (every way a connection ends"}
+    assert on_end[name] in client
+    # (an answer is a save's only when the oldest awaited one was a save)
+    in_order = {"roblox": "if table.remove(self.instructionsAwaited, 1) == true then",
+                "godot": "not instructions_awaited.is_empty() and instructions_awaited.pop_front()",
+                "unity": "if (instructionsAwaited.Count > 0 && instructionsAwaited.Dequeue())",
+                "unreal": "InstructionsAwaited.Num() > 0 && InstructionsAwaited[0]"}
+    assert in_order[name] in client
