@@ -862,6 +862,7 @@ def test_every_account_change_hides_the_last_account_s_list(signed_in, monkeypat
         account.SignIn(link).sign_out()
     elif change == "aura_app":
         monkeypatch.setattr(aura, "client_session", lambda *a, **k: ("http://127.0.0.1:41200", "app-user2"))
+        signed_in.now[0] += account.APP_CHECK_SECONDS + 0.1  # (the app's last answer is reused that long at most)
     elif change == "autopilot_login":
         sign_in_as("user2", "two@x")  # (another process wrote the kept session)
     elif change == "run_sign_in":
@@ -1160,3 +1161,109 @@ def test_serve_s_model_flag_still_sets_what_the_run_box_starts_on_through_aura(s
     assert rc["models"][0] == {"id": "claude-sonnet-5", "label": "Autopilot's own (claude-sonnet-5)",
                                "agents": ["claude"], "playable": True}
     run_choice.started_with(None)
+
+
+# -- fix round 2 ---------------------------------------------------------------------------------------------------
+
+
+def test_a_saved_pick_still_plays_after_a_long_idle_when_aura_is_healthy(signed_in, monkeypatch, played):
+    """No account frame for longer than a kept list is shown: the run start asks Aura for the list again (one fetch)
+    and posts the pick when Aura still lists it, never a key from a list too old to trust."""
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    signed_in.now[0] += account.MODELS_KEEP_SECONDS + 1  # (an idle editor: no account frame since)
+    assert account.aura_models(link) is None
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "opencode", "model": "deepseek-v4-pro"})
+    assert fake.calls[0][1]["model"] == "deepseek-v4-pro"
+    assert len(signed_in.asked) == 2  # (asked once more, by the run start)
+    assert not [f for f in link.frames("status") if "can't" in f["text"] or "isn't here" in f["text"]]
+
+
+def test_after_a_long_idle_with_aura_down_the_run_plays_autopilot_s_own_and_says_so(signed_in, monkeypatch, played):
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    signed_in.now[0] += account.MODELS_KEEP_SECONDS + 1
+    signed_in.answer = ("later", "HTTP 503")
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "opencode", "model": "deepseek-v4-pro"})
+    assert "model" not in fake.calls[0][1] and len(signed_in.asked) == 2
+    said = [f["text"] for f in link.frames("status") if "Autopilot's own model" in f["text"]]
+    assert len(said) == 1, link.sent
+
+
+def test_a_read_that_fails_once_in_the_fetch_thread_leaves_the_list_asked_for_later(signed_in, monkeypatch):
+    real, failed = account.aura_models, []
+
+    def aura_models(link=None):
+        if threading.current_thread().name == "aura-models" and not failed:
+            failed.append(1)
+            raise OSError("the account couldn't be read")
+        return real(link)
+
+    monkeypatch.setattr(account, "aura_models", aura_models)
+    link = Link()
+    account.send_state(link)
+    assert wait_until(lambda: failed and not account._models["asking"])
+    account.send_state(link)
+    assert wait_until(lambda: len(signed_in.asked) == 1), signed_in.asked
+
+
+def test_a_connection_s_own_session_changing_hides_the_list(signed_in):
+    link = Link()
+    link.auth_token = "session-of-one-account"
+    aura_with_list(signed_in, link)
+    assert "opus-5.5" in keys_shown(link)
+    link.auth_token = "session-of-another"
+    assert account.aura_models(link) is None and "opus-5.5" not in keys_shown(link)
+
+
+def test_an_own_model_that_is_also_one_of_aura_s_keys_leaves_aura_s_entry_pickable(signed_in, monkeypatch, played):
+    monkeypatch.setenv("AUTOPILOT_MODEL", "opus-5.5")
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    rc = account.state(link)["run_choices"]
+    assert [m["id"] for m in rc["models"]].count("opus-5.5") == 1
+    assert next(m for m in rc["models"] if m["id"] == "opus-5.5")["label"] == "Claude Opus 5.5"  # (Aura's entry)
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5"})
+    assert fake.calls[0][1]["model"] == "opus-5.5"
+
+
+def test_the_own_pair_is_read_one_way_whatever_the_environment_says(signed_in, monkeypatch, played):
+    """autopilot.env's AUTOPILOT_MODEL (the run box's first entry) and the environment's may differ: the pair the run
+    box offered as Autopilot's own still asks Aura for no model."""
+    signed_in.machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001",
+                            ANTHROPIC_API_KEY="dummy-anthropic-0001", AUTOPILOT_MODEL="from-the-file")
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    own = account.state(link)["run_choices"]["chosen"]
+    assert own == {"agent": "claude", "model": "from-the-file"}
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    cli.run_prompt(link, "Sell three crops", choice=own)
+    assert "model" not in fake.calls[0][1]
+
+
+def test_the_aura_app_is_asked_briefly_and_once_for_a_burst_of_frames(signed_in, monkeypatch):
+    """While a list is kept, the account frame asks the Aura app on this machine who is signed in: with a short
+    timeout, and once for frames close together (a save sends two)."""
+    asked = []
+    monkeypatch.setattr(aura, "client_session", lambda *a, **k: asked.append(k.get("timeout")) or (None, None))
+    link = Link()
+    aura_with_list(signed_in, link)
+    asked.clear()
+    signed_in.now[0] += account.APP_CHECK_SECONDS + 1  # (the background fetch's own answer has gone stale)
+    for _ in range(3):
+        account.state(link)
+    assert asked == [account.APP_CHECK_TIMEOUT]
+    signed_in.now[0] += account.APP_CHECK_SECONDS + 1
+    account.state(link)
+    assert len(asked) == 2

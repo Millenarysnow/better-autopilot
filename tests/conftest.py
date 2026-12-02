@@ -103,6 +103,7 @@ def no_aura_bill(monkeypatch):
     monkeypatch.setattr(account, "fetch_models", lambda link=None, http=None: answer.get("models", ("later", "none")))
     monkeypatch.setitem(account._bill, "credits", None)
     monkeypatch.setattr(account, "_models", account.fresh_models())
+    monkeypatch.setattr(account, "_app_seen", {"fingerprint": None, "at": None})  # (who the Aura app said is on)
     return answer
 
 

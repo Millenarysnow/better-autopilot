@@ -136,13 +136,13 @@ def client_urls(project_path=None):
     return list(dict.fromkeys(f"http://127.0.0.1:{p}" for p in ports if p.isdigit()))
 
 
-def client_session(project_path=None, http=requests):
+def client_session(project_path=None, http=requests, timeout=CLIENT_TIMEOUT):
     """Ask the Aura client on this machine for its session: (the client's URL, its access token). The URL is None
-    when no client answered; the token is None when it answered signed out. Its refresh token stays with it (it
-    rotates: one use each)."""
+    when no client answered (in `timeout` seconds a port); the token is None when it answered signed out. Its refresh
+    token stays with it (it rotates: one use each)."""
     for base in client_urls(project_path):
         try:
-            r = http.get(f"{base}/api/validateSessionToken", timeout=CLIENT_TIMEOUT)
+            r = http.get(f"{base}/api/validateSessionToken", timeout=timeout)
         except requests.RequestException:
             continue
         if r.status_code == 401:

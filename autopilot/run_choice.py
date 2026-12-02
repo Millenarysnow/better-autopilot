@@ -191,20 +191,30 @@ def aura_menu(link=None):
     None. What the run box lists first and starts on is decided here alone: Autopilot's own model first (_own_item:
     what a run with no model plays, as before the list; told apart from Aura's own Claude models by its label), then
     Aura's chat models in Aura's order. It starts as without the list: on serve's --model, else the last pick when it
-    is still offered, else on Autopilot's own model, so a user who never picks asks Aura for no model, as before."""
-    from . import account
-
+    is still offered, else on Autopilot's own model, so a user who never picks asks Aura for no model, as before.
+    An own model whose id is one of Aura's keys (serve --model auto) is Aura's entry: it is not listed twice, and a
+    run on it asks Aura for that key."""
     view = _aura_view(link)
     if view is None:
         return None
-    own = _own_item(account.user_settings())
-    first = own["models"][0]
-    view = [{"id": first["id"], "label": f"Autopilot's own ({first['label']})", "agents": [own["id"]],
-             "playable": True}] + [m for m in view if m["id"] != first["id"]]
+    own = _own_pair()
+    if own["model"] not in {m["id"] for m in view}:
+        label = MODEL_LABELS.get(own["model"], own["model"])
+        view = [{"id": own["model"], "label": f"Autopilot's own ({label})", "agents": [own["agent"]],
+                 "playable": True}] + view
     listed, pair = _by_agent(view), remembered(AURA)
     if pair is None or explicit_model() or check(pair, listed, view) is not None:
-        pair = {"agent": own["id"], "model": first["id"]}
+        pair = own
     return {"agents": listed, "models": view, "chosen": {"agent": pair["agent"], "model": pair["model"]}}
+
+
+def _own_pair():
+    """Through Aura, Autopilot's own pair as the run box offers it: Claude Code on serve's --model, else autopilot.env's
+    or the environment's AUTOPILOT_MODEL, else Autopilot's own model (_own_item). Read this one way everywhere."""
+    from . import account
+
+    item = _own_item(account.user_settings())
+    return {"agent": item["id"], "model": item["models"][0]["id"]}
 
 
 def _own_item(saved=None):
@@ -346,18 +356,22 @@ def for_run(choice, model, link=None):
 def for_aura(choice, link=None):
     """The model a run through Aura asks Aura for, from the start frame's run box pair (`choice`, which names an agent
     and a model): that model's key in Aura's list when the pair is offered to the account `link` is on. None
-    otherwise, as before the list: a pair with no model; the one pair offered with no list (_own_item), silently;
-    a pair while there is no list here, or one the list doesn't offer, said on the link. Aura then plays Autopilot's
-    own model, as for a run with none."""
+    otherwise, as before the list: a pair with no model; Autopilot's own pair (_own_pair), silently; a pair while
+    Aura gives no list for this account (asked for once more first: account.models_for_run), or one the list doesn't
+    offer, said on the link. Aura then plays Autopilot's own model, as for a run with none."""
     agent = choice.get("agent") if isinstance(choice, dict) else None
     agent = agent.strip() if isinstance(agent, str) else agent
     model = choice.get("model") if isinstance(choice, dict) else None
     model = model.strip() if isinstance(model, str) else model
     if not agent or not model or not offered(link):
         return None
-    own = _own_item()
-    if agent == own["id"] and model in [m["id"] for m in own["models"]]:
-        return None  # (the one pair offered with no list: what plays with no model, as before)
+    view = _aura_view(link)
+    if {"agent": agent, "model": model} == _own_pair() and model not in {m["id"] for m in view or []}:
+        return None  # (Autopilot's own, with or without the list: what plays with no model, as before)
+    if view is None:  # (none for this account now, or kept too long: asked for once more, never a key too old)
+        from . import account
+
+        account.models_for_run(link)
     menu = aura_menu(link)
     if menu is None:
         why = "Aura's model list isn't here right now"
