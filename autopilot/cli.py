@@ -1731,7 +1731,7 @@ def cmd_serve(link, args):
                            restart_in_place=in_place,
                            research=run.get("research") if isinstance(run.get("research"), bool) else None,
                            # (the run box's pair; none for the run on the game's command line: as before)
-                           choice=None if run is asked else {k: run[k] for k in ("agent", "model")
+                           choice=None if run is asked else {k: run[k] for k in ("agent", "model", "own")
                                                               if run.get(k) is not None})
         except Exception as e:
             print(f"The run failed: {type(e).__name__}: {e}")

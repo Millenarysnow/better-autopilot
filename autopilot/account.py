@@ -310,13 +310,19 @@ def models_for_run(link=None):
             busy = None
             _models["asking"] = True
     if busy is None:
+        changed = False
         try:
-            _ask_models(link)
+            changed = _ask_models(link)
         except Exception as e:  # noqa: BLE001 (the run starts all the same, on Autopilot's own model)
             print(f"Aura's model list: couldn't be asked for ({type(e).__name__})")
         finally:
             with _bill_lock:
                 _models["asking"] = False
+        if changed:  # (the run box shows it now, not after the run)
+            try:
+                link.send(state(link))
+            except Exception:
+                pass
     elif busy:  # (the background one is out: wait for it, as long as a fetch may take)
         deadline = time.time() + MODELS_TIMEOUT
         while _models["asking"] and time.time() < deadline:

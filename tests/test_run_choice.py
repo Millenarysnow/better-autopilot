@@ -504,7 +504,7 @@ def accounts_after(link, n, seconds=5):
 
 
 OWN_LABEL = "Autopilot's own (Claude Opus 5.5)"  # (with Aura's list: told apart from Aura's own Claude models)
-OWN_ENTRY = {"id": OPUS, "label": OWN_LABEL, "agents": ["claude"], "playable": True}
+OWN_ENTRY = {"id": OPUS, "label": OWN_LABEL, "agents": ["claude"], "playable": True, "own": True}
 ONE_ITEM = {"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": OPUS, "label": "Claude Opus 5.5"}]}],
             "chosen": {"agent": "claude", "model": OPUS}}
 
@@ -527,7 +527,7 @@ def test_signed_in_the_run_box_lists_aura_s_models_once_aura_says_them(signed_in
         {"id": "grok-9", "label": "Grok 9", "agents": [], "playable": False, "cost_multiplier": 1,
          "reason": "not available for Autopilot runs yet"}]
     assert rc["agents"] == [
-        {"id": "claude", "label": "Claude Code", "models": [{"id": OPUS, "label": OWN_LABEL},
+        {"id": "claude", "label": "Claude Code", "models": [{"id": OPUS, "label": OWN_LABEL, "own": True},
                                                             {"id": "auto", "label": "Auto"},
                                                             {"id": "opus-5.5", "label": "Claude Opus 5.5",
                                                              "cost_multiplier": 3}]},
@@ -536,7 +536,7 @@ def test_signed_in_the_run_box_lists_aura_s_models_once_aura_says_them(signed_in
                                                             "cost_multiplier": 0.5}]},
         {"id": "codex", "label": "Codex", "models": [{"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol",
                                                       "cost_multiplier": 1.5}]}]
-    assert rc["chosen"] == {"agent": "claude", "model": OPUS}  # (nothing remembered: Autopilot's own, as before)
+    assert rc["chosen"] == {"agent": "claude", "model": OPUS, "own": True}  # (nothing remembered: Autopilot's own)
     link.sent.clear()
     account.send_state(link)  # (asked a moment ago: not asked again)
     assert len(accounts_after(link, 1)) == 1 and len(signed_in.asked) == 1
@@ -559,7 +559,7 @@ def test_only_the_agents_that_run_here_are_offered_and_a_model_left_without_one_
         assert models[key]["playable"] is False and models[key]["agents"] == [], models[key]
         assert "Bun" in models[key]["reason"]
     assert [a["id"] for a in rc["agents"]] == ["claude"]
-    assert rc["chosen"] == {"agent": "claude", "model": OPUS}
+    assert rc["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
 
 
 @pytest.mark.parametrize("answer, again", [(("missing", "HTTP 404"), None), (("later", "HTTP 503"), 300),
@@ -613,7 +613,8 @@ def test_a_listed_pick_is_saved_and_one_aura_can_t_play_here_is_refused_with_why
     assert link.frames("preferences_saved") == [{"type": "preferences_saved", "ok": True}]
     assert json.loads(signed_in.machine.prefs.read_text())["run_choice"] == {
         "aura": {"agent": "codex", "model": "gpt-6.1-sol"}}
-    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "codex", "model": "gpt-6.1-sol"}
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "codex", "model": "gpt-6.1-sol",
+                                                                   "own": False}
     before = signed_in.machine.prefs.read_text()
     for pick, why in (({"agent": "opencode", "model": "grok-9"}, "not available for Autopilot runs yet"),
                       ({"agent": "claude", "model": "gemini-9"}, "gemini-9"),
@@ -636,7 +637,7 @@ def test_a_saved_pick_aura_no_longer_lists_falls_back_to_autopilot_s_own_model(s
     signed_in.machine.prefs.write_text(json.dumps({"access": "aura", "run_choice": {
         "aura": {"agent": "claude", "model": "opus-4.1"}}}))
     aura_with_list(signed_in)
-    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS}
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
 
 
 def started_aura(agent=None):
@@ -722,7 +723,7 @@ def test_through_the_serve_loop_a_pick_posts_its_key_and_aura_s_relay_posts_as_b
     deadline = time.time() + 5
     while account.aura_models() is None and time.time() < deadline:  # (serve's first account frame fetches it)
         time.sleep(0.02)
-    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS}
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
     for run in ({"kind": "goal", "goal": "Sell three crops", "agent": "claude", "model": "opus-5.5"},  # (a pick)
                 {"kind": "goal", "goal": "Sell three crops", "model": "deepseek-v4-pro"},  # (Aura's relay's)
                 {"kind": "goal", "goal": "Sell three crops"}):  # (neither)
@@ -1124,7 +1125,7 @@ def test_a_user_who_never_picks_plays_as_before_through_the_serve_loop(signed_in
     thread.start()
     assert wait_until(lambda: any("models" in f["run_choices"] for f in link.frames("account")))
     rc = link.frames("account")[-1]["run_choices"]
-    assert rc["models"][0] == OWN_ENTRY and rc["chosen"] == {"agent": "claude", "model": OPUS}
+    assert rc["models"][0] == OWN_ENTRY and rc["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
     before = len(ended)
     link.messages.put({"type": "start", "run": {"kind": "goal", "goal": "Sell three crops", **rc["chosen"]}})
     assert wait_until(lambda: len(ended) > before, seconds=10)
@@ -1140,30 +1141,30 @@ def test_a_pair_saved_before_the_list_stays_valid_and_autopilot_s_own_can_be_pic
     signed_in.machine.prefs.write_text(json.dumps({"access": "aura", "run_choice": {
         "aura": {"agent": "claude", "model": OPUS}}}))  # (saved with the one item, before Aura's list)
     aura_with_list(signed_in)
-    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS}
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
     link = Link()
     account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "opencode", "model": "auto"}}, None)
-    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto"}
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto", "own": False}
     link = Link()
     account.handle(link, {"type": "save_preferences", "run_choice": {"agent": "claude", "model": OPUS}}, None)
     assert link.frames("preferences_saved") == [{"type": "preferences_saved", "ok": True}]
-    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS}
+    assert link.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "claude", "model": OPUS, "own": True}
 
 
 def test_serve_s_model_flag_still_sets_what_the_run_box_starts_on_through_aura(signed_in):
     signed_in.machine.prefs.write_text(json.dumps({"access": "aura", "run_choice": {
         "aura": {"agent": "opencode", "model": "auto"}}}))
     aura_with_list(signed_in)
-    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto"}
+    assert account.state(Link())["run_choices"]["chosen"] == {"agent": "opencode", "model": "auto", "own": False}
     run_choice.started_with("claude-sonnet-5")  # (as on the base: --model before the remembered pair)
     rc = account.state(Link())["run_choices"]
-    assert rc["chosen"] == {"agent": "claude", "model": "claude-sonnet-5"}
+    assert rc["chosen"] == {"agent": "claude", "model": "claude-sonnet-5", "own": True}
     assert rc["models"][0] == {"id": "claude-sonnet-5", "label": "Autopilot's own (claude-sonnet-5)",
-                               "agents": ["claude"], "playable": True}
+                               "agents": ["claude"], "playable": True, "own": True}
     run_choice.started_with(None)
 
 
-# -- fix round 2 ---------------------------------------------------------------------------------------------------
+# -- an idle while, the fetch thread's guard, the own pair, the Aura app check ----------------------------------------
 
 
 def test_a_saved_pick_still_plays_after_a_long_idle_when_aura_is_healthy(signed_in, monkeypatch, played):
@@ -1227,18 +1228,90 @@ def test_a_connection_s_own_session_changing_hides_the_list(signed_in):
     assert account.aura_models(link) is None and "opus-5.5" not in keys_shown(link)
 
 
-def test_an_own_model_that_is_also_one_of_aura_s_keys_leaves_aura_s_entry_pickable(signed_in, monkeypatch, played):
-    monkeypatch.setenv("AUTOPILOT_MODEL", "opus-5.5")
+def test_an_own_model_with_an_aura_key_is_listed_beside_aura_s_entry_and_each_posts_its_own(signed_in, monkeypatch,
+                                                                                             played):
+    """AUTOPILOT_MODEL is one of Aura's keys: Autopilot's own entry stays first (told apart by its "own" flag, not its
+    id) and Aura's entry stays too. Picking Autopilot's own asks Aura for no model; picking Aura's asks for its key."""
+    signed_in.machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001",
+                            ANTHROPIC_API_KEY="dummy-anthropic-0001", AUTOPILOT_MODEL="opus-5.5")
     link = Link()
     link.auth_token = "aura-session"
     aura_with_list(signed_in, link)
     rc = account.state(link)["run_choices"]
-    assert [m["id"] for m in rc["models"]].count("opus-5.5") == 1
-    assert next(m for m in rc["models"] if m["id"] == "opus-5.5")["label"] == "Claude Opus 5.5"  # (Aura's entry)
+    assert rc["models"][0] == {"id": "opus-5.5", "label": "Autopilot's own (opus-5.5)", "agents": ["claude"],
+                               "playable": True, "own": True}
+    assert [m for m in rc["models"][1:] if m["id"] == "opus-5.5"][0]["label"] == "Claude Opus 5.5"  # (Aura's)
+    assert rc["chosen"] == {"agent": "claude", "model": "opus-5.5", "own": True}
     fake = started_aura()
     monkeypatch.setattr(cli.aura.requests, "Session", fake)
-    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5"})
-    assert fake.calls[0][1]["model"] == "opus-5.5"
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5", "own": True})
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5"})  # (no flag: own)
+    cli.run_prompt(link, "Sell three crops", choice={"agent": "claude", "model": "opus-5.5", "own": False})
+    starts = [body for url, body in fake.calls if url.endswith("/api/autopilot/runs")]
+    assert ["model" in b for b in starts] == [False, False, True] and starts[2]["model"] == "opus-5.5"
+    assert not [f for f in link.frames("status") if "can't" in f["text"]]
+    # Saved: Aura's entry is remembered as Aura's, and the run box starts on it
+    saver = Link()
+    saver.auth_token = "aura-session"
+    account.handle(saver, {"type": "save_preferences",
+                           "run_choice": {"agent": "claude", "model": "opus-5.5", "own": False}}, None)
+    assert saver.frames("preferences_saved") == [{"type": "preferences_saved", "ok": True}]
+    assert saver.frames("account")[-1]["run_choices"]["chosen"] == {"agent": "claude", "model": "opus-5.5",
+                                                                    "own": False}
+
+
+@pytest.mark.parametrize("setup", ["nothing", "aura_key_in_autopilot_env", "serve_model_auto",
+                                   "model_aura_lists_for_another_agent", "model_aura_does_not_list"])
+def test_a_user_who_never_picks_posts_what_the_base_posts_in_every_setup(signed_in, monkeypatch, tmp_path, setup):
+    """Through the serve loop, Aura's list loaded: whatever Autopilot's own model is, the run box starts on it, it is
+    an entry the frame offers, and a plugin sending the frame's pair posts no model and says nothing more."""
+    model_flag = None
+    env = {"nothing": None, "aura_key_in_autopilot_env": "opus-5.5", "serve_model_auto": None,
+           "model_aura_lists_for_another_agent": "deepseek-v4-pro", "model_aura_does_not_list": "claude-sonnet-5"}
+    if env[setup]:
+        signed_in.machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001",
+                                ANTHROPIC_API_KEY="dummy-anthropic-0001", AUTOPILOT_MODEL=env[setup])
+    if setup == "serve_model_auto":
+        model_flag = "auto"
+    fake = started_aura()
+    monkeypatch.setattr(cli.aura.requests, "Session", fake)
+    monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path / "memory"))
+    monkeypatch.setattr(cli, "prepare", lambda link, *a, **k: ("Farm", object()))
+    monkeypatch.setattr(cli.runtime, "jev_client", lambda: None)
+    given = []
+
+    def select(name=None):
+        def implement(*a, model=None, **k):
+            given.append((name, model))
+            return {"outcome": "achieved", "summary": "", "evidence": []}
+        return types.SimpleNamespace(implement=implement)
+
+    monkeypatch.setattr(cli.agents, "select", select)
+    ended = []
+    monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: ended.append(1))
+    link = ServedPlugin()
+    link.auth_token = "aura-session"
+    thread = threading.Thread(target=lambda: pytest.raises(KeyboardInterrupt, cli.cmd_serve, link,
+                                                           types.SimpleNamespace(path=None, model=model_flag,
+                                                                                 control=None)), daemon=True)
+    thread.start()
+    assert wait_until(lambda: any("models" in f["run_choices"] for f in link.frames("account")))
+    rc = next(f for f in reversed(link.frames("account")) if "models" in f["run_choices"])["run_choices"]
+    own = model_flag or env[setup] or OPUS
+    assert rc["models"][0]["id"] == own and rc["models"][0]["own"] is True
+    assert rc["chosen"] == {"agent": "claude", "model": own, "own": True}
+    before = len(ended)  # (serve sends the memory state once at its start)
+    link.messages.put({"type": "start", "run": {"kind": "goal", "goal": "Sell three crops", **rc["chosen"]}})
+    assert wait_until(lambda: len(ended) > before, seconds=10)
+    time.sleep(0.2)
+    link.done.set()
+    thread.join(5)
+    run_choice.started_with(None)
+    starts = [body for url, body in fake.calls if url.endswith("/api/autopilot/runs")]
+    assert starts == [{"kind": "goal", "mode": "playtest", "project": "Farm", "project_key": "Farm"}]
+    assert given == [("claude", model_flag)]  # (Claude Code, on the model as before: serve's --model or none)
+    assert not [f for f in link.frames("status") if "can't" in f["text"] or "Aura plays" in f["text"]
+                or "isn't here" in f["text"]]
 
 
 def test_the_own_pair_is_read_one_way_whatever_the_environment_says(signed_in, monkeypatch, played):
@@ -1250,7 +1323,7 @@ def test_the_own_pair_is_read_one_way_whatever_the_environment_says(signed_in, m
     link.auth_token = "aura-session"
     aura_with_list(signed_in, link)
     own = account.state(link)["run_choices"]["chosen"]
-    assert own == {"agent": "claude", "model": "from-the-file"}
+    assert own == {"agent": "claude", "model": "from-the-file", "own": True}
     fake = started_aura()
     monkeypatch.setattr(cli.aura.requests, "Session", fake)
     cli.run_prompt(link, "Sell three crops", choice=own)
@@ -1272,3 +1345,13 @@ def test_the_aura_app_is_asked_briefly_and_once_for_a_burst_of_frames(signed_in,
     signed_in.now[0] += account.APP_CHECK_SECONDS + 1
     account.state(link)
     assert len(asked) == 2
+
+
+def test_the_list_a_run_start_brings_is_sent_to_the_run_box_at_once(signed_in):
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    signed_in.now[0] += account.MODELS_KEEP_SECONDS + 1
+    link.sent.clear()
+    assert account.models_for_run(link) is not None
+    assert [f for f in link.frames("account") if "models" in f["run_choices"]], link.sent
