@@ -389,8 +389,18 @@ void UPlaytestSubsystem::Disconnect()
 	Status(TEXT("Disconnected"));
 }
 
+void UPlaytestSubsystem::ForgetInstructionAnswers()
+{
+	InstructionsAwaited.Reset();
+	if (bInstructionsDraft)
+	{
+		bInstructionsDirty = true;
+	}
+}
+
 void UPlaytestSubsystem::ForgetMemoryState()
 {
+	ForgetInstructionAnswers();  // (every way a connection ends comes here: its answers won't come)
 	bMemoryKnown = false;
 	MemoryRuns = 0;
 	bMemoryNotes = false;
@@ -780,7 +790,7 @@ void UPlaytestSubsystem::SetInstructions(const FString& Text)
 	Message->SetStringField(TEXT("type"), TEXT("instructions"));
 	Message->SetStringField(TEXT("text"), Text);
 	Message->SetStringField(TEXT("base"), InstructionsBase);
-	bInstructionsSaving = true;
+	InstructionsAwaited.Add(true);
 	Send(Message);
 }
 
@@ -799,6 +809,7 @@ void UPlaytestSubsystem::ReadInstructions()
 {
 	if (CanSetInstructions())
 	{
+		InstructionsAwaited.Add(false);
 		SendType(TEXT("instructions"));
 	}
 }
@@ -1024,10 +1035,8 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		{
 			SendType(TEXT("account"));  // (asked again at every connection: what the tab knows may be stale)
 		}
-		if (bBrainInstructions)
-		{
-			SendType(TEXT("instructions"));  // (the project's Instructions for Autopilot, for the Settings page's box)
-		}
+		ForgetInstructionAnswers();
+		ReadInstructions();  // (the project's Instructions for Autopilot, for the Settings page's box)
 		Status(TEXT("Connected to the agent service"));
 		OnConnectionChanged.Broadcast(true, BrainRole);
 		if (BrainRole == TEXT("cli"))
@@ -1095,10 +1104,14 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 			Status(FString::Printf(TEXT("Instructions for Autopilot not saved: %s"), *InstructionsMessage));
 		}
 		bInstructionsKnown = true;
-		if (bInstructionsSaving)
+		const bool bWasSave = InstructionsAwaited.Num() > 0 && InstructionsAwaited[0];
+		if (InstructionsAwaited.Num() > 0)
+		{
+			InstructionsAwaited.RemoveAt(0);
+		}
+		if (bWasSave)
 		{
 			// (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
-			bInstructionsSaving = false;
 			if (bSaved)
 			{
 				bInstructionsDraft = false;

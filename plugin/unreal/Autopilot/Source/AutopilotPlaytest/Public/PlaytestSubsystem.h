@@ -398,7 +398,9 @@ private:
 	bool bInstructionsDraft = false;
 	FString InstructionsBase;   // the text the draft was typed over: the save's "base"
 	bool bInstructionsDirty = false;   // changed since the last save or answer
-	bool bInstructionsSaving = false;  // a save's answer is awaited
+	// The answers awaited on this connection in the order asked (true: a save's, false: a read's; the agent service
+	// answers in order). A read's answer never replaces the draft
+	TArray<bool> InstructionsAwaited;
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
 	FPlaytestSignIn SignIn;
@@ -416,6 +418,9 @@ private:
 	/** The connection closed: its memory_state isn't true any more (the agent service removed from this computer,
 	 *  say). The next connection's says again. (The Bug detectors switch keeps what it showed.) */
 	void ForgetMemoryState();
+	/** The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays
+	 *  in the box and is sent again the next time the box is left. */
+	void ForgetInstructionAnswers();
 	/** The tests' socket: what Send would send, written out, instead (AutopilotPanelTests.cpp). */
 	TFunction<void(const FString&)> TestSent;
 	friend class FAutopilotDetectorsSwitchTest;  // (feeds a subsystem of its own memory_state, flips the switch: AutopilotPanelTests.cpp)

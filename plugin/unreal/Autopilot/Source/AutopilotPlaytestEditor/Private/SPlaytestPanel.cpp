@@ -3539,13 +3539,16 @@ TSharedRef<SWidget> SPlaytestPanel::MakeBugDetectors()
 
 namespace
 {
-	/** Characters as the agent service counts them (code points: a pair of UTF-16 halves is one). */
+	/** Characters as the agent service counts them (code points: a pair of UTF-16 halves is one; a CRLF line end is
+	 *  one, as the service stores it as "\n"). */
 	int32 InstructionsLength(const FString& Text)
 	{
 		int32 N = 0;
-		for (const TCHAR C : Text)
+		for (int32 i = 0; i < Text.Len(); ++i)
 		{
-			N += (C >= 0xDC00 && C <= 0xDFFF) ? 0 : 1;
+			const TCHAR C = Text[i];
+			const bool bCrOfCrlf = C == TEXT('\r') && i + 1 < Text.Len() && Text[i + 1] == TEXT('\n');
+			N += (C >= 0xDC00 && C <= 0xDFFF) || bCrOfCrlf ? 0 : 1;
 		}
 		return N;
 	}
