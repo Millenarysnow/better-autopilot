@@ -518,6 +518,14 @@ void SPlaytestPanel::Tick(const FGeometry& AllottedGeometry, const double InCurr
 		{
 			RebuildSettings();
 		}
+		// (the Instructions for Autopilot box: what the agent service said since, unless the box has the caret)
+		const UPlaytestSubsystem* Told = DetectorsBridge();
+		if (Told && InstructionsBox.IsValid() && Told->GetInstructionsRevision() != InstructionsSeen && !InstructionsBox->HasKeyboardFocus())
+		{
+			InstructionsSeen = Told->GetInstructionsRevision();
+			InstructionsBox->SetText(FText::FromString(Told->GetInstructions()));
+			bInstructionsDraft = false;
+		}
 	}
 }
 
@@ -3527,6 +3535,95 @@ TSharedRef<SWidget> SPlaytestPanel::MakeBugDetectors()
 		]);
 }
 
+namespace
+{
+	/** Characters as the agent service counts them (code points: a pair of UTF-16 halves is one). */
+	int32 InstructionsLength(const FString& Text)
+	{
+		int32 N = 0;
+		for (const TCHAR C : Text)
+		{
+			N += (C >= 0xDC00 && C <= 0xDFFF) ? 0 : 1;
+		}
+		return N;
+	}
+}
+
+TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
+{
+	// (the box as the agent service last said, or what was typed and not saved yet; saved when left. Not editable until
+	// read, nor while it can't be saved: not connected, or an agent service older than this plugin, a line under it
+	// saying to update Autopilot. Under the box: "n / 8,000 characters", then where it is saved or why it wasn't)
+	const UPlaytestSubsystem* Now = DetectorsBridge();
+	InstructionsSeen = Now ? Now->GetInstructionsRevision() : -1;
+	const FString Shown = bInstructionsDraft ? InstructionsDraft : (Now ? Now->GetInstructions() : FString());
+	TSharedRef<SWidget> Box = AutopilotUI::Box(AutopilotColor::Well(), AutopilotColor::Line(), AutopilotRadius::Plate, FMargin(12.f, 8.f, 12.f, 8.f),
+		SNew(SBox).MinDesiredHeight(6.f * 13.f * 1.55f)
+		[
+			SAssignNew(InstructionsBox, SMultiLineEditableTextBox)
+			.Style(&FAutopilotStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("Autopilot.TextBox.Bare"))
+			.HintText(LOCTEXT("InstructionsHint", "Optional"))
+			.Text(FText::FromString(Shown))
+			.AutoWrapText(true)
+			.IsReadOnly_Lambda([this]()
+			{
+				const UPlaytestSubsystem* B = DetectorsBridge();
+				return !(B && B->CanSetInstructions() && B->AreInstructionsKnown());
+			})
+			.OnTextChanged_Lambda([this](const FText& Text)
+			{
+				InstructionsDraft = Text.ToString();
+				bInstructionsDraft = true;
+			})
+			.OnTextCommitted_Lambda([this](const FText& Text, ETextCommit::Type)
+			{
+				if (!bInstructionsDraft)
+				{
+					return;
+				}
+				bInstructionsDraft = false;
+				UPlaytestSubsystem* B = DetectorsBridge();
+				if (B && Text.ToString() != B->GetInstructions())
+				{
+					B->SetInstructions(Text.ToString());
+				}
+			})
+		]);
+	TSharedRef<STextBlock> Count = AutopilotUI::Body(TAttribute<FText>::CreateLambda([this]()
+	{
+		const UPlaytestSubsystem* B = DetectorsBridge();
+		const int32 Len = InstructionsBox.IsValid() ? InstructionsLength(InstructionsBox->GetText().ToString()) : 0;
+		return FText::Format(LOCTEXT("InstructionsCount", "{0} / {1} characters"), FText::AsNumber(Len), FText::AsNumber(B ? B->GetInstructionsLimit() : 8000));
+	}), 12.f, AutopilotColor::Text3());
+	TSharedRef<STextBlock> Line = AutopilotUI::Body(TAttribute<FText>::CreateLambda([this]()
+	{
+		const UPlaytestSubsystem* B = DetectorsBridge();
+		if (!B)
+		{
+			return FText::GetEmpty();
+		}
+		if (B->AreInstructionsOlder())
+		{
+			return FText::FromString(UPlaytestSubsystem::InstructionsOlderWhy());
+		}
+		if (!B->GetInstructionsMessage().IsEmpty())
+		{
+			return FText::Format(LOCTEXT("InstructionsNotSaved", "Not saved: {0}"), FText::FromString(B->GetInstructionsMessage()));
+		}
+		if (!B->GetInstructionsPath().IsEmpty())
+		{
+			return FText::Format(LOCTEXT("InstructionsSavedIn", "Saved in {0}"), FText::FromString(B->GetInstructionsPath()));
+		}
+		return FText::GetEmpty();
+	}), 12.f, AutopilotColor::Text3());
+	return SettingCard(LOCTEXT("Instructions", "Instructions for Autopilot"),
+		LOCTEXT("InstructionsWhat", "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box."),
+		SNew(SVerticalBox)
+		+ SVerticalBox::Slot().AutoHeight()[Box]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[Count]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 4.f, 0.f, 0.f)[Line]);
+}
+
 UPlaytestSubsystem* SPlaytestPanel::DetectorsBridge() const
 {
 	return TestBridge.IsValid() ? TestBridge.Get() : UPlaytestSubsystem::Get();
@@ -3623,6 +3720,7 @@ void SPlaytestPanel::RebuildSettings()
 	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeDataSharing()];
 	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeResearchAgent()];
 	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeBugDetectors()];
+	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeInstructions()];
 	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeCodingAgents()];
 	SettingsBox->AddSlot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)[MakeRemoveSection()];
 }

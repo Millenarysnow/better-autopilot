@@ -151,6 +151,10 @@ private:
 	 *  project's detectors.json; its memory_state says it, the `detectors` message changes it). Not connected: greyed,
 	 *  showing what it last said. */
 	TSharedRef<SWidget> MakeBugDetectors();
+	/** The card "Instructions for Autopilot": the project's workflows/all.md, read and saved through the agent service
+	 *  (the `instructions` message), saved when the box is left, with its count and where it is. Not editable until
+	 *  read, nor with an agent service older than this plugin (a line says to update Autopilot). */
+	TSharedRef<SWidget> MakeInstructions();
 	/** The subsystem the Bug detectors switch reads and flips: the tests' (TestBridge), else the engine's. */
 	UPlaytestSubsystem* DetectorsBridge() const;
 	/** The card "Autopilot in Claude Code & Codex": running Autopilot from the user's own coding agent (autopilot
@@ -345,6 +349,10 @@ private:
 	TSharedPtr<SVerticalBox> SettingsBox;  // (made again each time, in SettingsSettle)
 	TSharedPtr<AutopilotUI::SSettle> SettingsSettle;
 	int32 UsageSeen = -1;
+	TSharedPtr<SMultiLineEditableTextBox> InstructionsBox;  // (the Settings page's Instructions for Autopilot box)
+	int32 InstructionsSeen = -1;  // the subsystem's instructions revision the box shows
+	FString InstructionsDraft;    // typed and not saved yet (kept when the Settings page is made again)
+	bool bInstructionsDraft = false;
 
 	FPlaytestPreferences Prefs;  // preferences.json as last read or written
 	bool bSetupOpen = false;     // the setup, opened again from the Settings page

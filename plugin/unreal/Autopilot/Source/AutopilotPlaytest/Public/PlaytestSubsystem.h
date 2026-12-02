@@ -96,6 +96,26 @@ public:
 	 *  at once; the memory_state it answers with says what the project's setting is now. Not connected, or connected to
 	 *  an agent service that can't turn them off: nothing is sent or changes, and the status line says why. */
 	void SetDetectorsEnabled(bool bOn);
+	/** The project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+	 *  `instructions` message: asked for when connected, and the answer to each save). Known once read; the message:
+	 *  why the last save was refused (empty when it wasn't). The revision counts the answers (the tab shows them anew). */
+	const FString& GetInstructions() const { return Instructions; }
+	const FString& GetInstructionsPath() const { return InstructionsPath; }
+	const FString& GetInstructionsMessage() const { return InstructionsMessage; }
+	int32 GetInstructionsLimit() const { return InstructionsLimit; }
+	bool AreInstructionsKnown() const { return bInstructionsKnown; }
+	int32 GetInstructionsRevision() const { return InstructionsRevision; }
+	/** Whether the Instructions for Autopilot box can be saved: the agent service on this connection takes the
+	 *  `instructions` message (its welcome's features had "instructions"). */
+	bool CanSetInstructions() const { return IsWelcomed() && bBrainInstructions; }
+	/** Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it
+	 *  would ignore the box's messages, so the box can't be edited and the card says to update Autopilot. */
+	bool AreInstructionsOlder() const { return IsWelcomed() && !bBrainInstructions; }
+	static const TCHAR* InstructionsOlderWhy() { return TEXT("Update Autopilot to edit these instructions here: the agent service in use is older than this plugin."); }
+	/** The Instructions for Autopilot box, left with new words: `{"type": "instructions", "text"}` to the agent service,
+	 *  which saves them as the project's workflows/all.md ("" removes it) and answers with what the file holds now. Not
+	 *  connected, or an agent service older than this plugin: nothing is sent, and the status line says why. */
+	void SetInstructions(const FString& Text);
 	/** Whether the user can steer the run going now (the agent service takes `steer`: its welcome said so). */
 	bool CanSteer() const { return bConnected && bRunActive && bBrainSteers; }
 	/** And whether a steer can say how it lands (its welcome's features had "steer_mode"): a hint that lets play go on
@@ -357,6 +377,13 @@ private:
 	bool bBrainSteerModes = false;  // and "steer_mode": a steer says "hint" or "redirect"
 	bool bBrainAccount = false;  // ... "account"
 	bool bBrainDetectors = false;  // ... "detectors": the Bug detectors switch can turn them off (CanSetDetectors)
+	bool bBrainInstructions = false;  // ... "instructions": the Instructions for Autopilot box (CanSetInstructions)
+	FString Instructions;  // the project's Instructions for Autopilot, as last said (GetInstructions)
+	FString InstructionsPath;
+	FString InstructionsMessage;
+	int32 InstructionsLimit = 8000;
+	bool bInstructionsKnown = false;
+	int32 InstructionsRevision = 0;
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
 	FPlaytestSignIn SignIn;

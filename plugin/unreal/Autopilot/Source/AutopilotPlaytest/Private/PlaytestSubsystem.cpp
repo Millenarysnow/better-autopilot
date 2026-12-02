@@ -753,6 +753,24 @@ void UPlaytestSubsystem::SetDetectorsEnabled(bool bOn)
 	bDetectorsEnabled = bOn;  // (shown at once: the memory_state it answers with confirms it, or puts it back)
 }
 
+void UPlaytestSubsystem::SetInstructions(const FString& Text)
+{
+	if (!bConnected)
+	{
+		Status(TEXT("Not connected: connect first to save the Instructions for Autopilot"));
+		return;
+	}
+	if (!CanSetInstructions())
+	{
+		Status(InstructionsOlderWhy());
+		return;
+	}
+	TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
+	Message->SetStringField(TEXT("type"), TEXT("instructions"));
+	Message->SetStringField(TEXT("text"), Text);
+	Send(Message);
+}
+
 UWorld* UPlaytestSubsystem::GetGameWorld() const
 {
 	return GetPlayerWorld(1);
@@ -953,6 +971,7 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		bBrainSteerModes = false;
 		bBrainAccount = false;
 		bBrainDetectors = false;
+		bBrainInstructions = false;
 		const TArray<TSharedPtr<FJsonValue>>* BrainFeatures = nullptr;
 		if (Message->TryGetArrayField(TEXT("features"), BrainFeatures) && BrainFeatures)
 		{
@@ -963,6 +982,7 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 				bBrainSteerModes |= Name == TEXT("steer_mode");
 				bBrainAccount |= Name == TEXT("account");
 				bBrainDetectors |= Name == TEXT("detectors");
+				bBrainInstructions |= Name == TEXT("instructions");
 			}
 		}
 		Problem.Empty();
@@ -971,6 +991,10 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		if (bBrainAccount)
 		{
 			SendType(TEXT("account"));  // (asked again at every connection: what the tab knows may be stale)
+		}
+		if (bBrainInstructions)
+		{
+			SendType(TEXT("instructions"));  // (the project's Instructions for Autopilot, for the Settings page's box)
 		}
 		Status(TEXT("Connected to the agent service"));
 		OnConnectionChanged.Broadcast(true, BrainRole);
@@ -1019,6 +1043,27 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		// And whether the game's detectors run for it: the Bug detectors switch (an older agent service doesn't say: on)
 		bDetectorsEnabled = true;
 		Message->TryGetBoolField(TEXT("detectors"), bDetectorsEnabled);
+	}
+	else if (Type == TEXT("instructions"))
+	{
+		// The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+		Instructions.Empty();
+		InstructionsPath.Empty();
+		InstructionsMessage.Empty();
+		Message->TryGetStringField(TEXT("text"), Instructions);
+		Message->TryGetStringField(TEXT("path"), InstructionsPath);
+		double Limit = 8000;
+		Message->TryGetNumberField(TEXT("limit"), Limit);
+		InstructionsLimit = FMath::Max(1, (int32)Limit);
+		bool bSaved = false;
+		Message->TryGetBoolField(TEXT("ok"), bSaved);
+		if (!bSaved)
+		{
+			Message->TryGetStringField(TEXT("message"), InstructionsMessage);
+			Status(FString::Printf(TEXT("Instructions for Autopilot not saved: %s"), *InstructionsMessage));
+		}
+		bInstructionsKnown = true;
+		++InstructionsRevision;
 	}
 	else if (Type == TEXT("usage"))
 	{
