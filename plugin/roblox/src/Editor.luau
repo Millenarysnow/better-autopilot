@@ -92,6 +92,13 @@ function Editor.new(plugin: Plugin)
 	-- the project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
 	-- `instructions` frame): known once read; message: why the last save was refused
 	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
+	-- what was typed in the box and not saved yet (nil: nothing), the text it was typed over (sent as the save's
+	-- "base": a file changed since is not replaced), whether it changed since the last save or answer, and whether a
+	-- save's answer is awaited
+	self.instructionsDraft = nil :: string?
+	self.instructionsBase = ""
+	self.instructionsDirty = false
+	self.instructionsSaving = false
 	self.account = {}
 	self.sides = {} -- side -> {ready = bool, seen = os.clock()}
 	self.playing = false -- a play session runs (its client is attached)
@@ -372,18 +379,45 @@ function Editor:detectorsFixedOn(): boolean
 	return self:connected() and not self.brainDetectors
 end
 
--- The Settings' Instructions for Autopilot box, left with new words: the agent service saves them as the project's
--- workflows/all.md ("" removes it) and answers with an `instructions` frame saying what the file holds now. Not with an
--- agent service older than this plugin (instructionsOlder: the Settings page says to update Autopilot).
+-- The Settings' Instructions for Autopilot box, read again each time the Settings page opens (the file may have
+-- changed behind it: Aura's box, a hand edit, the team's sync before a run).
+function Editor:readInstructions()
+	if self:connected() and self.brainInstructions then
+		self.link:send({ type = "instructions" })
+	end
+end
+
+-- The box's words changed as the user typed: kept as a draft until a save is taken (a refused one keeps them in the box).
+function Editor:typedInstructions(text: string)
+	if self.instructionsDraft == nil then
+		self.instructionsBase = self.instructions.text
+	end
+	self.instructionsDraft = text
+	self.instructionsDirty = true
+end
+
+-- The Settings' Instructions for Autopilot box, left: when the user changed its words since the last read or answer,
+-- the agent service saves them as the project's workflows/all.md ("" removes it), unless the file changed since the
+-- box read it ("base"), and answers with an `instructions` frame saying what the file holds now. Not with an agent
+-- service older than this plugin (instructionsOlder: the Settings page says to update Autopilot).
 function Editor:setInstructions(text: string): boolean
+	if not self.instructionsDirty then
+		return false
+	end
 	if not self:connected() then
-		self:status("Not connected: connect first")
+		self:status("Not connected: connect first to save the Instructions for Autopilot")
 		return false
 	end
 	if self:instructionsOlder() then
 		return false
 	end
-	return self.link:send({ type = "instructions", text = text })
+	self.instructionsDirty = false
+	if text == self.instructions.text then
+		self.instructionsDraft = nil
+		return false
+	end
+	self.instructionsSaving = true
+	return self.link:send({ type = "instructions", text = text, base = self.instructionsBase })
 end
 
 -- Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it would
@@ -480,6 +514,14 @@ function Editor:_onBrainFrame(frame: any)
 		self.instructions = { known = true, text = tostring(frame.text or ""), path = tostring(frame.path or ""),
 			limit = tonumber(frame.limit) or 8000, message = if frame.ok == false then tostring(frame.message or "")
 				else nil }
+		if self.instructionsSaving then -- (the answer to a save: taken, the draft goes; refused, it stays in the box)
+			self.instructionsSaving = false
+			if frame.ok == false then
+				self.instructionsBase = self.instructions.text
+			else
+				self.instructionsDraft = nil
+			end
+		end
 		if frame.ok == false then
 			self:status("Instructions for Autopilot not saved: " .. tostring(frame.message or ""))
 		end

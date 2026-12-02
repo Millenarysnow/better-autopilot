@@ -31,6 +31,9 @@ local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid, the steps n
 	.. "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
 	.. "saved when you leave the box."
 -- (under the box: an agent service older than this plugin, which can't read or save them)
+-- (under the box: not connected; and typed, not saved yet)
+local INSTRUCTIONS_AWAY = "Connect to the agent service to edit these instructions."
+local INSTRUCTIONS_UNSAVED = "Not saved yet: leave the box to save."
 local INSTRUCTIONS_OLDER = "Update Autopilot to edit these instructions here: the agent service in use is older than "
 	.. "this plugin."
 local POLICY_TEXT = "The Policy log tab: every step the agent took in the game (the action it chose, how likely each "
@@ -57,7 +60,6 @@ function SettingsPage.accountKind(acc: any): string
 	return "none"
 end
 
--- A setting's plate: its title (mono caps), what it does, then the control that changes it.
 -- 8000 as "8,000"
 local function commas(n: number): string
 	local s = tostring(math.floor(n))
@@ -70,6 +72,7 @@ local function commas(n: number): string
 	end
 end
 
+-- A setting's plate: its title (mono caps), what it does, then the control that changes it.
 local function settingCard(parent: Instance, title: string, subtitle: string): Frame
 	local v = T.plate(parent, { gap = 6, name = title })
 	T.label(v, title, "caps", { wrap = false })
@@ -380,31 +383,41 @@ function SettingsPage.render(d: any, frame: Frame)
 		Settings.set(d.plugin, "design_brief", brief.Text)
 	end)
 	-- Instructions for Autopilot: this project's workflows/all.md, read and saved through the agent service (an
-	-- `instructions` frame), saved when the box is left. Not connected, or not read yet: as last read, not editable.
-	-- Connected to an agent service older than this plugin (its welcome's features without "instructions"): not
-	-- editable, a line under it saying to update Autopilot.
+	-- `instructions` frame; read again when the page opens), saved when the box is left if its words changed. What was
+	-- typed and not saved stays in the box (a refused save too, with why). Not connected, or not read yet: as last
+	-- read, not editable. Connected to an agent service older than this plugin (its welcome's features without
+	-- "instructions"): not editable, a line under it saying to update Autopilot.
 	local ed = d.editor
 	local told = ed.instructions
 	local older = ed:instructionsOlder()
 	local ic = settingCard(v, "Instructions for Autopilot", INSTRUCTIONS_TEXT)
 	local box = T.input(ic, { multiline = true, height = 120, name = "AutopilotInstructions", placeholder = "Optional",
-		text = told.text })
+		text = ed.instructionsDraft or told.text })
 	box.TextEditable = not d.mirror and ed:connected() and not older and told.known
 	local count = T.label(ic, "", "small")
 	local function counted()
 		count.Text = commas(utf8.len(box.Text) or #box.Text) .. " / " .. commas(told.limit) .. " characters"
 	end
 	counted()
-	box:GetPropertyChangedSignal("Text"):Connect(counted)
+	box:GetPropertyChangedSignal("Text"):Connect(function()
+		counted()
+		if box.TextEditable then
+			ed:typedInstructions(box.Text)
+		end
+	end)
 	box.FocusLost:Connect(function()
-		if box.TextEditable and box.Text ~= told.text then
+		if box.TextEditable then
 			ed:setInstructions(box.Text)
 		end
 	end)
 	if older then
 		T.label(ic, INSTRUCTIONS_OLDER, "small")
+	elseif not ed:connected() then
+		T.label(ic, INSTRUCTIONS_AWAY, "small")
 	elseif told.message then
 		T.label(ic, "Not saved: " .. told.message, "small")
+	elseif ed.instructionsDraft ~= nil then
+		T.label(ic, INSTRUCTIONS_UNSAVED, "small")
 	elseif told.path ~= "" then
 		T.label(ic, "Saved in " .. told.path, "small")
 	end

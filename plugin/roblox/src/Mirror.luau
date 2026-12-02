@@ -277,11 +277,16 @@ function MirrorEditor:instructionsOlder(): boolean
 	return self:connected() and not self.brainInstructions
 end
 
--- The Instructions for Autopilot are shown, not changed, mid-play (the Settings page's box is read-only in the mirror)
+-- The Instructions for Autopilot are shown, not changed, mid-play (the Settings page's box is read-only in the mirror):
+-- as the edit side last sent them, nothing read, typed or saved here
 function MirrorEditor:setInstructions(_text: string): boolean
 	self:status("Stop the playtest to change the Instructions for Autopilot")
 	return false
 end
+
+function MirrorEditor:readInstructions() end
+
+function MirrorEditor:typedInstructions(_text: string) end
 
 function MirrorEditor:canSteer(): boolean
 	return self:connected() and self.runActive and self.brainSteers
