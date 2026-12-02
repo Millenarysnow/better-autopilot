@@ -3,8 +3,8 @@
 -- wide: the Account plate (how runs go: Aura, BYOK, signed out or not set up, from the agent service's account frame;
 -- with Aura, what Autopilot billed this period and Aura's words when the team is out of credits; the agent service's
 -- line; Rerun setup, Sign out, Sign in again), this place's runs and their bills, Share runs to improve Autopilot, Bug
--- detectors, the Research agent, the Design brief, Show Policy Log, and Autopilot in Claude Code & Codex (the commands
--- that set it up).
+-- detectors, the Research agent, the Design brief, Instructions for Autopilot, Show Policy Log, and Autopilot in Claude
+-- Code & Codex (the commands that set it up).
 -- Uninstall isn't here: a Roblox plugin can't run programs, and the agent service takes no such request.
 local M = require(script.Parent.RunModel)
 local Settings = require(script.Parent.Settings)
@@ -27,6 +27,12 @@ local ASSISTANTS_INTRO = "One-time CLI setup to run Autopilot through Claude Cod
 local ASSISTANTS_COMMANDS = { "autopilot connect claude", "autopilot connect codex" }
 local BRIEF_TEXT = "How the game is meant to work: its design, the rules players are told (e.g. “the player has three "
 	.. "lives; each coin is worth 10 points”). Explorations report what differs from it as a bug. Sent with every run."
+local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run "
+	.. "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
+	.. "saved when you leave the box."
+-- (under the box: an agent service older than this plugin, which can't read or save them)
+local INSTRUCTIONS_OLDER = "Update Autopilot to edit these instructions here: the agent service in use is older than "
+	.. "this plugin."
 local POLICY_TEXT = "The Policy log tab: every step the agent took in the game (the action it chose, how likely each "
 	.. "was, what changed). Asked of the agent service at once."
 local RESEARCH = "Enabling the research agent allows Autopilot to achieve more difficult goals with fewer attempts, "
@@ -52,6 +58,18 @@ function SettingsPage.accountKind(acc: any): string
 end
 
 -- A setting's plate: its title (mono caps), what it does, then the control that changes it.
+-- 8000 as "8,000"
+local function commas(n: number): string
+	local s = tostring(math.floor(n))
+	while true do
+		local k
+		s, k = string.gsub(s, "^(%d+)(%d%d%d)", "%1,%2")
+		if k == 0 then
+			return s
+		end
+	end
+end
+
 local function settingCard(parent: Instance, title: string, subtitle: string): Frame
 	local v = T.plate(parent, { gap = 6, name = title })
 	T.label(v, title, "caps", { wrap = false })
@@ -361,6 +379,35 @@ function SettingsPage.render(d: any, frame: Frame)
 	brief:GetPropertyChangedSignal("Text"):Connect(function()
 		Settings.set(d.plugin, "design_brief", brief.Text)
 	end)
+	-- Instructions for Autopilot: this project's workflows/all.md, read and saved through the agent service (an
+	-- `instructions` frame), saved when the box is left. Not connected, or not read yet: as last read, not editable.
+	-- Connected to an agent service older than this plugin (its welcome's features without "instructions"): not
+	-- editable, a line under it saying to update Autopilot.
+	local ed = d.editor
+	local told = ed.instructions
+	local older = ed:instructionsOlder()
+	local ic = settingCard(v, "Instructions for Autopilot", INSTRUCTIONS_TEXT)
+	local box = T.input(ic, { multiline = true, height = 120, name = "AutopilotInstructions", placeholder = "Optional",
+		text = told.text })
+	box.TextEditable = not d.mirror and ed:connected() and not older and told.known
+	local count = T.label(ic, "", "small")
+	local function counted()
+		count.Text = commas(utf8.len(box.Text) or #box.Text) .. " / " .. commas(told.limit) .. " characters"
+	end
+	counted()
+	box:GetPropertyChangedSignal("Text"):Connect(counted)
+	box.FocusLost:Connect(function()
+		if box.TextEditable and box.Text ~= told.text then
+			ed:setInstructions(box.Text)
+		end
+	end)
+	if older then
+		T.label(ic, INSTRUCTIONS_OLDER, "small")
+	elseif told.message then
+		T.label(ic, "Not saved: " .. told.message, "small")
+	elseif told.path ~= "" then
+		T.label(ic, "Saved in " .. told.path, "small")
+	end
 	-- Show Policy Log: the Policy log tab, and the hello's `inspect`
 	local policy = Settings.get(d.plugin, "show_policy_log") ~= false
 	local pc = settingCard(v, "Show Policy Log", POLICY_TEXT)

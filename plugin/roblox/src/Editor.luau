@@ -83,11 +83,15 @@ function Editor.new(plugin: Plugin)
 	self.brainAccount = false
 	self.brainSetup = false
 	self.brainDetectors = false -- ("detectors": the Bug detectors switch's frame is taken: detectorsFixedOn)
+	self.brainInstructions = false -- ("instructions": the Settings' Instructions for Autopilot box: instructionsOlder)
 	self.privacyReady = false
 	self.memory = { known = false, runs = 0, notes = false, lib = false }
 	-- the game's bug detectors for this project (memory_state's "detectors": the Settings' Bug detectors switch), on
 	-- until an agent service says otherwise; kept as last told while not connected
 	self.detectors = true
+	-- the project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+	-- `instructions` frame): known once read; message: why the last save was refused
+	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
 	self.account = {}
 	self.sides = {} -- side -> {ready = bool, seen = os.clock()}
 	self.playing = false -- a play session runs (its client is attached)
@@ -368,6 +372,26 @@ function Editor:detectorsFixedOn(): boolean
 	return self:connected() and not self.brainDetectors
 end
 
+-- The Settings' Instructions for Autopilot box, left with new words: the agent service saves them as the project's
+-- workflows/all.md ("" removes it) and answers with an `instructions` frame saying what the file holds now. Not with an
+-- agent service older than this plugin (instructionsOlder: the Settings page says to update Autopilot).
+function Editor:setInstructions(text: string): boolean
+	if not self:connected() then
+		self:status("Not connected: connect first")
+		return false
+	end
+	if self:instructionsOlder() then
+		return false
+	end
+	return self.link:send({ type = "instructions", text = text })
+end
+
+-- Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it would
+-- ignore the box's frames, so the box can't be edited and the page says to update Autopilot.
+function Editor:instructionsOlder(): boolean
+	return self:connected() and not self.brainInstructions
+end
+
 -- A dock setting the hello carries changed (Show Policy Log's `inspect`, Research agent's `research`): the hello again,
 -- as on a privacy change, without interrupting a run (`inspect` applies at once, `research` from the next run).
 function Editor:helloChanged()
@@ -386,7 +410,7 @@ function Editor:_onBrainFrame(frame: any)
 		self.link.role = tostring(frame.role or "")
 		self.connection += 1
 		self.brainSteers, self.brainAccount, self.brainSetup = false, false, false
-		self.brainSteerModes, self.brainDetectors = false, false
+		self.brainSteerModes, self.brainDetectors, self.brainInstructions = false, false, false
 		for _, f in ipairs(frame.features or {}) do
 			if f == "steer" then
 				self.brainSteers = true
@@ -398,7 +422,12 @@ function Editor:_onBrainFrame(frame: any)
 				self.brainSetup = true
 			elseif f == "detectors" then
 				self.brainDetectors = true
+			elseif f == "instructions" then
+				self.brainInstructions = true
 			end
+		end
+		if self.brainInstructions then -- (read them: the Settings' box shows them)
+			self.link:send({ type = "instructions" })
 		end
 		if self.link.role == "cli" then
 			self.runActive = true
@@ -446,6 +475,14 @@ function Editor:_onBrainFrame(frame: any)
 		self.memory = { known = true, runs = tonumber(frame.runs) or 0, notes = frame.notes == true, lib = frame.lib == true }
 		self.detectors = frame.detectors ~= false -- (an older agent service says nothing: on)
 		self:_fire("memory")
+	elseif kind == "instructions" then
+		self.instructions = { known = true, text = tostring(frame.text or ""), path = tostring(frame.path or ""),
+			limit = tonumber(frame.limit) or 8000, message = if frame.ok == false then tostring(frame.message or "")
+				else nil }
+		if frame.ok == false then
+			self:status("Instructions for Autopilot not saved: " .. tostring(frame.message or ""))
+		end
+		self:_fire("memory") -- (the dock builds its pages again: the Settings' box shows them)
 	elseif kind == "memory_cleared" then
 		if frame.ok == true then
 			self.memory = { known = true, runs = 0, notes = false, lib = false }
