@@ -45,8 +45,11 @@ REPEAT_SECONDS = 180
 # autopilot/account.py); "setup", the first-run setup's choices saved for a plugin that can't write Autopilot/'s files
 # itself (`save_setup`: Roblox's); "detectors", the Settings' Bug detectors switch (a `detectors` frame sets the
 # project's detectors.json and is answered with a memory_state carrying "detectors": an agent service without it
-# ignores the frame and the game's detectors stay on, so a plugin shows the switch on and greyed then)
-BRAIN_FEATURES = ["steer", "steer_mode", "usage", "account", "setup", "detectors"]
+# ignores the frame and the game's detectors stay on, so a plugin shows the switch on and greyed then); "instructions",
+# the Settings' Instructions for Autopilot box (an `instructions` frame reads or writes the project's workflows/all.md:
+# autopilot/instructions.py, autopilot/cli.py's answer_instructions; an agent service without it ignores the frame, so
+# a plugin shows the box read-only then, saying to update Autopilot)
+BRAIN_FEATURES = ["steer", "steer_mode", "usage", "account", "setup", "detectors", "instructions"]
 DEFERRED_OPS = ("move", "watch", "touch")  # (touch: a long press or swipe takes its `seconds`)
 # Ops the brain can't play without, each with arguments that make it answer without changing anything (see
 # Link.missing_ops). A plugin lacking one answers "unknown op": without this check the brain would go on blind

@@ -63,6 +63,7 @@ from . import (
 )
 from . import codex as codexmod
 from . import detectors as detectorsmod
+from . import instructions as instructionsmod
 from . import levels as levelsmod
 from .agents.session import HINT, REDIRECT, STEER_MODES, Steering, cut_off, default_timeout, go_on, scrub
 from .agents.session import model as agent_model
@@ -1081,6 +1082,36 @@ def set_detectors(link, msg):
     return True
 
 
+def answer_instructions(link, msg):
+    """The editor's Instructions for Autopilot box ({"type": "instructions"} reads it; with "text" it is saved, ""
+    removing it): the project's workflows/all.md (autopilot/instructions.py), in the memory folder every run of this
+    project uses. Answered with {"type": "instructions", "ok", "text": the file's text now, "path", "limit"}, and
+    "message" when it wasn't saved (too long, not text, or the file couldn't be written: the file stays as it was)."""
+    folder = codexmod.project_dir(codexmod.project_of(link.hello))
+    why = None
+    if "text" in msg:
+        text = msg.get("text")
+        if not isinstance(text, str):
+            why = "the instructions weren't text"
+        else:
+            try:
+                instructionsmod.write(folder, text)
+                print(f"Instructions for Autopilot {'saved' if text.strip() else 'removed'} "
+                      f"({instructionsmod.path(folder)})")
+            except instructionsmod.TooLong as e:
+                why = f"too long: {e}"
+            except OSError as e:
+                why = f"the agent service couldn't write {instructionsmod.path(folder)}: {e}"
+    answer = {"type": "instructions", "ok": why is None, "text": instructionsmod.read(folder),
+              "path": instructionsmod.path(folder), "limit": instructionsmod.LIMIT}
+    if why:
+        answer["message"] = why
+    try:
+        link.send(answer)
+    except Exception:
+        pass  # (the plugin went: it reads them again when back)
+
+
 def reset_memory(link, sleep=time.sleep):
     """The plugin's Reset memory (clear_memory, docs/protocol.md), between runs: its memory_cleared frame, which says
     why when the memory couldn't be reset (it then stays as it was: memory.forget moves all or nothing)."""
@@ -1878,6 +1909,8 @@ def cmd_serve(link, args):
         elif kind == "detectors":
             set_detectors(link, msg)
             send_memory_state(link)  # (the switch shows what the file says now)
+        elif kind == "instructions":
+            answer_instructions(link, msg)
         elif kind == "clear_memory":
             with lock:  # (a start call of the user's own agent waits while the memory moves)
                 if lanes.prune():
