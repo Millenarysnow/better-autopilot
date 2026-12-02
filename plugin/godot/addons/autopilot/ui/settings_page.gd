@@ -26,6 +26,8 @@ signal remove_asked(keep_memory: bool)
 signal brief_changed(text: String)
 ## Show Policy Log switched
 signal policy_log_toggled(on: bool)
+## The Instructions for Autopilot box left with new words (the dock sends them to the agent service, which saves them)
+signal instructions_changed(text: String)
 
 const HT = preload("autopilot_theme.gd")
 const W = preload("widgets.gd")
@@ -70,6 +72,14 @@ const DETECTORS_AWAY := "Connect to the agent service to turn the bug detectors 
 ## Connected to an agent service older than this plugin, which can't turn them off (its welcome's features without
 ## "detectors"): the line under the switch, its tooltip and the status line when flipped (the same words in every plugin)
 const DETECTORS_OLDER := "The agent service in use is older than this plugin and can't turn them off."
+## Instructions for Autopilot: the project's workflows/all.md, kept by the agent service (an `instructions` frame)
+const INSTRUCTIONS_TITLE := "Instructions for Autopilot"
+const INSTRUCTIONS_TEXT := ("How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run "
+	+ "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
+	+ "saved when you leave the box.")
+## (under the box: an agent service older than this plugin, which can't read or save them; the same words in every plugin)
+const INSTRUCTIONS_OLDER := ("Update Autopilot to edit these instructions here: the agent service in use is older than "
+	+ "this plugin.")
 ## The setting plates' spacing (Sharing, Research agent, Bug detectors, Claude Code & Codex): title to subtitle,
 ## subtitle to its control, between the command rows
 const TITLE_GAP := 6.0
@@ -86,6 +96,13 @@ var confirming_sign_out := false
 var confirming_removal := false
 var delete_memory := false  # (the removal's Delete Autopilot's memories box, unticked whenever it asks)
 var _busy := false  # a run is going: the buttons that change the account are disabled
+var instructions_box: TextEdit = null  # the Instructions for Autopilot box (for the checks)
+var _instructions_count: Label = null
+var _instructions_line: Label = null  # where they are saved, why not, or to update Autopilot
+var _instructions_draft = null  # what was typed in the box and not saved yet (kept when the page is built again)
+## What the box shows (the dock's bridge.instructions_view(): text, path, limit, message, live, older)
+var _instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": "", "live": false,
+	"older": false}
 var _last := []  # show_data's arguments (built again when Sign out asks to confirm)
 var brief_box: TextEdit = null  # the Design brief's box (for the checks)
 var policy_switch: CheckBox = null  # Show Policy Log's switch
@@ -178,6 +195,7 @@ func show_data(entries: Array, share: bool, note := "", account := {}, runs := {
 	_v.add_child(_detectors_card(detectors, detectors_live, detectors_older))
 	if not runs.is_empty():
 		_v.add_child(_brief_card(str(runs.get("design_brief", ""))))
+		_v.add_child(_instructions_card())
 		_v.add_child(_policy_card(runs.get("show_policy_log", true) == true))
 	_v.add_child(_assistants_card())
 	_v.add_child(_remove_card())
@@ -284,6 +302,71 @@ func _brief_card(text: String) -> PanelContainer:
 	box.text_changed.connect(func() -> void: brief_changed.emit(box.text))
 	brief_box = box
 	return _setting_card(BRIEF_TITLE, BRIEF_TEXT, box)
+
+
+## Instructions for Autopilot: the box (the agent service's text; saved when left: instructions_changed), its count,
+## and a line under it: where they are saved, why the last save was refused, or, with an agent service older than this
+## plugin, to update Autopilot. Not editable until read, nor while it can't be saved.
+func _instructions_card() -> PanelContainer:
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", HT.px(6))
+	var box := TextEdit.new()
+	box.text = str(_instructions_draft) if _instructions_draft != null else str(_instructions.get("text", ""))
+	box.placeholder_text = "Optional"
+	box.wrap_mode = TextEdit.LINE_WRAPPING_BOUNDARY
+	box.custom_minimum_size = Vector2(0, HT.px(120))
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.text_changed.connect(func() -> void:
+		_instructions_draft = box.text
+		_instructions_counted())
+	box.focus_exited.connect(func() -> void:
+		if box.editable and box.text != str(_instructions.get("text", "")):
+			instructions_changed.emit(box.text)
+		_instructions_draft = null)
+	col.add_child(box)
+	instructions_box = box
+	_instructions_count = _label("", "AutopilotSmall")
+	col.add_child(_instructions_count)
+	_instructions_line = _label("", "AutopilotSmall")
+	col.add_child(_instructions_line)
+	_instructions_live()
+	return _setting_card(INSTRUCTIONS_TITLE, INSTRUCTIONS_TEXT, col)
+
+
+## The Instructions for Autopilot as the agent service says now (an instructions frame came, or the connection changed),
+## set in place: nothing on the page is built again, and the box's words stay while it has the caret.
+func show_instructions(state: Dictionary) -> void:
+	_instructions = state.duplicate()
+	if instructions_box == null or not is_instance_valid(instructions_box):
+		return
+	if not instructions_box.has_focus():
+		instructions_box.text = str(_instructions.get("text", ""))
+	_instructions_live()
+
+
+func _instructions_live() -> void:
+	var live: bool = _instructions.get("live", false) == true and _instructions.get("known", false) == true
+	instructions_box.editable = live
+	_instructions_counted()
+	var message := str(_instructions.get("message", ""))
+	var path := str(_instructions.get("path", ""))
+	var line := ""
+	if _instructions.get("older", false) == true:
+		line = INSTRUCTIONS_OLDER
+	elif message != "":
+		line = "Not saved: " + message
+	elif path != "":
+		line = "Saved in " + path
+	_instructions_line.text = line
+	_instructions_line.visible = line != ""
+
+
+## "n / 8,000 characters" (characters as the agent service counts them: a Godot String's length)
+func _instructions_counted() -> void:
+	if _instructions_count == null or not is_instance_valid(_instructions_count):
+		return
+	_instructions_count.text = "%s / %s characters" % [Usage.thousands(instructions_box.text.length()),
+		Usage.thousands(int(_instructions.get("limit", 8000)))]
 
 
 ## Show Policy Log: a switch, its words beside it.

@@ -37,6 +37,7 @@ signal run_started_elsewhere(run: Dictionary)
 signal run_kind_received(kind: String, tested: bool)
 signal policy_step(frame: Dictionary)  # a "jev" frame: one of the agent's policy steps (only from an agent server on this machine)
 signal memory_changed  # a memory_state came: memory_known / memory_runs / memory_notes / memory_lib / detectors_on changed
+signal instructions_received  # an instructions frame came: instructions changed (the Settings page's box)
 signal memory_cleared(ok: bool, message: String)  # a memory_cleared frame: Reset memory done, or not and why
 signal usage_received(models: Array, final: bool)  # a usage frame: the run's token counts so far, per model
 signal bill_received(frame: Dictionary)  # a bill frame: what Autopilot was billed for the run through Aura that just finished
@@ -74,6 +75,12 @@ var memory_serial := -1  # the connection (connection_serial) the last memory_st
 var detectors_on := true
 ## The welcome's features had "detectors": the agent service takes the Bug detectors switch's `detectors` frame.
 var brain_detectors := false
+## The welcome's features had "instructions": the agent service reads and saves the project's Instructions for Autopilot
+## (its workflows/all.md) through an `instructions` frame.
+var brain_instructions := false
+## The project's Instructions for Autopilot as the agent service last said them (an `instructions` frame: asked for when
+## connected, and the answer to each save): known once read; message: why the last save was refused ("" when it wasn't).
+var instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": ""}
 ## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
 ## Aura); account, its last account frame ({} until one came; kept after the connection closes).
 var brain_account := false
@@ -316,6 +323,33 @@ func set_detectors(on: bool) -> bool:
 	return true
 
 
+## The Settings page's Instructions for Autopilot box, left with new words: `{"type": "instructions", "text": ...}` to the
+## agent service, which saves them as the project's workflows/all.md ("" removes it) and answers with an `instructions`
+## frame saying what the file holds now. Whether it was sent (not without a connection, nor to an agent service older
+## than this plugin: instructions_older()).
+func set_instructions(text: String) -> bool:
+	return can_set_instructions() and link.send({"type": "instructions", "text": text})
+
+
+## Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it.
+func can_set_instructions() -> bool:
+	return is_connected_to_brain() and brain_instructions
+
+
+## Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it would
+## ignore the box's frames, so the box can't be edited and the page says to update Autopilot.
+func instructions_older() -> bool:
+	return is_connected_to_brain() and not brain_instructions
+
+
+## What the Settings page's box shows: instructions, with "live" (it can be saved) and "older" (instructions_older()).
+func instructions_view() -> Dictionary:
+	var view := instructions.duplicate()
+	view["live"] = can_set_instructions()
+	view["older"] = instructions_older()
+	return view
+
+
 ## Whether the Bug detectors switch can be flipped: connected to an agent service that takes it (its welcome's features
 ## had "detectors").
 func can_set_detectors() -> bool:
@@ -408,6 +442,7 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			brain_steer_modes = false
 			brain_account = false
 			brain_detectors = false
+			brain_instructions = false
 			_record = null
 			var features = frame.get("features", [])
 			if typeof(features) == TYPE_ARRAY:
@@ -420,6 +455,8 @@ func _on_brain_frame(frame: Dictionary) -> void:
 						brain_account = true
 					elif typeof(feature) == TYPE_STRING and feature == "detectors":
 						brain_detectors = true
+					elif typeof(feature) == TYPE_STRING and feature == "instructions":
+						brain_instructions = true
 			if link.role == "cli":
 				run_active = true
 				run_changed.emit(true)
@@ -427,6 +464,8 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			connection_changed.emit(true)
 			if brain_account:
 				request_account()  # (every connection: what the dock shows of the account may be stale)
+			if brain_instructions:
+				link.send({"type": "instructions"})  # (the project's Instructions for Autopilot, for the Settings' box)
 			# AUTOPILOT_PLAYTEST_START (a run as JSON, e.g. {"kind": "verify", "claim": "..."}): start it once connected, as
 			# the dock's buttons would (an editor run without anyone at it: automation, a headless editor)
 			var auto := OS.get_environment("AUTOPILOT_PLAYTEST_START")
@@ -476,6 +515,16 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			memory_known = true
 			memory_serial = connection_serial
 			memory_changed.emit()
+		"instructions":
+			# The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+			var limit = frame.get("limit", 8000)
+			var saved: bool = frame.get("ok", false) == true
+			instructions = {"known": true, "text": str(frame.get("text", "")), "path": str(frame.get("path", "")),
+				"limit": maxi(1, int(limit)) if typeof(limit) in [TYPE_INT, TYPE_FLOAT] else 8000,
+				"message": "" if saved else str(frame.get("message", ""))}
+			if not saved:
+				status("Instructions for Autopilot not saved: %s" % instructions["message"])
+			instructions_received.emit()
 		"usage":
 			var models = frame.get("models", [])
 			if typeof(models) == TYPE_ARRAY:

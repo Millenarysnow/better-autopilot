@@ -388,6 +388,8 @@ func _ready() -> void:
 	bridge.policy_step.connect(_on_policy_step)
 	bridge.memory_changed.connect(_render_footer)
 	bridge.memory_changed.connect(_show_detectors)
+	bridge.instructions_received.connect(_show_instructions)
+	bridge.connection_changed.connect(func(_on): _show_instructions())
 	bridge.memory_cleared.connect(_on_memory_cleared)
 	bridge.usage_received.connect(_on_usage)
 	bridge.bill_received.connect(_on_bill)
@@ -735,6 +737,7 @@ func _build() -> void:
 	_settings_page.remove_asked.connect(remove_from_computer)
 	_settings_page.brief_changed.connect(set_design_brief)
 	_settings_page.policy_log_toggled.connect(set_show_policy_log)
+	_settings_page.instructions_changed.connect(_on_instructions_changed)
 	_pages.add_child(_settings_page)
 
 	_footer_slot = VBoxContainer.new()
@@ -3232,6 +3235,7 @@ func _render_usage() -> void:
 	var prefs := Prefs.load_preferences()
 	# (the Research agent switch: the user's choice, else on, the agent service's default)
 	var research := SettingsPage.research_shown(Prefs.research_agent(prefs))
+	_settings_page.show_instructions(bridge.instructions_view())  # (what the box shows when the page is built)
 	_settings_page.show_data(_usage_runs, Prefs.share_data(prefs), _usage_note, account_view(prefs),
 		{"design_brief": str(_meta("design_brief", "")), "show_policy_log": show_policy_log()}, research,
 		bridge.shown_detectors(), bridge.can_set_detectors(), bridge.detectors_fixed_on())
@@ -3270,6 +3274,25 @@ func _on_detectors_toggled(on: bool) -> void:
 		else:
 			_set_status("Not connected: connect first to turn the bug detectors on or off")
 		_show_detectors(true)
+
+
+## The Settings page's Instructions for Autopilot box, left with new words: sent to the agent service, which saves them
+## as the project's workflows/all.md and answers with what the file holds (bridge.instructions_received). Not sent (not
+## connected, or an agent service older than this plugin): the status line says why and the box shows the last text.
+func _on_instructions_changed(text: String) -> void:
+	if not bridge.set_instructions(text):
+		if bridge.instructions_older():
+			_set_status(SettingsPage.INSTRUCTIONS_OLDER)
+		else:
+			_set_status("Not connected: connect first to save the Instructions for Autopilot")
+		_show_instructions()
+
+
+## The Instructions for Autopilot as the agent service last said, set in place on the Settings page (its box keeps the
+## caret).
+func _show_instructions() -> void:
+	if _settings_page:
+		_settings_page.show_instructions(bridge.instructions_view())
 
 
 ## The Bug detectors switch as the agent service last said (a memory_state came, or the connection closed): set in place
