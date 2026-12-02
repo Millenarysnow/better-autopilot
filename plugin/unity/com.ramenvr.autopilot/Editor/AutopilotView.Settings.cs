@@ -271,13 +271,16 @@ namespace Autopilot.Playtest.Editor
 
         public const string InstructionsTitle = "Instructions for Autopilot";
         public const string InstructionsLine = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box.";
-        // What was typed in the box and not saved yet: kept when the page is drawn again meanwhile
-        static string instructionsDraft;
+        // (under the box: not connected; and typed, not saved yet; the same words in every plugin)
+        public const string InstructionsAway = "Connect to the agent service to edit these instructions.";
+        public const string InstructionsUnsaved = "Not saved yet: leave the box to save.";
 
         /// <summary>Instructions for Autopilot: the project's workflows/all.md, read through the agent service
-        /// (PlaytestClient.Instructions) and saved when the box is left (SetInstructions), with its count and where it
-        /// is. Not connected, or not read yet: as last read, greyed. An agent service older than this plugin
-        /// (PlaytestClient.InstructionsOlder): greyed, a line under it saying to update Autopilot.</summary>
+        /// (PlaytestClient.Instructions; read again when the page opens) and saved when the box is left, if its words
+        /// changed (SetInstructions), with its count and a line: to update Autopilot, to connect, why a save was refused,
+        /// not saved yet, or where it is. What was typed and not saved stays in the box (PlaytestClient.InstructionsDraft),
+        /// a refused save's too. Not connected, or not read yet: greyed. An agent service older than this plugin
+        /// (PlaytestClient.InstructionsOlder): greyed, saying to update Autopilot.</summary>
         static VisualElement InstructionsCard()
         {
             var card = SettingCard(InstructionsTitle, InstructionsLine, "instructions", out var control);
@@ -286,29 +289,27 @@ namespace Autopilot.Playtest.Editor
             var count = Para("", "small t-sec2 instructions-count");
             void Counted(string v) => count.text = string.Format(CultureInfo.InvariantCulture, "{0:N0} / {1:N0} characters", Characters(v), limit);
             TextField field = null;
-            field = Field(instructionsDraft ?? client?.Instructions ?? "", true, v =>
+            field = Field(client?.InstructionsDraft ?? client?.Instructions ?? "", true, v =>
             {
-                instructionsDraft = v;
+                EditorHost.Client?.TypedInstructions(v);
                 Counted(v);
             }, "Optional");
             field.AddToClassList("brief-field");
             field.AddToClassList("instructions-field");
-            field.RegisterCallback<FocusOutEvent>(_ =>
-            {
-                var c = EditorHost.Client;
-                if (instructionsDraft == null || c == null || !c.CanSetInstructions) return;
-                if (instructionsDraft != c.Instructions) c.SetInstructions(instructionsDraft);
-                instructionsDraft = null;
-            });
+            field.RegisterCallback<FocusOutEvent>(_ => EditorHost.Client?.SetInstructions(field.value));
             field.SetEnabled(client != null && client.CanSetInstructions && client.InstructionsKnown);
             Counted(field.value);
             control.Add(field);
             control.Add(count);
             if (client != null && client.InstructionsOlder)
                 control.Add(Para(PlaytestClient.InstructionsOlderWhy, "small t-sec2 instructions-why"));
-            else if (client != null && client.InstructionsMessage != "")
+            else if (client == null || !client.Connected)
+                control.Add(Para(InstructionsAway, "small t-sec2 instructions-why"));
+            else if (client.InstructionsMessage != "")
                 control.Add(Para("Not saved: " + client.InstructionsMessage, "small t-sec2 instructions-why"));
-            else if (client != null && client.InstructionsPath != "")
+            else if (client.InstructionsDraft != null)
+                control.Add(Para(InstructionsUnsaved, "small t-sec2 instructions-why"));
+            else if (client.InstructionsPath != "")
                 control.Add(Para("Saved in " + client.InstructionsPath, "small t-sec2 instructions-path"));
             return card;
         }

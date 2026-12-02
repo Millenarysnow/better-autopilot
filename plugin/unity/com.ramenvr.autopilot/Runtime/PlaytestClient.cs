@@ -191,6 +191,11 @@ namespace Autopilot.Playtest
         // would ignore the box's frames, so the box can't be edited and the card says to update Autopilot
         public bool InstructionsOlder => Connected && BrainRole != null && !BrainInstructions;
         public const string InstructionsOlderWhy = "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin.";
+        // What was typed in the box and not saved yet (null: nothing), kept until a save is taken (a refused one keeps it
+        // in the box), and the text it was typed over (sent as the save's "base": a file changed since is not replaced)
+        public string InstructionsDraft { get; private set; }
+        string instructionsBase = "";
+        bool instructionsDirty, instructionsSaving;
         public string Problem { get; private set; } = "";
         public int ProblemCode { get; private set; }
         public string LastStatus { get; private set; } = "";
@@ -869,18 +874,47 @@ namespace Autopilot.Playtest
             Send(new Dictionary<string, object> { ["type"] = "detectors", ["enabled"] = on });
         }
 
-        // The Instructions for Autopilot box, left with new words: the agent service saves them as the project's
-        // workflows/all.md ("" removes it) and answers with an `instructions` frame saying what the file holds now. An
-        // agent service older than this plugin: nothing sent, and the status line says to update Autopilot
+        // The Instructions for Autopilot box, left: when the user changed its words since the last read or answer, the
+        // agent service saves them as the project's workflows/all.md ("" removes it), unless the file changed since the
+        // box read it ("base"), and answers with an `instructions` frame saying what the file holds now. Not connected,
+        // or an agent service older than this plugin: nothing sent, the status line says why, the words stay in the box
         public void SetInstructions(string text)
         {
-            if (!Connected) return;
+            if (!instructionsDirty) return;
+            if (!Connected)
+            {
+                Status("Not connected: connect first to save the Instructions for Autopilot");
+                return;
+            }
             if (!CanSetInstructions)
             {
                 Status(InstructionsOlderWhy);
                 return;
             }
-            Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text ?? "" });
+            instructionsDirty = false;
+            text = text ?? "";
+            if (text == Instructions)
+            {
+                InstructionsDraft = null;
+                return;
+            }
+            instructionsSaving = true;
+            Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text, ["base"] = instructionsBase });
+        }
+
+        // The box's words changed as the user typed: kept as a draft until a save is taken
+        public void TypedInstructions(string text)
+        {
+            if (InstructionsDraft == null) instructionsBase = Instructions;
+            InstructionsDraft = text ?? "";
+            instructionsDirty = true;
+        }
+
+        // Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
+        // the box, from Aura's box, a hand edit or the team's sync before a run)
+        public void ReadInstructions()
+        {
+            if (CanSetInstructions) Send(new Dictionary<string, object> { ["type"] = "instructions" });
         }
 
         // -- the account (docs/protocol.md, Account) ------------------------------------------------------------
@@ -1239,6 +1273,13 @@ namespace Autopilot.Playtest
                     InstructionsLimit = Math.Max(1, (int)Json.Num(m, "limit", 8000));
                     InstructionsMessage = Json.Bool(m, "ok", false) ? "" : Json.Str(m, "message");
                     InstructionsKnown = true;
+                    if (instructionsSaving)
+                    {
+                        // (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
+                        instructionsSaving = false;
+                        if (InstructionsMessage == "") InstructionsDraft = null;
+                        else instructionsBase = Instructions;
+                    }
                     ++InstructionsVersion;
                     if (InstructionsMessage != "") Status("Instructions for Autopilot not saved: " + InstructionsMessage);
                     break;
