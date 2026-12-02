@@ -1084,28 +1084,38 @@ def set_detectors(link, msg):
 
 def answer_instructions(link, msg):
     """The editor's Instructions for Autopilot box ({"type": "instructions"} reads it; with "text" it is saved, ""
-    removing it): the project's workflows/all.md (autopilot/instructions.py), in the memory folder every run of this
-    project uses. Answered with {"type": "instructions", "ok", "text": the file's text now, "path", "limit"}, and
-    "message" when it wasn't saved (too long, not text, or the file couldn't be written: the file stays as it was)."""
-    folder = codexmod.project_dir(codexmod.project_of(link.hello))
-    why = None
-    if "text" in msg:
-        text = msg.get("text")
-        if not isinstance(text, str):
-            why = "the instructions weren't text"
-        else:
-            try:
-                instructionsmod.write(folder, text)
-                print(f"Instructions for Autopilot {'saved' if text.strip() else 'removed'} "
-                      f"({instructionsmod.path(folder)})")
-            except instructionsmod.TooLong as e:
-                why = f"too long: {e}"
-            except OSError as e:
-                why = f"the agent service couldn't write {instructionsmod.path(folder)}: {e}"
-    answer = {"type": "instructions", "ok": why is None, "text": instructionsmod.read(folder),
-              "path": instructionsmod.path(folder), "limit": instructionsmod.LIMIT}
-    if why:
-        answer["message"] = why
+    removing it, and "base", when sent, the text the box was edited from: a file changed since is not replaced): the
+    project's workflows/all.md (autopilot/instructions.py), in the memory folder every run of this project uses, never
+    outside the memory folder. Answered with {"type": "instructions", "ok", "text": the file's text now, "path",
+    "limit"}, and "message" when it wasn't saved (the project's folder unusable, too long, not text, changed elsewhere,
+    or the file couldn't be written: the file stays as it was)."""
+    answer = {"type": "instructions", "ok": True, "text": "", "path": "", "limit": instructionsmod.LIMIT}
+    try:
+        folder = instructionsmod.folder_of(link.hello)
+    except instructionsmod.Unsafe as e:
+        print(f"Instructions for Autopilot refused: {e}")
+        answer.update(ok=False, message=f"{e}: nothing was read or written")
+        folder = None
+    if folder is not None:
+        why = None
+        if "text" in msg:
+            text, base = msg.get("text"), msg.get("base")
+            if not isinstance(text, str):
+                why = "the instructions weren't text"
+            else:
+                try:
+                    instructionsmod.write(folder, text, base if isinstance(base, str) else None)
+                    print(f"Instructions for Autopilot {'saved' if text.strip() else 'removed'} "
+                          f"({instructionsmod.path(folder)})")
+                except instructionsmod.TooLong as e:
+                    why = f"too long: {e}"
+                except (instructionsmod.BadText, instructionsmod.Changed) as e:
+                    why = str(e)
+                except OSError as e:
+                    why = f"the agent service couldn't write {instructionsmod.path(folder)}: {e}"
+        answer.update(ok=why is None, text=instructionsmod.read(folder), path=instructionsmod.path(folder))
+        if why:
+            answer["message"] = why
     try:
         link.send(answer)
     except Exception:

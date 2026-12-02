@@ -65,7 +65,7 @@ def test_a_write_that_fails_before_its_rename_leaves_the_old_file(tmp_path, monk
     assert [n for n in os.listdir(tmp_path / "Game" / "workflows")] == ["all.md"]  # (no temporary file left)
 
 
-def test_the_folder_is_the_one_project_of_names(mem):
+def test_the_folder_is_the_one_project_of_names(mem, quiet):
     # (the same rule as every run's memory: the name, then name-<8 digits> when the name's folder is another id's)
     (mem / "Game").mkdir(parents=True)
     (mem / "Game" / "project.json").write_text(json.dumps({"project_id": "other"}), "utf-8")
@@ -80,7 +80,7 @@ def test_the_folder_is_the_one_project_of_names(mem):
 
 # The call
 
-def _serve(link, monkeypatch=None):
+def _serve(link):
     with pytest.raises(KeyboardInterrupt):
         cli.cmd_serve(link, types.SimpleNamespace(path=None, model=None))
 
@@ -126,12 +126,12 @@ def test_too_long_or_not_text_is_refused_with_a_reason_and_the_file_kept(mem, qu
     _serve(link)
     long, odd = _answers(link)
     assert long["ok"] is False and "8,000" in long["message"] and long["text"] == "keep this"
-    assert odd["ok"] is False and long["path"] == instructions.path(folder) and odd["text"] == "keep this"
+    assert odd["ok"] is False and odd["path"] == instructions.path(folder) and odd["text"] == "keep this"
     assert instructions.read(folder) == "keep this"
 
 
 def test_a_write_that_fails_says_why(mem, quiet, monkeypatch):
-    def broken(folder, text):
+    def broken(folder, text, base=None):
         raise OSError("read-only folder")
 
     monkeypatch.setattr(instructions, "write", broken)
@@ -277,3 +277,154 @@ def test_the_users_own_agent_is_told_the_file_is_the_users():
     from autopilot.agents import external
 
     assert "workflows/all.md" in external.EXTERNAL_TOOLS and "never change it" in external.EXTERNAL_TOOLS
+
+
+# The project's folder must be inside the memory folder: a name from the editor's hello never leads elsewhere
+
+@pytest.mark.parametrize("name", ["../../escape", "..", ".", "a/b", "a\\b", "", "   ", None, 42, "x\x00y"])
+def test_a_name_that_leaves_the_memory_folder_is_refused_and_nothing_is_read_or_written(mem, quiet, tmp_path, name):
+    outside = tmp_path / "escape"
+    (outside / "workflows").mkdir(parents=True)
+    (outside / "workflows" / "all.md").write_text("someone else's file\n", "utf-8")
+    hello = {"project": name, "project_id": "ABCDEF12"} if name is not None else {"project_id": "ABCDEF12"}
+    link = Plugin()
+    link.hello = hello
+    before = sorted(str(p) for p in tmp_path.rglob("*"))
+    # (the call itself: the serve loop's other answers to such a hello are as on staging)
+    cli.answer_instructions(link, {"type": "instructions"})
+    cli.answer_instructions(link, {"type": "instructions", "text": "planted"})
+    read, wrote = _answers(link)
+    for answer in (read, wrote):
+        assert answer["ok"] is False and answer["text"] == "" and answer["path"] == "", answer
+        assert "folder" in answer["message"]
+    assert sorted(str(p) for p in tmp_path.rglob("*")) == before  # (nothing made, no project.json either)
+    assert (outside / "workflows" / "all.md").read_text("utf-8") == "someone else's file\n"
+
+
+def test_an_absolute_path_as_the_name_is_refused(mem, quiet, tmp_path):
+    target = tmp_path / "abs"
+    link = Plugin()
+    link.hello = {"project": str(target)}
+    cli.answer_instructions(link, {"type": "instructions", "text": "planted"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and not target.exists()
+
+
+@pytest.mark.skipif(not hasattr(os, "symlink"), reason="no symlinks")
+def test_a_symlinked_folder_that_leaves_the_memory_folder_is_refused(mem, quiet, tmp_path):
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    mem.mkdir(parents=True)
+    try:
+        os.symlink(outside, mem / "Game", target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks not allowed here")
+    link = Plugin([{"type": "instructions"}, {"type": "instructions", "text": "planted"}])
+    _serve(link)
+    assert all(a["ok"] is False for a in _answers(link))
+    assert list(outside.iterdir()) == []
+    # (and a workflows/ folder inside the project's that points out of it)
+    os.remove(mem / "Game")
+    (mem / "Game").mkdir()
+    os.symlink(outside, mem / "Game" / "workflows", target_is_directory=True)
+    link = Plugin([{"type": "instructions", "text": "planted"}])
+    _serve(link)
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and list(outside.iterdir()) == []
+
+
+# Bad text never ends the agent service
+
+def test_half_an_emoji_is_refused_and_the_service_goes_on(mem, quiet):
+    folder = str(mem / "Game")
+    instructions.write(folder, "keep this")
+    link = Plugin([{"type": "instructions", "text": "a\ud83d"}, {"type": "instructions"}])
+    _serve(link)
+    bad, after = _answers(link)  # (the second frame is still answered: the service didn't end)
+    assert bad["ok"] is False and "character" in bad["message"] and bad["text"] == "keep this"
+    assert after["ok"] is True and instructions.read(folder) == "keep this"
+    assert [n for n in os.listdir(os.path.join(folder, "workflows"))] == ["all.md"]
+
+
+# The file's form: one rule (stripped at both ends, line ends as \n, characters counted, the text plus one newline)
+
+def test_line_ends_are_kept_as_newlines_and_counted_once(tmp_path):
+    folder = str(tmp_path / "Game")
+    instructions.write(folder, "  a\r\nb\rc\n\n")
+    with open(instructions.path(folder), "rb") as f:
+        assert f.read() == b"a\nb\nc\n"
+    lines = "\r\n".join(["x"] * 2668)  # (8,002 characters with CRLF, 7,999 with \n: taken)
+    instructions.write(folder, lines)
+    assert len(instructions.read(folder)) == 2668 * 2 - 1
+    assert len("\U0001f600" * instructions.LIMIT) == instructions.LIMIT  # (an emoji is one character)
+    instructions.write(folder, "\U0001f600" * instructions.LIMIT)
+
+
+# No blind overwrite: a save says what it was edited from, and a file changed since is not replaced
+
+def test_a_save_from_an_old_read_does_not_replace_a_newer_file(mem, quiet):
+    folder = str(mem / "Game")
+    instructions.write(folder, "changed elsewhere")
+    link = Plugin([{"type": "instructions", "text": "my edit", "base": "what the box read"},
+                   {"type": "instructions", "text": "my edit", "base": "changed elsewhere"}])
+    _serve(link)
+    stale, fresh = _answers(link)
+    assert stale["ok"] is False and stale["text"] == "changed elsewhere" and "changed" in stale["message"]
+    assert fresh["ok"] is True and fresh["text"] == "my edit"
+    assert instructions.read(folder) == "my edit"
+
+
+def test_the_base_is_compared_in_the_files_form(mem, quiet):
+    folder = str(mem / "Game")
+    instructions.write(folder, "a\nb")
+    link = Plugin([{"type": "instructions", "text": "c", "base": "  a\r\nb \n"}])  # (the same text, as a box has it)
+    _serve(link)
+    (answer,) = _answers(link)
+    assert answer["ok"] is True and instructions.read(folder) == "c"
+
+
+# The briefing: the short form too, and nothing when there is no file
+
+def test_the_short_briefing_and_no_file(tmp_path, monkeypatch):
+    from test_autopilot import FakeLink
+
+    from autopilot.kit.game import Game
+
+    monkeypatch.setenv("AUTOPILOT_SANDBOX", "off")
+    monkeypatch.setattr(codex, "MEMORY", str(tmp_path))
+    prompts = ("Open the crate and reach the roof", "Verify that the crate opens with E", "Explore the game for bugs")
+    for i, prompt in enumerate(prompts):
+        s = sessionmod.Session(Game(FakeLink()), "fake", prompt, f"n{i}")
+        assert "## How to play this game" not in sessionmod.briefing(s), prompt
+        assert "## How to play this game" not in sessionmod.briefing(s, short=True, room=20000), prompt
+    words = "Pitfall: the door opens only with E held. " * 150  # (about 6,300 characters: kept whole)
+    instructions.write(os.path.join(str(tmp_path), "fake"), words)
+    for i, prompt in enumerate(prompts):
+        s = sessionmod.Session(Game(FakeLink()), "fake", prompt, f"s{i}")
+        text = sessionmod.briefing(s, short=True, room=20000)
+        assert text.count("## How to play this game") == 1 and words.strip() in text, prompt
+
+
+def test_a_never_synced_machines_text_is_replaced_by_the_teams(storage, tmp_path):
+    # A machine that never synced this project (a new teammate) typed its own text first: there is no copy both agreed
+    # on, so the team's stored copy is taken before its next run, and its own text goes to .restore-backup
+    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
+    instructions.write(a, "the team's")
+    storage.sync().save(a)
+    instructions.write(b, "the new teammate's")
+    storage.sync().restore(b)  # (before b's first run)
+    assert instructions.read(b) == "the team's"
+    (kept,) = list((tmp_path / "two" / aura_memory.RESTORE_BACKUP / "Farm").rglob("all.md"))
+    assert kept.read_text("utf-8") == "the new teammate's\n"
+
+
+def test_clearing_the_box_clears_it_for_the_team(storage, tmp_path):
+    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
+    instructions.write(a, "shared")
+    write(a, "notes.md", "what runs learned\n")  # (a store with nothing else in it is taken as erased, not cleared)
+    storage.sync().save(a)
+    storage.sync().restore(b)
+    instructions.write(a, "")  # (the box emptied on a)
+    storage.sync().save(a)
+    storage.sync().restore(b)
+    assert instructions.read(b) == "" and "workflows/all.md" not in storage.files

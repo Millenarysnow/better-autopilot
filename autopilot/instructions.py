@@ -7,16 +7,27 @@ project's memory folder (codex.project_of). Autopilot's own agents read it and n
 and the guards of each agent). Like the rest of the folder, it is kept with Aura for runs through Aura
 (autopilot/aura_memory.py).
 
-    LIMIT              the most characters it may hold
-    path(folder)       where it is, for the project whose memory folder is folder
-    read(folder)       its text ("" when there is none)
-    write(folder, t)   replaces it in one step (a reader sees the old text or the new); an empty text removes it.
-                       Raises TooLong over LIMIT (the file stays as it was), OSError when it can't be written
+The file's form, one rule for every writer (the plugins' box here, Aura's box): the text with spaces and line ends
+stripped at both ends, every line end as "\n" (CRLF and CR become "\n"), at most LIMIT characters (Unicode code
+points, not bytes: an emoji is one) counted in that form, stored as UTF-8 with one "\n" after it. An empty text
+removes the file.
+
+    LIMIT                    the most characters it may hold
+    form(text)               text in the file's form (without its last newline)
+    folder_of(hello)         the project's memory folder for a plugin's hello (codex.project_of), or Unsafe when that
+                             folder would not be inside the memory folder
+    path(folder)             where it is, for the project whose memory folder is folder
+    read(folder)             its text ("" when there is none)
+    write(folder, t, base)   replaces it in one step (a reader sees the old text or the new); an empty text removes it.
+                             base: the text the box was edited from; when the file holds other text now, Changed and
+                             nothing is written. Raises TooLong over LIMIT, BadText when it isn't text UTF-8 can hold
+                             (half an emoji), OSError when it can't be written: the file stays as it was
 """
 
 import os
+import re
 
-from . import memory, workflows
+from . import codex, memory, workflows
 
 LIMIT = 8000
 
@@ -29,22 +40,71 @@ class TooLong(ValueError):
         self.length = length
 
 
+class BadText(ValueError):
+    """Text UTF-8 can't hold (a lone half of an emoji, say): nothing was written."""
+
+
+class Changed(ValueError):
+    """The file holds other text than the box was edited from (another box, a hand edit or the team's sync changed it
+    since): nothing was written."""
+
+
+class Unsafe(ValueError):
+    """The project's folder from a plugin's hello would not be inside the memory folder: nothing is read or written."""
+
+
+def form(text):
+    """text in the file's form, without its last newline: line ends as "\n", stripped at both ends."""
+    return text.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _inside(full, root):
+    full, root = os.path.realpath(full), os.path.realpath(root)
+    return os.path.commonpath([full, root]) == root and full != root
+
+
+def folder_of(hello):
+    """The project's memory folder for a plugin's hello: codex.project_of's, refused (Unsafe) unless the name is one
+    folder's name and every folder project_of may pick, and the file in it, resolve inside the memory folder (a
+    symlink that leads out included). Checked before project_of, which may record the project's id in its folder."""
+    hello = hello or {}
+    name = hello.get("project")
+    if (not isinstance(name, str) or not name.strip() or name in (".", "..") or any(c in name for c in "/\\\0")
+            or os.path.isabs(name)):
+        raise Unsafe(f"the editor's project name {name!r} isn't a folder name Autopilot can use")
+    pid = re.sub(r"[^0-9a-z]", "", str(hello.get("project_id") or "").strip().lower())
+    for candidate in dict.fromkeys((name, f"{name}-{pid[:8]}", f"{name}-{pid}") if pid else (name,)):
+        if not _inside(codex.project_dir(candidate), codex.MEMORY):
+            raise Unsafe(f"the project's folder ({candidate}) isn't inside Autopilot's memory folder")
+    folder = codex.project_dir(codex.project_of(hello))
+    real = os.path.realpath(folder)
+    if os.path.dirname(real) != os.path.realpath(codex.MEMORY) or not _inside(path(folder), real):
+        raise Unsafe(f"the project's folder ({folder}) leads out of Autopilot's memory folder")
+    return folder
+
+
 def path(folder):
     return os.path.join(folder, workflows.PROJECT_FOLDER, workflows.ALL)
 
 
 def read(folder):
     try:
-        with open(path(folder), encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
+        with open(path(folder), encoding="utf-8", newline="") as f:
+            return form(f.read())
+    except (OSError, ValueError):  # (missing, or not UTF-8: read as none, as the briefing does)
         return ""
 
 
-def write(folder, text):
-    text = text.strip()
+def write(folder, text, base=None):
+    text = form(text)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError as e:
+        raise BadText(f"a broken character at {e.start + 1:,} (half of an emoji?)") from None
     if len(text) > LIMIT:
         raise TooLong(len(text))
+    if base is not None and form(base) != read(folder):
+        raise Changed("they were changed elsewhere since this box read them")
     if not text:
         try:
             os.remove(path(folder))
