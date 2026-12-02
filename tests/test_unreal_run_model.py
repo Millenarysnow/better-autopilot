@@ -74,14 +74,42 @@ def test_the_composer_has_the_model_dropdown_and_run_sends_its_pick():
     panel = _read(EDITOR, "SPlaytestPanel.cpp")
     composer = _body(panel, "TSharedRef<SWidget> SPlaytestPanel::MakeComposer()", "TSharedRef<SWidget> Composer =")
     assert composer.index("MakeRunModel()") < composer.index('"ComposerTimeLimit"')
+    # (Run's frame is built where the editor test reaches it, RunStartFrame; OnRun sends it and says its line)
+    start = _body(panel, "TSharedRef<FJsonObject> SPlaytestPanel::RunStartFrame(", "\n}\n")
+    assert start.index("FAutopilotSession::RunFrame(") < start.index("PlaytestAccount::AddRunPick(Frame,")
+    assert "isn't offered now: this run plays" in start
     run = _body(panel, "FReply SPlaytestPanel::OnRun()", "\n}\n")
-    assert run.index("FAutopilotSession::RunFrame(") < run.index("PlaytestAccount::AddRunPick(Frame,") \
+    assert run.index("RunStartFrame(PromptText(), Prompt, Said)") < run.index("FAutopilotSession::Get().Say(Said)") \
         < run.index("FAutopilotSession::Get().StartRun(")
-    assert "isn't offered now: this run plays" in run
+    assert "AddRunPick" not in run and "FAutopilotSession::RunFrame(" not in run  # (one place builds the frame)
     pick = _body(panel, "void SPlaytestPanel::PickRunModel(", "\n}\n")
     assert "Settings->SaveConfig();" in pick and "SaveRunChoice(" in pick
+    # (the dropdown hands a selection to OnRunModelSelected, which the editor test calls as a click would)
     dropdown = _body(panel, "TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()", "\n}\n")
-    assert "ESelectInfo::Direct" in dropdown  # (the box set from code saves nothing)
-    assert "bPlayable" in dropdown and "Reason" in dropdown  # (a model Aura's list greys: said, not picked)
+    assert "OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How) " \
+           "{ OnRunModelSelected(Item, How); })" in _folded(dropdown)
+    selected = _body(panel, "FString SPlaytestPanel::OnRunModelSelected(", "\n}\n")
+    assert "ESelectInfo::Direct" in selected  # (the box set from code saves nothing)
+    assert selected.index("bPlayable") < selected.index("PickRunModel(*Item)")  # (a greyed model: said, not picked)
     # (Run again keeps the run's own pair: it copies the run's frame)
     assert "Frame->Values = Run->Frame->Values;" in _body(panel, "FReply SPlaytestPanel::OnRunAgain(", "\n}\n")
+
+
+def test_a_kept_autopilot_s_own_pick_is_the_own_entry_whatever_its_id_now():
+    """The agent service reads a kept own pair as Autopilot's own whatever its model id (run_choice.is_own): the
+    plugin matches it the same way, so a changed AUTOPILOT_MODEL doesn't make the kept pick read as not offered."""
+    find = _folded(_body(_read(PLAYTEST, "Private", "PlaytestAccount.cpp"), "int32 FindRunModel("))
+    assert "const bool bOwnBoth = Item.bOwn && Pick.bOwn;" in find
+    assert "bOwnBoth || (Item.Model == Pick.Model && (!Choices.bAuraList || Item.bOwn == Pick.bOwn))" in find
+    tests = _read(PLAYTEST, "Private", "PlaytestRunChoicesTests.cpp")
+    assert 'Pick(TEXT("claude"), TEXT("an-older-own-id"), true)' in tests
+
+
+def test_the_editor_test_checks_what_a_pick_sends_and_what_run_starts_with():
+    """The pick's save and Run's frame, as the editor test drives them (it can't press Run: that starts a run on the
+    agent service the editor is connected to)."""
+    body = _folded(_body(_read(EDITOR, "AutopilotPanelTests.cpp"), "bool FAutopilotRunModelTest::RunTest(", "\n}\n"))
+    assert "Bridge->TestSent = " in body and '"save_preferences"' in body and '"run_choice"' in body
+    assert "OnRunModelSelected(" in body and "ESelectInfo::OnMouseClick" in body and "ESelectInfo::Direct" in body
+    assert "RunStartFrame(" in body
+    assert "friend class FAutopilotRunModelTest;" in _read(PLAYTEST, "Public", "PlaytestSubsystem.h")

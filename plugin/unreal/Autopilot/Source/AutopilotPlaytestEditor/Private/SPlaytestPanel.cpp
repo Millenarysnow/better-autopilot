@@ -2025,22 +2025,7 @@ TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()
 						.ColorAndOpacity(FSlateColor(bPlayable ? AutopilotColor::Text() : AutopilotColor::Muted()))
 					];
 			})
-			.OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How)
-			{
-				// (the box set from code, as it opens, saves nothing)
-				if (!Item.IsValid() || How == ESelectInfo::Direct)
-				{
-					return;
-				}
-				if (!Item->bPlayable)
-				{
-					// (said, and the pick stays: a model Aura's list greys)
-					FAutopilotSession::Get().Say(FString::Printf(TEXT("%s: %s"), *Item->Label,
-						Item->Reason.IsEmpty() ? TEXT("can't be picked here") : *Item->Reason));
-					return;
-				}
-				PickRunModel(*Item);
-			})
+			.OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How) { OnRunModelSelected(Item, How); })
 			[
 				SNew(STextBlock)
 				.Font(FAutopilotStyle::Font(EAutopilotFont::Body, 13.f))
@@ -2051,11 +2036,29 @@ TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()
 		];
 }
 
+FString SPlaytestPanel::OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& Item, ESelectInfo::Type How)
+{
+	// (the box set from code, as it opens, saves nothing)
+	if (!Item.IsValid() || How == ESelectInfo::Direct)
+	{
+		return FString();
+	}
+	if (!Item->bPlayable)
+	{
+		// (said, and the pick stays: a model Aura's list greys)
+		const FString Said = FString::Printf(TEXT("%s: %s"), *Item->Label, Item->Reason.IsEmpty() ? TEXT("can't be picked here") : *Item->Reason);
+		FAutopilotSession::Get().Say(Said);
+		return Said;
+	}
+	PickRunModel(*Item);
+	return FString();
+}
+
 bool SPlaytestPanel::ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const
 {
 	const FPlaytestAccount Account = ShownAccount();
 	const bool bAura = Account.Mode == TEXT("aura");
-	const int32 Index = PlaytestAccount::StartRunModel(Account.RunChoices, ProjectRunPick(), bRunModelPicked[bAura ? 1 : 0], bOutProjectMissing);
+	const int32 Index = PlaytestAccount::StartRunModel(Account.RunChoices, ProjectRunPick(bAura), bRunModelPicked[bAura ? 1 : 0], bOutProjectMissing);
 	if (!Account.RunChoices.bOffered || !Account.RunChoices.Items.IsValidIndex(Index))
 	{
 		bOutProjectMissing = false;
@@ -2065,10 +2068,10 @@ bool SPlaytestPanel::ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMiss
 	return true;
 }
 
-FPlaytestRunPick SPlaytestPanel::ProjectRunPick() const
+FPlaytestRunPick SPlaytestPanel::ProjectRunPick(bool bAura) const
 {
 	const UPlaytestSettings* Settings = GetDefault<UPlaytestSettings>();
-	const FPlaytestRunPickSetting& Kept = ShownAccount().Mode == TEXT("aura") ? Settings->RunPickAura : Settings->RunPickOwnKeys;
+	const FPlaytestRunPickSetting& Kept = bAura ? Settings->RunPickAura : Settings->RunPickOwnKeys;
 	FPlaytestRunPick Pick;
 	Pick.Agent = Kept.Agent;
 	Pick.Model = Kept.Model;
@@ -2131,6 +2134,26 @@ TSharedRef<SWidget> SPlaytestPanel::MakeOutOfCredits()
 		];
 }
 
+TSharedRef<FJsonObject> SPlaytestPanel::RunStartFrame(const FString& Text, FString& OutPrompt, FString& OutSaid) const
+{
+	TSharedRef<FJsonObject> Frame = FAutopilotSession::RunFrame(Text, TimeLimit, GetDefault<UPlaytestSettings>()->DesignBrief, OutPrompt);
+	// The Model shown goes with the run (none offered: the frame as before); this project's pick not offered now: said
+	OutSaid.Reset();
+	FPlaytestRunModel Model;
+	bool bProjectMissing = false;
+	if (ShownRunModel(Model, bProjectMissing))
+	{
+		const FPlaytestAccount Account = ShownAccount();
+		PlaytestAccount::AddRunPick(Frame, Account.RunChoices, Model);
+		if (bProjectMissing)
+		{
+			OutSaid = FString::Printf(TEXT("This project's model %s isn't offered now: this run plays %s"),
+				*ProjectRunPick(Account.Mode == TEXT("aura")).Model, *Model.Label);
+		}
+	}
+	return Frame;
+}
+
 FReply SPlaytestPanel::OnRun()
 {
 	if (PromptText().IsEmpty())
@@ -2148,18 +2171,11 @@ FReply SPlaytestPanel::OnRun()
 		return FReply::Handled();
 	}
 	FString Prompt;
-	const TSharedRef<FJsonObject> Frame = FAutopilotSession::RunFrame(PromptText(), TimeLimit, GetDefault<UPlaytestSettings>()->DesignBrief, Prompt);
-	// The Model shown goes with the run (none offered: the frame as before); this project's pick not offered now: said
-	FPlaytestRunModel Model;
-	bool bProjectMissing = false;
-	if (ShownRunModel(Model, bProjectMissing))
+	FString Said;
+	const TSharedRef<FJsonObject> Frame = RunStartFrame(PromptText(), Prompt, Said);
+	if (!Said.IsEmpty())
 	{
-		PlaytestAccount::AddRunPick(Frame, ShownAccount().RunChoices, Model);
-		if (bProjectMissing)
-		{
-			FAutopilotSession::Get().Say(FString::Printf(TEXT("This project's model %s isn't offered now: this run plays %s"),
-				*ProjectRunPick().Model, *Model.Label));
-		}
+		FAutopilotSession::Get().Say(Said);
 	}
 	// (its kind blank until the decision model reads it: run_kind)
 	if (TSharedPtr<FAutopilotRun> Run = FAutopilotSession::Get().StartRun(FString(), Prompt, Frame))

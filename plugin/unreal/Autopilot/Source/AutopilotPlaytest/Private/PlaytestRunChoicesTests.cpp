@@ -130,6 +130,13 @@ bool FPlaytestRunChoicesOrderTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("before the list: missing"), bMissing);
 	TestEqual(TEXT("own kept before the list is own with it"), PlaytestAccount::StartRunModel(Aura, PlaytestAccount::PickOf(One.Items[0]), false, bMissing), 0);
 	TestFalse(TEXT("own kept: not missing"), bMissing);
+	// Autopilot's own kept, its model changed since (AUTOPILOT_MODEL, --model): still the own entry, as the agent service reads it
+	TestEqual(TEXT("own kept, another id now: own"), PlaytestAccount::StartRunModel(Aura, Pick(TEXT("claude"), TEXT("an-older-own-id"), true), false, bMissing), 0);
+	TestFalse(TEXT("own kept, another id now: not missing"), bMissing);
+	TestEqual(TEXT("own kept, another id, no list: own"), PlaytestAccount::StartRunModel(One, Pick(TEXT("claude"), TEXT("an-older-own-id"), true), false, bMissing), 0);
+	TestFalse(TEXT("own kept, another id, no list: not missing"), bMissing);
+	// ... but one of Aura's entries is matched by its id
+	TestEqual(TEXT("an Aura key kept, gone: missing"), PlaytestAccount::FindRunModel(Aura, Pick(TEXT("claude"), TEXT("an-older-own-id"), false)), (int32)INDEX_NONE);
 
 	// serve's --model wins over this project's pick, not over a pick made in this run box
 	Aura.bCommandLine = true;

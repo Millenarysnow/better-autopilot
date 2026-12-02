@@ -121,10 +121,20 @@ private:
 	 * bOutProjectMissing: this project's pick isn't offered now (Run says so in one status line).
 	 */
 	bool ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const;
-	/** This project's pick for the way runs go now (through Aura or your own keys). */
-	FPlaytestRunPick ProjectRunPick() const;
+	/** This project's pick for the way runs go (bAura: through Aura, else your own keys). */
+	FPlaytestRunPick ProjectRunPick(bool bAura) const;
 	/** A Model picked: kept for this project and for the computer (the agent service's save_preferences). */
 	void PickRunModel(const FPlaytestRunModel& Item);
+	/**
+	 * The dropdown's selection: set from code (Direct), nothing; a greyed entry, its reason said (and returned); else
+	 * PickRunModel.
+	 */
+	FString OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& Item, ESelectInfo::Type How);
+	/**
+	 * The start frame Run sends for Text: FAutopilotSession::RunFrame, with the Model shown (none offered: as
+	 * before). OutSaid: the status line when this project's pick isn't offered now ("" otherwise).
+	 */
+	TSharedRef<FJsonObject> RunStartFrame(const FString& Text, FString& OutPrompt, FString& OutSaid) const;
 	TSharedRef<SWidget> MakeLive();
 	TSharedRef<SWidget> MakeStageTrack();
 	/** The stage bar's width: the Live page's, less its margins. */

@@ -383,6 +383,7 @@ private:
 	TFunction<void(const FString&)> TestSent;
 	friend class FAutopilotDetectorsSwitchTest;  // (feeds a subsystem of its own memory_state, flips the switch: AutopilotPanelTests.cpp)
 	friend class FAutopilotBlueprintErrorsTest;  // (asks a subsystem of its own for a session start: BlueprintErrorsTests.cpp)
+	friend class FAutopilotRunModelTest;         // (a pick's save_preferences on a subsystem of its own: AutopilotPanelTests.cpp)
 	double NextReconnect = 0;
 	double Backoff = 1.0;
 	double LastHeartbeat = 0;

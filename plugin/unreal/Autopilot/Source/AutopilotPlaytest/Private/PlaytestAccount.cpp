@@ -289,8 +289,11 @@ namespace PlaytestAccount
 		for (int32 i = 0; i < Choices.Items.Num(); ++i)
 		{
 			const FPlaytestRunModel& Item = Choices.Items[i];
-			// (with Aura's list, Autopilot's own entry and one of Aura's may share an id: the own flag tells them apart)
-			if (Item.bPlayable && Item.Model == Pick.Model && Item.Agents.Contains(Pick.Agent) && (!Choices.bAuraList || Item.bOwn == Pick.bOwn))
+			// (Autopilot's own kept is the own entry whatever its id now, as the agent service reads it; with Aura's
+			// list, the own entry and one of Aura's may share an id: the own flag tells them apart)
+			const bool bOwnBoth = Item.bOwn && Pick.bOwn;
+			const bool bSame = bOwnBoth || (Item.Model == Pick.Model && (!Choices.bAuraList || Item.bOwn == Pick.bOwn));
+			if (Item.bPlayable && Item.Agents.Contains(Pick.Agent) && bSame)
 			{
 				return i;
 			}
