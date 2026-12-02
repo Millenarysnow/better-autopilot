@@ -2,9 +2,11 @@
 run box shows comes from here: the account frame and the runs only ask this module.
 
     run_choices   the account frame's {"agents": [{"id", "label", "models": [{"id", "label"}]}],
-                  "chosen": {"agent", "model"} | null}: the Coding Agents that can play here, each with the models it
-                  can play, and the pair the run box starts on (the one remembered, else the setup's agent and the
-                  environment's model). Not offered to Aura's own plugin (a link whose mode is aura_verification)
+                  "chosen": {"agent", "model"} | null, "command_line"?: true}: the Coding Agents that can play here,
+                  each with the models it can play, and the pair the run box starts on (the one remembered, else the
+                  setup's agent and the environment's model; "command_line" when serve's --model set it, so a plugin
+                  that keeps a pick of its own per project starts on "chosen" then). Not offered to Aura's own plugin
+                  (a link whose mode is aura_verification)
     run_choice    save_preferences' {"agent", "model"}: one of the pairs offered, remembered for the machine
                   (preferences.json "run_choice", one per way runs go: "aura" and "own_keys"), so every editor and
                   every project starts on it. The first-run setup's AUTOPILOT_AGENT in autopilot.env is left as it is
@@ -207,7 +209,7 @@ def aura_menu(link=None):
     if pair is None or explicit_model() or is_own(pair, own) or check(pair, listed, view) is not None:
         pair = own
     return {"agents": listed, "models": view,
-            "chosen": {"agent": pair["agent"], "model": pair["model"], "own": is_own(pair, own)}}
+            "chosen": {"agent": pair["agent"], "model": pair["model"], "own": is_own(pair, own)}, **_by_flag()}
 
 
 def is_own(pair, own=None):
@@ -317,8 +319,9 @@ def explicit_model(model=None):
 
 def frame(which, link=None):
     """The account frame's run_choices for the remembered pair `which`: it starts on the run box's last pick, unless
-    a model is asked for on the command line (explicit_model): then on that, with the setup's agent; with nothing
-    remembered, on the setup's agent and its first model (serve's --model, else AUTOPILOT_MODEL, else the default)."""
+    a model is asked for on the command line (explicit_model): then on that, with the setup's agent, and the frame says
+    so ("command_line": true, _by_flag); with nothing remembered, on the setup's agent and its first model (serve's
+    --model, else AUTOPILOT_MODEL, else the default)."""
     if which == AURA and (menu := aura_menu(link)) is not None:  # (Aura's list: aura_menu)
         return menu
     listed = choices(which, link)
@@ -331,7 +334,14 @@ def frame(which, link=None):
 
     setup = "claude" if which == AURA else account.coding_agent()
     agent = next((a for a in listed if a["id"] == setup), listed[0])
-    return {"agents": listed, "chosen": {"agent": agent["id"], "model": agent["models"][0]["id"]}}
+    return {"agents": listed, "chosen": {"agent": agent["id"], "model": agent["models"][0]["id"]}, **_by_flag()}
+
+
+def _by_flag():
+    """The frame's "command_line": true when serve's --model set the pair the run box starts on ("chosen"): a plugin
+    that keeps a pick of its own (per project) starts on "chosen" then, as --model wins over a remembered pick. Absent
+    otherwise, so a frame without --model is as before."""
+    return {"command_line": True} if explicit_model() else {}
 
 
 def to_save(pair, which, link=None):

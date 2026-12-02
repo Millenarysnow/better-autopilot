@@ -4,6 +4,7 @@ the tab starts. No key, no network, no model: fake agents and a simulated plugin
 
 import json
 import queue
+import re
 import threading
 import time
 import types
@@ -323,7 +324,7 @@ def test_through_aura_the_list_is_the_one_model_that_plays(machine, monkeypatch)
     rc = account.state(Link())["run_choices"]
     assert rc == {"agents": [{"id": "claude", "label": "Claude Code",
                               "models": [{"id": "deepseek-v4-pro", "label": "DeepSeek V4 Pro"}]}],
-                  "chosen": {"agent": "claude", "model": "deepseek-v4-pro"}}
+                  "chosen": {"agent": "claude", "model": "deepseek-v4-pro"}, "command_line": True}
     run_choice.started_with(None)
     assert account.state(Link())["run_choices"]["agents"][0]["models"] == [{"id": "gpt-6.2-test",
                                                                             "label": "gpt-6.2-test"}]
@@ -1355,3 +1356,75 @@ def test_the_list_a_run_start_brings_is_sent_to_the_run_box_at_once(signed_in):
     link.sent.clear()
     assert account.models_for_run(link) is not None
     assert [f for f in link.frames("account") if "models" in f["run_choices"]], link.sent
+
+
+# -- the frame says when serve's --model set where the run box starts (a plugin that keeps a pick per project) ---------
+
+
+def test_the_frame_says_when_the_model_flag_sets_where_the_run_box_starts(machine):
+    """A plugin that remembers a pick of its own (per project) starts on `chosen` when the frame says the command line
+    set it: --model wins over a remembered choice. Absent otherwise: an older frame is unchanged."""
+    machine.prefs.write_text(json.dumps({"access": "own_keys", "run_choice": {"own_keys": {"agent": "opencode",
+                                                                                           "model": OPUS}}}))
+    rc = account.state(Link())["run_choices"]
+    assert "command_line" not in rc and set(rc) == {"agents", "chosen"}
+    run_choice.started_with("from-the-command-line")
+    try:
+        rc = account.state(Link())["run_choices"]
+        assert rc["command_line"] is True
+        assert rc["chosen"] == {"agent": "claude", "model": "from-the-command-line"}
+        machine.prefs.write_text(json.dumps({"access": "aura"}))  # (through Aura, no list: the one item)
+        rc = account.state(Link())["run_choices"]
+        assert rc["command_line"] is True and rc["chosen"] == {"agent": "claude", "model": "from-the-command-line"}
+    finally:
+        run_choice.started_with(None)
+    assert "command_line" not in account.state(Link())["run_choices"]
+    # AUTOPILOT_MODEL is no command line: it stays below a remembered pick
+    machine.write(AUTOPILOT_AGENT="claude", ANTHROPIC_API_KEY="dummy-anthropic-0001",
+                  AUTOPILOT_MODEL="from-the-environment")
+    assert "command_line" not in account.state(Link())["run_choices"]
+
+
+def test_with_aura_s_list_the_frame_says_when_the_model_flag_sets_where_the_run_box_starts(signed_in):
+    aura_with_list(signed_in)
+    rc = account.state(Link())["run_choices"]
+    assert "command_line" not in rc and set(rc) == {"agents", "models", "chosen"}
+    run_choice.started_with("claude-sonnet-5")
+    try:
+        rc = account.state(Link())["run_choices"]
+        assert rc["command_line"] is True
+        assert rc["chosen"] == {"agent": "claude", "model": "claude-sonnet-5", "own": True}
+    finally:
+        run_choice.started_with(None)
+
+
+def _keys(value):
+    """Every key in a frame, at any depth."""
+    if isinstance(value, dict):
+        return set(value) | set().union(*map(_keys, value.values()))
+    if isinstance(value, list):
+        return set().union(set(), *map(_keys, value))
+    return set()
+
+
+def test_the_unreal_plugin_reads_the_run_choices_fields_the_frame_has(signed_in):
+    """The names the Unreal plugin's parser reads (PlaytestAccount.cpp ParseRunChoices) are the frame's, through Aura
+    with the list and with own keys, --model set or not; cost_multiplier is carried for a plugin to show, not read."""
+    import pathlib
+
+    source = (pathlib.Path(__file__).resolve().parent.parent / "plugin" / "unreal" / "Autopilot" / "Source" /
+              "AutopilotPlaytest" / "Private" / "PlaytestAccount.cpp").read_text(encoding="utf-8")
+    parser = source[source.index("bool ParseRunChoices("):]
+    parser = parser[:parser.index("\n\t}\n")]
+    read = set(re.findall(r'TEXT\("([a-z_]+)"\)', parser))
+    aura_with_list(signed_in)
+    run_choice.started_with("claude-sonnet-5")
+    try:
+        frames = [account.state(Link())["run_choices"]]
+    finally:
+        run_choice.started_with(None)
+    frames.append(account.state(Link())["run_choices"])
+    signed_in.machine.prefs.write_text(json.dumps({"access": "own_keys"}))
+    frames.append(account.state(Link())["run_choices"])
+    sent = set().union(*map(_keys, frames)) - {"cost_multiplier"}
+    assert sent <= read, sent - read
