@@ -93,12 +93,12 @@ function Editor.new(plugin: Plugin)
 	-- `instructions` frame): known once read; message: why the last save was refused
 	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
 	-- what was typed in the box and not saved yet (nil: nothing), the text it was typed over (sent as the save's
-	-- "base": a file changed since is not replaced), whether it changed since the last save or answer, and whether a
-	-- save's answer is awaited
+	-- "base": a file changed since is not replaced), whether it changed since the last save or answer, and the answers
+	-- awaited on this connection in the order asked (true: a save's, false: a read's: the agent service answers in order)
 	self.instructionsDraft = nil :: string?
 	self.instructionsBase = ""
 	self.instructionsDirty = false
-	self.instructionsSaving = false
+	self.instructionsAwaited = {} :: { boolean }
 	self.account = {}
 	self.sides = {} -- side -> {ready = bool, seen = os.clock()}
 	self.playing = false -- a play session runs (its client is attached)
@@ -171,6 +171,7 @@ function Editor:disconnect()
 	self.runActive = false
 	self:_endPipe()
 	self:status("Disconnected")
+	self:_forgetInstructionAnswers()
 	self:_fire("connection", false)
 	self:_fire("run", false)
 end
@@ -245,6 +246,7 @@ function Editor:_onClosed(was: boolean)
 	self:_endPipe()
 	self.memory.known = false
 	self:_fire("memory")
+	self:_forgetInstructionAnswers()
 	if was then
 		self:_fire("connection", false)
 	end
@@ -383,7 +385,17 @@ end
 -- changed behind it: Aura's box, a hand edit, the team's sync before a run).
 function Editor:readInstructions()
 	if self:connected() and self.brainInstructions then
+		table.insert(self.instructionsAwaited, false)
 		self.link:send({ type = "instructions" })
+	end
+end
+
+-- The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays in
+-- the box and is sent again the next time the box is left (a read never replaces it).
+function Editor:_forgetInstructionAnswers()
+	self.instructionsAwaited = {}
+	if self.instructionsDraft ~= nil then
+		self.instructionsDirty = true
 	end
 end
 
@@ -416,7 +428,7 @@ function Editor:setInstructions(text: string): boolean
 		self.instructionsDraft = nil
 		return false
 	end
-	self.instructionsSaving = true
+	table.insert(self.instructionsAwaited, true)
 	return self.link:send({ type = "instructions", text = text, base = self.instructionsBase })
 end
 
@@ -461,9 +473,8 @@ function Editor:_onBrainFrame(frame: any)
 				self.brainInstructions = true
 			end
 		end
-		if self.brainInstructions then -- (read them: the Settings' box shows them)
-			self.link:send({ type = "instructions" })
-		end
+		self:_forgetInstructionAnswers()
+		self:readInstructions() -- (read them: the Settings' box shows them)
 		if self.link.role == "cli" then
 			self.runActive = true
 			self:_fire("run", true)
@@ -514,8 +525,8 @@ function Editor:_onBrainFrame(frame: any)
 		self.instructions = { known = true, text = tostring(frame.text or ""), path = tostring(frame.path or ""),
 			limit = tonumber(frame.limit) or 8000, message = if frame.ok == false then tostring(frame.message or "")
 				else nil }
-		if self.instructionsSaving then -- (the answer to a save: taken, the draft goes; refused, it stays in the box)
-			self.instructionsSaving = false
+		-- (the answer to a save: taken, the draft goes; refused, it stays in the box. A read's never touches the draft)
+		if table.remove(self.instructionsAwaited, 1) == true then
 			if frame.ok == false then
 				self.instructionsBase = self.instructions.text
 			else
@@ -563,6 +574,7 @@ function Editor:_onBrainFrame(frame: any)
 		self.link.problem = tostring(frame.message or "")
 		self.link.refused = true
 		self:status(self.link.problem)
+		self:_forgetInstructionAnswers()
 		self:_fire("connection", false)
 	end
 end
