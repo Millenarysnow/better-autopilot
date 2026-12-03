@@ -942,3 +942,45 @@ def test_the_bug_detectors_switch_in_luau(tmp_path):
     path.write_text(chunk, encoding="utf-8")
     r = subprocess.run([exe, str(path)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip().endswith("ok"), f"{r.stdout[-2000:]}{r.stderr[-2000:]}"
+
+
+def _lune():
+    """Lune (a standalone Luau runtime), when on PATH or named by AUTOPILOT_LUNE; None otherwise."""
+    exe = os.environ.get("AUTOPILOT_LUNE") or shutil.which("lune")
+    return exe if exe and os.path.isfile(exe) else None
+
+
+def test_the_run_model_dropdowns_logic_runs_outside_studio():
+    """src/RunChoices.luau (the run box's Model dropdown: run_choices read, the entry it starts on, what a run sends, as
+    the Unreal and Godot plugins') through tests/RunChoices_Test.luau, with Lune (skipped without it)."""
+    exe = _lune()
+    if exe is None:
+        pytest.skip("no lune (AUTOPILOT_LUNE or on PATH)")
+    r = subprocess.run([exe, "run", os.path.join(ROOT, "plugin", "roblox", "tests", "RunChoices_Test.luau")],
+                       capture_output=True, text=True, timeout=60, cwd=ROOT)
+    if "Failed to find tool" in r.stderr + r.stdout:
+        pytest.skip("lune is a rokit shim with no project manifest here: set AUTOPILOT_LUNE to the binary")
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+    assert re.search(r"\n(\d+)/\1 checks passed", r.stdout), r.stdout
+
+
+def test_the_run_box_has_the_model_dropdown_kept_per_place():
+    """The Model field on the Run row (before the Time limit), its pick kept in the plugin's settings under this place
+    only (one for each way runs go), never sent to the agent service; Run sends the entry shown and says when this
+    place's pick isn't offered now."""
+    sources = _sources()
+    dock, logic = sources["Dock"], sources["RunChoices"]
+    code = re.sub(r"--.*", "", logic)
+    assert "Roblox" not in code and "game:" not in code and "Instance" not in code  # (pure Luau)
+    composer = dock[dock.index("-- the prompt box: the words"):dock.index("self.cMinutes = minutes")]
+    assert composer.index("self:_makeRunModel(row)") < composer.index('"Time limit"')
+    run = _function_body(dock, "function Dock:_onRun()")
+    assert run.index("self:addRunModel(run)") < run.index("self:startRun(run, words)")
+    pick = _function_body(dock, "function Dock:pickRunModel(")
+    assert 'Settings.set(self.plugin, "run_picks", all)' in pick and "all[placeKey()] = here" in pick
+    assert "here[self:runWay()] = RC.pickOf(item)" in pick and "send" not in pick
+    assert "isn't offered now: this run plays" in _function_body(dock, "function Dock:addRunModel(")
+    assert "if self.mirror then" in _function_body(dock, "function Dock:_makeRunModel(")
+    for m, src in sources.items():
+        # (save_preferences carries only `share` from this plugin)
+        assert not re.search(r"\brun_choice\b", re.sub(r"--.*", "", src)), m

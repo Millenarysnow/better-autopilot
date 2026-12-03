@@ -68,6 +68,16 @@ and is never saved.
    with `{"kind": "auto", "prompt": ..., "time_limit_minutes": ...}`, and `design_brief` when the Settings' **Design
    brief** has words); the agent service reads which kind of run it is and the run shows it (VERIFY, GOAL, EXPLORE).
    **Time limit** is the run's minutes in all (1-600, 30 by default), kept for the next run.
+   The **Model** field left of the Time limit (shown when the agent service offers a choice) is what the run plays
+   with: signed in to Aura, **Autopilot's own** model first (what runs play when you never pick), then the models Aura's
+   chat offers, billed as Aura bills them (one greyed with why when it can't play here); with your own keys, each Coding
+   Agent's models for your key. Your pick is kept for this place only (the plugin's settings, under the place's id, one
+   for runs through Aura and one for your own keys): other places, and runs from other editors' Autopilot plugins, are
+   not changed by it, and a place you haven't picked in starts where the agent service says (the pair it remembers for
+   this computer, if another plugin saved one, else its default model). An agent service started with `--model` starts
+   the field on that model until you pick one in it (until the plugin reloads). A model this place kept that isn't
+   offered now (e.g. while Aura's list hasn't come) leaves the field on the agent service's choice, and **Run** says so
+   on the status line. **Run again** plays the run's own model.
 5. **Follow the run** on the run page's tabs. **Live**: the request, **Elapsed** and **Stop**; the stage track
    (Launch, Analyze, Probe env, Build harness, Rollout, Process result, Report, each with its time), what the agent
    does **Now** (*Waiting for the game to start* while the run's play session comes up), the harness attempts (a
@@ -391,7 +401,8 @@ settings by `dev/DevRelay.luau`, which only the dev server's bundle carries.
 ### Running the tests
 
 The Python tests (`tests/test_roblox.py`, in `pytest`) check the adapter and the plugin's sources and build without
-Studio (with `luau-compile` on PATH, also that every module compiles). The live tests need Studio:
+Studio (with `luau-compile` on PATH, also that every module compiles; with [Lune](https://lune-org.github.io/docs) on
+PATH or named by `AUTOPILOT_LUNE`, also `tests/RunChoices_Test.luau`: the run box's Model dropdown's logic). The live tests need Studio:
 
 For focused regressions, load `src/` as ModuleScripts under `ServerStorage.UnitTest.Modules` and
 `tests/Regressions_Test.luau` under `UnitTest.Cases` in a new, unsaved Baseplate. Run it with Studio's unit-test
