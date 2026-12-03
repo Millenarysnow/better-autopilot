@@ -27,9 +27,9 @@ local ASSISTANTS_INTRO = "One-time CLI setup to run Autopilot through Claude Cod
 local ASSISTANTS_COMMANDS = { "autopilot connect claude", "autopilot connect codex" }
 local BRIEF_TEXT = "How the game is meant to work: its design, the rules players are told (e.g. “the player has three "
 	.. "lives; each coin is worth 10 points”). Explorations report what differs from it as a bug. Sent with every run."
-local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run "
-	.. "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
-	.. "saved when you leave the box."
+local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's "
+	.. "agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept "
+	.. "for this project by the agent service (its workflows/all.md); saved when you leave the box."
 -- (under the box: an agent service older than this plugin, which can't read or save them)
 -- (under the box: not connected; and typed, not saved yet)
 local INSTRUCTIONS_AWAY = "Connect to the agent service to edit these instructions."

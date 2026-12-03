@@ -497,8 +497,8 @@ def test_each_plugin_reads_again_when_settings_opens(name):
 
 def test_the_four_plugins_say_the_same_words():
     words = ("Instructions for Autopilot",
-             "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, "
-             "and Autopilot never edits them.",
+             "How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's agent runs "
+             "(verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them.",
              "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin.",
              "Connect to the agent service to edit these instructions.",
              "Not saved yet: leave the box to save.",

@@ -76,9 +76,9 @@ const DETECTORS_AWAY := "Connect to the agent service to turn the bug detectors 
 const DETECTORS_OLDER := "The agent service in use is older than this plugin and can't turn them off."
 ## Instructions for Autopilot: the project's workflows/all.md, kept by the agent service (an `instructions` frame)
 const INSTRUCTIONS_TITLE := "Instructions for Autopilot"
-const INSTRUCTIONS_TEXT := ("How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run "
-	+ "follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); "
-	+ "saved when you leave the box.")
+const INSTRUCTIONS_TEXT := ("How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's "
+	+ "agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept "
+	+ "for this project by the agent service (its workflows/all.md); saved when you leave the box.")
 ## (under the box: an agent service older than this plugin, which can't read or save them; the same words in every plugin)
 ## (under the box: not connected; and typed, not saved yet; the same words in every plugin)
 const INSTRUCTIONS_AWAY := "Connect to the agent service to edit these instructions."

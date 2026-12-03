@@ -270,7 +270,7 @@ namespace Autopilot.Playtest.Editor
         }
 
         public const string InstructionsTitle = "Instructions for Autopilot";
-        public const string InstructionsLine = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box.";
+        public const string InstructionsLine = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box.";
         // (under the box: not connected; and typed, not saved yet; the same words in every plugin)
         public const string InstructionsAway = "Connect to the agent service to edit these instructions.";
         public const string InstructionsUnsaved = "Not saved yet: leave the box to save.";

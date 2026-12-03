@@ -3629,7 +3629,7 @@ TSharedRef<SWidget> SPlaytestPanel::MakeInstructions()
 		return FText::GetEmpty();
 	}), 12.f, AutopilotColor::Text3());
 	return SettingCard(LOCTEXT("Instructions", "Instructions for Autopilot"),
-		LOCTEXT("InstructionsWhat", "How to play this game: pitfalls to avoid, the steps needed to do basic things. Every run follows them, and Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box."),
+		LOCTEXT("InstructionsWhat", "How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept for this project by the agent service (its workflows/all.md); saved when you leave the box."),
 		SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[Box]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[Count]
