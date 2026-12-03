@@ -61,11 +61,12 @@ _bill_lock = threading.Lock()
 # Aura's chat model list for the run box (GET /api/autopilot/models, autopilot/run_choice.py), kept for the account it
 # was asked for (account_of) and shown to no other: asked again after MODELS_SECONDS, or MODELS_RETRY_SECONDS after
 # Aura gave none (503, a timeout...); a list kept over such a failure is shown at most MODELS_KEEP_SECONDS after Aura
-# gave it (a busy deploy rides through; a plan or flag changed since is not shown for long). Never asked again this
-# session of a server without the route (404, an older Aura)
+# gave it (a busy deploy rides through; a plan or flag changed since is not shown for long). A server without the route
+# (404, an older Aura) is asked again only after MODELS_MISSING_SECONDS (the route may ship while this one runs)
 MODELS_SECONDS = 600.0
 MODELS_RETRY_SECONDS = 300.0
 MODELS_KEEP_SECONDS = 1800.0
+MODELS_MISSING_SECONDS = 6 * 3600.0
 MODELS_TIMEOUT = 10.0
 # Before a kept list is shown in an account frame, the Aura app on this machine is asked who is signed in (account_of):
 # briefly, so a hung app never holds the serve loop for long (an app that doesn't answer in time hides the list for
@@ -79,9 +80,10 @@ _clock = time.time
 def fresh_models():
     """The model list's state before Aura is asked: "value" the list (None: none), "who" the account it is for
     (account_of), "at" when Aura gave it; "asked_for" the account last asked for, again from "next"; "generation"
-    raised by forget_models (an answer asked for before is dropped); "missing" the servers without the route."""
+    raised by forget_models (an answer asked for before is dropped); "missing" the servers without the route, each
+    with when Aura said so (_without_route)."""
     return {"value": None, "who": None, "at": 0.0, "asked_for": None, "next": 0.0, "asking": False, "generation": 0,
-            "missing": set()}
+            "missing": {}}
 
 
 _models = fresh_models()
@@ -304,7 +306,7 @@ def models_for_run(link=None):
     account a moment ago (a failure is asked again after MODELS_RETRY_SECONDS, never in a loop). Returns the list or
     None. A list too old to trust is never used for a run: the pick is checked against what Aura says now."""
     with _bill_lock:
-        if _models["asking"] or server() in _models["missing"]:
+        if _models["asking"] or _without_route():
             busy = _models["asking"]
         else:
             busy = None
@@ -328,6 +330,13 @@ def models_for_run(link=None):
         while _models["asking"] and time.time() < deadline:
             time.sleep(0.05)
     return aura_models(link)
+
+
+def _without_route():
+    """Whether this Aura server said it has no model list route (404) less than MODELS_MISSING_SECONDS ago (held under
+    _bill_lock)."""
+    said = _models["missing"].get(server())
+    return said is not None and _clock() - said < MODELS_MISSING_SECONDS
 
 
 def forget_models():
@@ -537,12 +546,13 @@ def _ask_models(link):
                 _models.update(value=value, who=who, at=_clock())
             elif kind == "missing":
                 _models["value"] = None
-                _models["missing"].add(who[0])
+                _models["missing"][who[0]] = _clock()
             elif kind == "refused" or _models["who"] != who:  # (a list is kept over a failure for its own account)
                 _models.update(value=None, who=None)
         if kind != "ok":
             print(f"Aura's model list: {value}; the run box offers Autopilot's own model"
-                  + ("" if kind == "missing" else f", and asks again in {MODELS_RETRY_SECONDS / 60:g} minutes"))
+                  + (f", and asks again in {MODELS_MISSING_SECONDS / 3600:g} hours" if kind == "missing"
+                     else f", and asks again in {MODELS_RETRY_SECONDS / 60:g} minutes"))
         break
     else:
         with _bill_lock:
@@ -554,7 +564,7 @@ def _refresh_models(link):
     """_ask_models in the background (the serve loop never waits on Aura); the account frame is sent again once what
     it shows changed."""
     with _bill_lock:
-        if _models["asking"] or server() in _models["missing"]:
+        if _models["asking"] or _without_route():
             return
         _models["asking"] = True
 

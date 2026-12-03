@@ -583,7 +583,7 @@ def test_with_no_list_the_run_box_stays_on_today_s_one_item(signed_in, capsys, a
     signed_in.now[0] += 3600 if again is None else 2
     account.send_state(link)
     accounts_after(link, 3, seconds=0.5)
-    assert len(signed_in.asked) == (1 if again is None else 2)  # (a 404: not asked again this session)
+    assert len(signed_in.asked) == (1 if again is None else 2)  # (a 404: not asked again for hours)
     # The run box still works: its one item is saved and played as today
     account.handle(link, {"type": "save_preferences", "run_choice": ONE_ITEM["chosen"]}, None)
     assert link.frames("preferences_saved")[-1]["ok"] is True
@@ -1428,3 +1428,36 @@ def test_the_unreal_plugin_reads_the_run_choices_fields_the_frame_has(signed_in)
     frames.append(account.state(Link())["run_choices"])
     sent = set().union(*map(_keys, frames)) - {"cost_multiplier"}
     assert sent <= read, sent - read
+
+
+def test_a_server_without_the_route_is_asked_again_hours_later(signed_in):
+    """A 404 (an older Aura) is not asked again for MODELS_MISSING_SECONDS, then once more: the route may have shipped
+    while this agent service kept running."""
+    signed_in.answer = ("missing", "HTTP 404")
+    account.send_state(Link())
+    assert wait_until(lambda: len(signed_in.asked) == 1)
+    signed_in.answer = ("ok", run_choice.aura_list(AURA_LIST))
+    signed_in.now[0] += account.MODELS_MISSING_SECONDS - 1
+    account.send_state(Link())
+    time.sleep(0.3)
+    assert len(signed_in.asked) == 1
+    signed_in.now[0] += 2
+    link = Link()
+    account.send_state(link)
+    assert wait_until(lambda: len(signed_in.asked) == 2)
+    assert wait_until(lambda: account.aura_models(link) is not None)
+
+
+def test_a_remembered_aura_entry_with_the_own_model_s_id_is_not_kept_once_aura_drops_it(signed_in):
+    """A pair remembered for one of Aura's entries ("own": false) whose key is also Autopilot's own model's id, and
+    which Aura's list no longer offers: the run box starts on Autopilot's own entry, as a run would play it."""
+    signed_in.machine.write(AUTOPILOT_AGENT="claude", TYPESAFE_API_KEY="dummy-decision-0001",
+                            ANTHROPIC_API_KEY="dummy-anthropic-0001", AUTOPILOT_MODEL="claude-sonnet-5")
+    signed_in.machine.prefs.write_text(json.dumps({"access": "aura", "run_choice": {
+        "aura": {"agent": "claude", "model": "claude-sonnet-5", "own": False}}}))
+    link = Link()
+    link.auth_token = "aura-session"
+    aura_with_list(signed_in, link)
+    rc = account.state(link)["run_choices"]
+    assert "claude-sonnet-5" not in [m["id"] for m in rc["models"][1:]]  # (Aura doesn't list it)
+    assert rc["chosen"] == {"agent": "claude", "model": "claude-sonnet-5", "own": True}

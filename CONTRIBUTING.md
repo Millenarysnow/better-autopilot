@@ -145,7 +145,7 @@ carry `"own": true`, a pair for one of Aura's entries `"own": false`, so an own 
 keys is still told apart), then Aura's chat models, and
 starts as without the list: on `serve --model`, else the last pick, else Autopilot's own model, which asks Aura for no
 model, so a user who never picks plays and is billed as before. With no list (an older Aura answers 404 and is
-not asked again; a 503 or any other failure is asked again after 5 minutes, and a list kept over it is shown at most
+not asked again for 6 hours; a 503 or any other failure is asked again after 5 minutes, and a list kept over it is shown at most
 30 minutes after Aura gave it; a run started with a pick after that asks Aura for the list once more) the run box
 lists the one model that plays through Aura, as before. With your own keys the order is: the run box's pick (the
 start frame's pair) >

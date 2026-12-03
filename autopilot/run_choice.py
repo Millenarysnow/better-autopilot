@@ -208,7 +208,8 @@ def aura_menu(link=None):
     view = [{"id": own["model"], "label": f"Autopilot's own ({label})", "agents": [own["agent"]], "playable": True,
              "own": True}] + view
     listed, pair = _by_agent(view), remembered(AURA)
-    if pair is None or explicit_model() or is_own(pair, own) or check(pair, listed, view) is not None:
+    # (one of Aura's entries is checked against Aura's entries alone, as a run checks it: _check_aura)
+    if pair is None or explicit_model() or is_own(pair, own) or _check_aura(pair, {"models": view}) is not None:
         pair = own
     return {"agents": listed, "models": view,
             "chosen": {"agent": pair["agent"], "model": pair["model"], "own": is_own(pair, own)}, **_by_flag()}
