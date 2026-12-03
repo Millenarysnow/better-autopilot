@@ -2510,7 +2510,15 @@ def started_on_answers_asked_before_the_last_end(path):
     return n, starts
 
 
-def test_drop_pre_end_starts_no_option_from_a_question_asked_before_the_last_ended(game, tmp_path, monkeypatch):
+@pytest.mark.parametrize("clock_step", [None, 1 / 64], ids=["fine_clock", "windows_clock"])
+def test_drop_pre_end_starts_no_option_from_a_question_asked_before_the_last_ended(game, tmp_path, monkeypatch,
+                                                                                    clock_step):
+    # windows_clock: time.monotonic() as Python 3.12 has it on Windows, in steps of 15.6 ms (GetTickCount64), so a
+    # question asked and an option ended in the same tick of the loop read the same time
+    if clock_step:
+        fine = time.monotonic
+        monkeypatch.setattr(time, "monotonic", lambda: math.floor(fine() / clock_step) * clock_step)
+        game.link._wall = time.monotonic()  # (the fake game's clock on the same steps from its first read)
     monkeypatch.setenv("AUTOPILOT_DROP_PRE_END", "1")
     path = str(tmp_path / "t.jsonl")
     runtime.Runtime(game, ShortStepsHarness(), path, client=LateJev("step_a", 0.35), max_seconds=6).run()

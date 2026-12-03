@@ -263,7 +263,10 @@ class Runtime:
         except ValueError:
             self.stale_seconds = STALE_SECONDS
         self.drop_pre_end = (os.environ.get("AUTOPILOT_DROP_PRE_END") or "").strip() == "1"
-        self.last_end = -1e9  # when the last option ended or was stopped (monotonic)
+        # Options ended or stopped so far: a question asked at fewer was asked before the last one ended. A count, not
+        # a time: the loop asks and then steps the option in one tick, and time.monotonic() on Windows (Python 3.12)
+        # moves in 15.6 ms steps, so the two read the same time there
+        self.ended = 0
         self.errors = Counter()
         self.idle_gen = None
         self.cooldown = {}  # option name -> game time until which it isn't offered (it kept failing at once)
@@ -301,7 +304,7 @@ class Runtime:
         t = self.game.t
         asked = time.monotonic()
         self.call_ids += 1
-        meta = {"call": self.call_ids, "wall": round(time.time(), 3), "options": names}
+        meta = {"call": self.call_ids, "wall": round(time.time(), 3), "options": names, "ended": self.ended}
 
         def call():
             r = self.client.system_one(state=state, questions=questions)
@@ -315,7 +318,8 @@ class Runtime:
 
     def answers(self):
         """Answers that came back, oldest question first: [(probs, extra answers, latency, t, what was sent, meta)];
-        meta: the call's id, when it was asked (wall clock), the options offered, and the answer as it came."""
+        meta: the call's id, when it was asked (wall clock), the options offered, how many options had ended by then,
+        and the answer as it came."""
         done = []
         keep = []
         for item in self.pending:
@@ -432,7 +436,7 @@ class Runtime:
             self.error(f"option {r.option.name} close", e)
         self.game.release_all()
         self.running = None
-        self.last_end = time.monotonic()
+        self.ended += 1
         self.stats[r.option.name]["interrupted"] += 1
         self.stall_tried[r.option.name]["interrupted"] += 1
         self.trace("option_end", t=self.game.t, option=r.option.name, seconds=round(self.game.t - r.t0, 2),
@@ -491,7 +495,7 @@ class Runtime:
             self.error(f"option {r.option.name}", e)
             ok, why, data = False, f"error: {type(e).__name__}: {e}", None
         self.running = None
-        self.last_end = time.monotonic()
+        self.ended += 1
         self.game.release_all()
         # Whether it worked is judged on the first observation begun after it ended (observe runs on its own: the
         # latest one may be older than what the option just did)
@@ -521,11 +525,12 @@ class Runtime:
     def stale(self, meta):
         """Why an answer may not start or switch an option now (None: it may): asked before the last option ended
         (AUTOPILOT_DROP_PRE_END, when none runs), or older than STALE_SECONDS."""
-        asked = (meta or {}).get("asked")
+        meta = meta or {}
+        if self.drop_pre_end and self.running is None and meta.get("ended", self.ended) < self.ended:
+            return "asked before the last option ended"
+        asked = meta.get("asked")
         if asked is None:
             return None
-        if self.drop_pre_end and self.running is None and asked < self.last_end:
-            return "asked before the last option ended"
         age = time.monotonic() - asked
         if self.stale_seconds and age > self.stale_seconds:
             return f"{age:.2f}s old (budget {self.stale_seconds:g}s)"
