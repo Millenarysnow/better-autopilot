@@ -216,7 +216,8 @@ The processes are watched on threads of their own: nothing waits on the editor's
    Aura's chat offers, billed as Aura bills them (one greyed with why when it can't play here); with your own keys,
    each Coding Agent's models for your key. Your pick is kept for this project only (one for runs through Aura, one for
    your own keys): other projects, and runs from other editors' Autopilot plugins, are not changed by it, and a project
-   you haven't picked in starts where the agent service says (its default model). An agent service started with
+   you haven't picked in starts where the agent service says (the pair it remembers for this computer, if another
+   plugin saved one, else its default model). An agent service started with
    `--model` starts the box on that model until you pick one in it (until the tab is closed: opened again, it starts on
    `--model` again). A model this project kept that isn't offered now (e.g. while Aura's list hasn't come) leaves the
    box on the agent service's choice, and **Run** says so on the status line. **Run again** plays the run's own model.

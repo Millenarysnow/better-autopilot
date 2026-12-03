@@ -135,6 +135,9 @@ bool FPlaytestRunChoicesOrderTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("own kept, another id now: not missing"), bMissing);
 	TestEqual(TEXT("own kept, another id, no list: own"), PlaytestAccount::StartRunModel(One, Pick(TEXT("claude"), TEXT("an-older-own-id"), true), false, bMissing), 0);
 	TestFalse(TEXT("own kept, another id, no list: not missing"), bMissing);
+	// One of Aura's entries kept whose key is the own model's id, before the list: not offered now (said at Run), not own
+	TestEqual(TEXT("an Aura key with own's id kept, no list: own shown"), PlaytestAccount::StartRunModel(One, Pick(TEXT("claude"), TEXT("claude-opus-5-5"), false), false, bMissing), 0);
+	TestTrue(TEXT("an Aura key with own's id kept, no list: missing"), bMissing);
 	// ... but one of Aura's entries is matched by its id
 	TestEqual(TEXT("an Aura key kept, gone: missing"), PlaytestAccount::FindRunModel(Aura, Pick(TEXT("claude"), TEXT("an-older-own-id"), false)), (int32)INDEX_NONE);
 

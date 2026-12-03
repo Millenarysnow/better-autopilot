@@ -105,9 +105,29 @@ def test_a_kept_autopilot_s_own_pick_is_the_own_entry_whatever_its_id_now():
     plugin matches it the same way, so a changed AUTOPILOT_MODEL doesn't make the kept pick read as not offered."""
     find = _folded(_body(_read(PLAYTEST, "Private", "PlaytestAccount.cpp"), "int32 FindRunModel("))
     assert "const bool bOwnBoth = Item.bOwn && Pick.bOwn;" in find
-    assert "bOwnBoth || (Item.Model == Pick.Model && (!Choices.bAuraList || Item.bOwn == Pick.bOwn))" in find
+    # (one of Aura's entries kept is never read as Autopilot's own, also with no list: the run then says it isn't
+    # offered, as the agent service does, instead of playing Autopilot's own model without a word)
+    assert "bOwnBoth || (Item.Model == Pick.Model && Item.bOwn == Pick.bOwn)" in find
     tests = _read(PLAYTEST, "Private", "PlaytestRunChoicesTests.cpp")
     assert 'Pick(TEXT("claude"), TEXT("an-older-own-id"), true)' in tests
+    assert 'TEXT("an Aura key with own\'s id kept, no list: missing")' in tests
+
+
+def test_picking_the_entry_shown_counts_as_a_pick():
+    """The entry shown is selected as the dropdown opens: choosing it again keeps it for this project (a missing
+    project pick stops being said at every Run) and makes it this tab's pick (over serve's --model)."""
+    dropdown = _folded(_body(_read(EDITOR, "SPlaytestPanel.cpp"), "TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()",
+                             "\n}\n"))
+    assert ".ReselectionTriggersOnSelectionChanged(true)" in dropdown
+
+
+def test_the_shown_account_is_not_copied_per_paint():
+    """The dropdown reads the shown account several times per paint and it holds up to MaxRunModels entries."""
+    panel = _read(EDITOR, "SPlaytestPanel.cpp")
+    assert "const FPlaytestAccount& SPlaytestPanel::ShownAccount() const" in panel
+    assert "const FPlaytestAccount& ShownAccount() const;" in _read(EDITOR, "SPlaytestPanel.h")
+    shown = _body(panel, "bool SPlaytestPanel::ShownRunModel(", "\n}\n")
+    assert "const FPlaytestAccount& Account = ShownAccount();" in shown
 
 
 def test_the_editor_test_checks_what_a_pick_sends_and_what_run_starts_with():

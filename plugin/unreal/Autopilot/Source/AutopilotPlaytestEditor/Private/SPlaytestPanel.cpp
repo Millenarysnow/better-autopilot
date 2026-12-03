@@ -1981,6 +1981,7 @@ TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()
 			.ComboBoxStyle(&FAutopilotStyle::Get().GetWidgetStyle<FComboBoxStyle>("Autopilot.ComboBox"))
 			.ItemStyle(&FAutopilotStyle::Get().GetWidgetStyle<FTableRowStyle>("Autopilot.Row"))
 			.OptionsSource(&RunModelItems)
+			.ReselectionTriggersOnSelectionChanged(true)  // (choosing the entry shown keeps it: a pick, as any other)
 			.ToolTipText(What)
 			.AccessibleText(What)
 			.OnComboBoxOpening_Lambda([this, Shown]()
@@ -2061,7 +2062,7 @@ FString SPlaytestPanel::OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& 
 
 bool SPlaytestPanel::ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const
 {
-	const FPlaytestAccount Account = ShownAccount();
+	const FPlaytestAccount& Account = ShownAccount();
 	const bool bAura = Account.Mode == TEXT("aura");
 	const int32 Index = PlaytestAccount::StartRunModel(Account.RunChoices, ProjectRunPick(bAura), bRunModelPicked[bAura ? 1 : 0], bOutProjectMissing);
 	if (!Account.RunChoices.bOffered || !Account.RunChoices.Items.IsValidIndex(Index))
@@ -2142,7 +2143,7 @@ TSharedRef<FJsonObject> SPlaytestPanel::RunStartFrame(const FString& Text, FStri
 	bool bProjectMissing = false;
 	if (ShownRunModel(Model, bProjectMissing))
 	{
-		const FPlaytestAccount Account = ShownAccount();
+		const FPlaytestAccount& Account = ShownAccount();
 		PlaytestAccount::AddRunPick(Frame, Account.RunChoices, Model);
 		if (bProjectMissing)
 		{
@@ -5366,14 +5367,16 @@ TSharedRef<SWidget> SPlaytestPanel::MakeServiceLine()
 	}
 	return Line;
 }
-FPlaytestAccount SPlaytestPanel::ShownAccount() const
+const FPlaytestAccount& SPlaytestPanel::ShownAccount() const
 {
+	// (by reference: it is read several times per paint and holds the run box's whole model list)
 	if (TestAccount.IsSet())
 	{
 		return TestAccount.GetValue();
 	}
+	static const FPlaytestAccount None;
 	const UPlaytestSubsystem* B = UPlaytestSubsystem::Get();
-	return B ? B->GetAccount() : FPlaytestAccount();
+	return B ? B->GetAccount() : None;
 }
 
 FString SPlaytestPanel::AccountKey() const

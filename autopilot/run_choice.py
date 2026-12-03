@@ -9,7 +9,9 @@ run box shows comes from here: the account frame and the runs only ask this modu
                   (a link whose mode is aura_verification)
     run_choice    save_preferences' {"agent", "model"}: one of the pairs offered, remembered for the machine
                   (preferences.json "run_choice", one per way runs go: "aura" and "own_keys"), so every editor and
-                  every project starts on it. The first-run setup's AUTOPILOT_AGENT in autopilot.env is left as it is
+                  every project starts on it (except where a plugin keeps a pick of its own: the Unreal plugin keeps one
+                  per project and sends none here). The first-run setup's AUTOPILOT_AGENT in autopilot.env is left as
+                  it is
 
 Signed in to Aura, the run box offers Aura's chat models once Aura says them (GET /api/autopilot/models, asked by
 account.py in the background): run_choices then also has "models", Aura's list in its order (Auto first when listed),

@@ -182,7 +182,7 @@ private:
 	void RebuildAccount();
 	FString AccountKey() const;
 	/** The agent service's account as the card shows it (the layout test's TestAccount when set). */
-	FPlaytestAccount ShownAccount() const;
+	const FPlaytestAccount& ShownAccount() const;
 	TSharedRef<SWidget> MakeServiceLine();
 	/** The Settings page's last section: Uninstall, asked in place (Delete Autopilot's memories). */
 	TSharedRef<SWidget> MakeRemoveSection();
