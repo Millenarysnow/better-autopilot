@@ -1082,7 +1082,24 @@ namespace Autopilot.Playtest.Editor
             // agent service's to read from the words: its run_kind says it once the run starts)
             var composer = Box("composer");
             var runRow = Row("run-row");
-            runRow.Add(Spacer());
+            var runSpacer = Spacer();
+            runRow.Add(runSpacer);
+            // The Model the run plays (the account frame's run_choices), left of the Time limit: kept for this project
+            VisualElement modelButton = null;
+            modelButton = Btn("", () => OpenRunModels(modelButton), "run-model");
+            modelButton.name = "run-model";
+            modelButton.tooltip = RunModelTip;
+            modelButton.style.flexGrow = 1;
+            modelButton.style.flexShrink = 1;
+            modelButton.style.minWidth = 60;
+            modelButton.style.maxWidth = 280;
+            modelButton.style.overflow = Overflow.Hidden;
+            var modelWords = modelButton.Q<Label>();
+            modelWords.style.textOverflow = TextOverflow.Ellipsis;
+            modelWords.style.whiteSpace = WhiteSpace.NoWrap;
+            modelWords.style.overflow = Overflow.Hidden;
+            modelButton.style.display = DisplayStyle.None;
+            runRow.Add(modelButton);
             var minutesRow = Row("minutes-row");
             minutesRow.tooltip = TimeLimitTip;
             minutesRow.Add(Lbl(TimeLimitTitle, "minutes-key"));
@@ -1137,6 +1154,13 @@ namespace Autopilot.Playtest.Editor
                 runButton.EnableInClassList("off", c == null || !c.Connected || busy);
                 var show = busy ? DisplayStyle.Flex : DisplayStyle.None;
                 if (hint.style.display != show) hint.style.display = show;
+                // (the Model shown: none offered, no dropdown and the row as before)
+                var model = ShownRunModel(c?.Account, s, out _);
+                var modelShow = model != null ? DisplayStyle.Flex : DisplayStyle.None;
+                if (modelButton.style.display != modelShow) modelButton.style.display = modelShow;
+                runSpacer.style.display = model != null ? DisplayStyle.None : DisplayStyle.Flex;
+                var words = model?.Label ?? "";
+                if (modelWords.text != words) modelWords.text = words;
             };
             composerTick();
 
@@ -1205,13 +1229,94 @@ namespace Autopilot.Playtest.Editor
         {
             if (!ReadyToRun()) return;
             var frame = ComposerFrame(PlaytestSettings.Get(), out var shown);
+            var said = AddRunModel(frame, EditorHost.Client?.Account, PlaytestSettings.Get());
             if (AutopilotSession.Start(frame, shown))
             {
+                if (said.Length > 0) AutopilotStatus.Say(said);
                 Composing = false;
                 Tab = "result";
                 Changed();
             }
             Refresh(true);
+        }
+
+        /// <summary>The run box's Model dropdown (the account frame's run_choices, as the Unreal, Godot and Roblox
+        /// plugins'): Autopilot's own first, then Aura's chat models when signed in, or each agent's models with your
+        /// own keys. A pick is kept for this project only (UserSettings, beside the Time limit, one for each way runs
+        /// go) and never sent to the agent service; a pick made here wins over serve's --model until the editor
+        /// reloads its scripts.</summary>
+        public const string RunModelTip = "The model this run plays with (kept for this project)";
+        static readonly bool[] runPickedHere = new bool[2];
+
+        /// <summary>Forget the picks made in this run box (tests; a script reload does it too).</summary>
+        internal static void ForgetRunPicksHere()
+        {
+            runPickedHere[0] = runPickedHere[1] = false;
+        }
+
+        static bool ThroughAura(AccountInfo account) => account != null && account.Mode == AccountInfo.ModeAura;
+
+        /// <summary>The entry the box shows (null: none offered, no dropdown); <paramref name="missing"/>: this
+        /// project's pick isn't offered now (Run says so).</summary>
+        public static RunModel ShownRunModel(AccountInfo account, PlaytestSettings s, out bool missing)
+        {
+            missing = false;
+            var choices = account?.RunChoices;
+            if (choices == null || !choices.Offered) return null;
+            var aura = ThroughAura(account);
+            var at = choices.Start(s.PickFor(aura), runPickedHere[aura ? 1 : 0], out missing);
+            if (at < 0)
+            {
+                missing = false;
+                return null;
+            }
+            return choices.Items[at];
+        }
+
+        /// <summary>An entry chosen in the list: kept for this project (and it wins over serve's --model from now on);
+        /// one that can't be picked here is not kept, and its words are returned for the status line.</summary>
+        public static string PickRunModel(AccountInfo account, PlaytestSettings s, RunModel item)
+        {
+            if (item == null) return "";
+            if (!item.Playable) return item.Label + ": " + (item.Reason.Length > 0 ? item.Reason : "can't be picked here");
+            var aura = ThroughAura(account);
+            if (aura) s.RunPickAura = RunPick.Of(item);
+            else s.RunPickOwnKeys = RunPick.Of(item);
+            s.Save();
+            runPickedHere[aura ? 1 : 0] = true;
+            return "";
+        }
+
+        /// <summary>The run's start frame with the entry shown (none offered: as before); the words for the status
+        /// line when this project's pick isn't offered now ("" otherwise).</summary>
+        public static string AddRunModel(Dictionary<string, object> run, AccountInfo account, PlaytestSettings s)
+        {
+            var item = ShownRunModel(account, s, out var missing);
+            if (item == null) return "";
+            account.RunChoices.AddTo(run, item);
+            return missing ? "This project's model " + s.PickFor(ThroughAura(account)).Model + " isn't offered now: this run plays " + item.Label : "";
+        }
+
+        void OpenRunModels(VisualElement anchor)
+        {
+            var account = EditorHost.Client?.Account;
+            var s = PlaytestSettings.Get();
+            var shown = ShownRunModel(account, s, out _);
+            if (shown == null) return;
+            var menu = new GenericDropdownMenu();
+            foreach (var item in account.RunChoices.Items)
+            {
+                var it = item;
+                if (it.Playable)
+                    menu.AddItem(it.Words, it == shown, () =>
+                    {
+                        PickRunModel(account, s, it);
+                        Refresh(true);
+                    });
+                else
+                    menu.AddDisabledItem(it.Words, false);  // (greyed, with why: it can't be picked here)
+            }
+            menu.DropDown(anchor.worldBound, anchor, true);
         }
 
         public const string PromptPlaceholder = "Describe what to test: a claim to verify, a goal to reach, or what to explore";

@@ -41,6 +41,13 @@ namespace Autopilot.Playtest.Editor
         // itself)
         /// <summary>The composer's text: the agent service reads the kind of run from its words.</summary>
         public string Prompt = "";
+        /// <summary>The run box's Model picked for this project, one for runs through Aura and one for your own keys
+        /// (null: none): kept here only, never sent to the agent service as the computer's.</summary>
+        public RunPick RunPickAura;
+        public RunPick RunPickOwnKeys;
+
+        /// <summary>This project's pick for the way runs go (<paramref name="aura"/>: through Aura).</summary>
+        public RunPick PickFor(bool aura) => aura ? RunPickAura : RunPickOwnKeys;
 
         static PlaytestSettings instance;
 
@@ -76,6 +83,8 @@ namespace Autopilot.Playtest.Editor
                     instance.ShowPolicyLog = Json.Bool(o, "show_policy_log", true);
                     instance.TimeLimitMinutes = ClampTimeLimit((int)Math.Min(MaxTimeLimitMinutes, Math.Max(0, Json.Num(o, "time_limit_minutes", DefaultTimeLimitMinutes))));
                     instance.Prompt = Json.Str(o, "prompt", "");
+                    instance.RunPickAura = RunPick.Read(Json.Obj(o, "run_pick_aura"));
+                    instance.RunPickOwnKeys = RunPick.Read(Json.Obj(o, "run_pick_own_keys"));
                 }
             }
             catch (Exception e)
@@ -90,7 +99,7 @@ namespace Autopilot.Playtest.Editor
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(FilePath));
-                File.WriteAllText(FilePath, Json.Pretty(new Dictionary<string, object>
+                var values = new Dictionary<string, object>
                 {
                     ["url"] = Url,
                     ["token"] = Token,
@@ -101,7 +110,10 @@ namespace Autopilot.Playtest.Editor
                     ["show_policy_log"] = ShowPolicyLog,
                     ["time_limit_minutes"] = TimeLimitMinutes,
                     ["prompt"] = Prompt,
-                }));
+                };
+                if (RunPickAura != null) values["run_pick_aura"] = RunPickAura.ToJson();
+                if (RunPickOwnKeys != null) values["run_pick_own_keys"] = RunPickOwnKeys.ToJson();
+                File.WriteAllText(FilePath, Json.Pretty(values));
             }
             catch (Exception e)
             {

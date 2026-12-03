@@ -41,6 +41,8 @@ namespace Autopilot.Playtest
         /// <summary>Aura's words when the team has no credits left for a run (null while it has some, or not said: an
         /// agent service from before it says none).</summary>
         public AccountCredits OutOfCredits;
+        /// <summary>The run box's Model dropdown's choices (run_choices; not offered when the frame has none).</summary>
+        public RunChoices RunChoices = new RunChoices();
 
         public static AccountInfo From(Dictionary<string, object> m)
         {
@@ -59,6 +61,7 @@ namespace Autopilot.Playtest
             a.LlmProviderSaid = string.IsNullOrEmpty(provider) ? null : provider;
             a.Bill = AccountBill.Read(Json.Obj(m, "bill"));
             a.OutOfCredits = AccountCredits.Read(Json.Obj(m, "out_of_credits"));
+            a.RunChoices = RunChoices.Read(m);
             return a;
         }
 
