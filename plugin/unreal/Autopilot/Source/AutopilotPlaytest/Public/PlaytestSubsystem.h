@@ -398,9 +398,9 @@ private:
 	bool bInstructionsDraft = false;
 	FString InstructionsBase;   // the text the draft was typed over: the save's "base"
 	bool bInstructionsDirty = false;   // changed since the last save or answer
-	// The answers awaited on this connection in the order asked (true: a save's, false: a read's; the agent service
-	// answers in order). A read's answer never replaces the draft
-	TArray<bool> InstructionsAwaited;
+	// The answers awaited on this connection in the order asked (a save's: the text it sent; unset: a read's; the agent
+	// service answers in order). A read's answer never replaces the draft
+	TArray<TOptional<FString>> InstructionsAwaited;
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
 	FPlaytestSignIn SignIn;

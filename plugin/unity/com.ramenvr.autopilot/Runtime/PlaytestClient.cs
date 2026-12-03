@@ -196,9 +196,9 @@ namespace Autopilot.Playtest
         public string InstructionsDraft { get; private set; }
         string instructionsBase = "";
         bool instructionsDirty;
-        // The answers awaited on this connection in the order asked (true: a save's, false: a read's; the agent service
-        // answers in order). A read's answer never replaces the draft
-        readonly Queue<bool> instructionsAwaited = new Queue<bool>();
+        // The answers awaited on this connection in the order asked (a save's: the text it sent; null: a read's; the agent
+        // service answers in order). A read's answer never replaces the draft
+        readonly Queue<string> instructionsAwaited = new Queue<string>();
         public string Problem { get; private set; } = "";
         public int ProblemCode { get; private set; }
         public string LastStatus { get; private set; } = "";
@@ -902,7 +902,7 @@ namespace Autopilot.Playtest
                 InstructionsDraft = null;
                 return;
             }
-            instructionsAwaited.Enqueue(true);
+            instructionsAwaited.Enqueue(text);
             Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text, ["base"] = instructionsBase });
         }
 
@@ -919,7 +919,7 @@ namespace Autopilot.Playtest
         public void ReadInstructions()
         {
             if (!CanSetInstructions) return;
-            instructionsAwaited.Enqueue(false);
+            instructionsAwaited.Enqueue(null);
             Send(new Dictionary<string, object> { ["type"] = "instructions" });
         }
 
@@ -1288,11 +1288,19 @@ namespace Autopilot.Playtest
                     InstructionsLimit = Math.Max(1, (int)Json.Num(m, "limit", 8000));
                     InstructionsMessage = Json.Bool(m, "ok", false) ? "" : Json.Str(m, "message");
                     InstructionsKnown = true;
-                    if (instructionsAwaited.Count > 0 && instructionsAwaited.Dequeue())
+                    string sentText = instructionsAwaited.Count > 0 ? instructionsAwaited.Dequeue() : null;
+                    if (sentText != null)
                     {
-                        // (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
-                        if (InstructionsMessage == "") InstructionsDraft = null;
-                        else instructionsBase = Instructions;
+                        // (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out:
+                        // then it stays, unsaved, and goes next over the words just saved; refused, it stays in the box
+                        // with the reason)
+                        if (InstructionsMessage != "") instructionsBase = Instructions;
+                        else if (InstructionsDraft != null && InstructionsDraft != sentText)
+                        {
+                            instructionsBase = Instructions;
+                            instructionsDirty = true;
+                        }
+                        else InstructionsDraft = null;
                     }
                     ++InstructionsVersion;
                     if (InstructionsMessage != "") Status("Instructions for Autopilot not saved: " + InstructionsMessage);

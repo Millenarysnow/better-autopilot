@@ -88,7 +88,7 @@ var instructions := {"known": false, "text": "", "path": "", "limit": 8000, "mes
 var instructions_draft = null
 var instructions_base := ""
 var instructions_dirty := false
-var instructions_awaited: Array[bool] = []
+var instructions_awaited: Array = []
 ## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
 ## Aura); account, its last account frame ({} until one came; kept after the connection closes).
 var brain_account := false
@@ -346,7 +346,7 @@ func set_instructions(text: String) -> bool:
 		return false
 	if not link.send({"type": "instructions", "text": text, "base": instructions_base}):
 		return false
-	instructions_awaited.append(true)
+	instructions_awaited.append(text)
 	return true
 
 
@@ -362,7 +362,7 @@ func typed_instructions(text: String) -> void:
 ## from Aura's box, a hand edit or the team's sync before a run).
 func read_instructions() -> void:
 	if can_set_instructions() and link.send({"type": "instructions"}):
-		instructions_awaited.append(false)
+		instructions_awaited.append(null)
 
 
 ## The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays in the
@@ -567,13 +567,18 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			instructions = {"known": true, "text": str(frame.get("text", "")), "path": str(frame.get("path", "")),
 				"limit": maxi(1, int(limit)) if typeof(limit) in [TYPE_INT, TYPE_FLOAT] else 8000,
 				"message": "" if saved else str(frame.get("message", ""))}
-			# (the answer to a save: taken, the draft goes; refused, it stays in the box. A read's never touches the draft)
-			var was_save: bool = not instructions_awaited.is_empty() and instructions_awaited.pop_front()
-			if was_save:
-				if saved:
-					instructions_draft = null
-				else:
+			# (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it
+			# stays, unsaved, and goes next over the words just saved; refused, it stays in the box. A read's never
+			# touches it)
+			var sent_text = null if instructions_awaited.is_empty() else instructions_awaited.pop_front()
+			if sent_text is String:
+				if not saved:
 					instructions_base = str(instructions["text"])
+				elif instructions_draft != null and instructions_draft != sent_text:
+					instructions_base = str(instructions["text"])
+					instructions_dirty = true
+				else:
+					instructions_draft = null
 			if not saved:
 				status("Instructions for Autopilot not saved: %s" % instructions["message"])
 			instructions_received.emit()

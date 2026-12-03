@@ -94,11 +94,12 @@ function Editor.new(plugin: Plugin)
 	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
 	-- what was typed in the box and not saved yet (nil: nothing), the text it was typed over (sent as the save's
 	-- "base": a file changed since is not replaced), whether it changed since the last save or answer, and the answers
-	-- awaited on this connection in the order asked (true: a save's, false: a read's: the agent service answers in order)
+	-- awaited on this connection in the order asked (a save's: the text it sent; false: a read's: the agent service
+	-- answers in order)
 	self.instructionsDraft = nil :: string?
 	self.instructionsBase = ""
 	self.instructionsDirty = false
-	self.instructionsAwaited = {} :: { boolean }
+	self.instructionsAwaited = {} :: { string | false }
 	self.account = {}
 	self.sides = {} -- side -> {ready = bool, seen = os.clock()}
 	self.playing = false -- a play session runs (its client is attached)
@@ -428,7 +429,7 @@ function Editor:setInstructions(text: string): boolean
 		self.instructionsDraft = nil
 		return false
 	end
-	table.insert(self.instructionsAwaited, true)
+	table.insert(self.instructionsAwaited, text)
 	return self.link:send({ type = "instructions", text = text, base = self.instructionsBase })
 end
 
@@ -525,10 +526,15 @@ function Editor:_onBrainFrame(frame: any)
 		self.instructions = { known = true, text = tostring(frame.text or ""), path = tostring(frame.path or ""),
 			limit = tonumber(frame.limit) or 8000, message = if frame.ok == false then tostring(frame.message or "")
 				else nil }
-		-- (the answer to a save: taken, the draft goes; refused, it stays in the box. A read's never touches the draft)
-		if table.remove(self.instructionsAwaited, 1) == true then
+		-- (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it stays,
+		-- unsaved, and goes next over the words just saved; refused, it stays in the box. A read's never touches it)
+		local sentText = table.remove(self.instructionsAwaited, 1)
+		if type(sentText) == "string" then
 			if frame.ok == false then
 				self.instructionsBase = self.instructions.text
+			elseif self.instructionsDraft ~= nil and self.instructionsDraft ~= sentText then
+				self.instructionsBase = self.instructions.text
+				self.instructionsDirty = true
 			else
 				self.instructionsDraft = nil
 			end

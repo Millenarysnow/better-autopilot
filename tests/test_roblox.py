@@ -987,6 +987,23 @@ link.connected = true
 ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s5", features = { "detectors" } })
 b = box(d)
 assert(ed.instructions.known and b.TextEditable == false and table.find(labels, OLDER), "older after a read: closed")
+-- typed on while a save was out: the answer counts for what was sent; the rest stays in the box, unsaved, and is sent
+-- next over the saved words (not refused as "changed elsewhere")
+ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s6", features = { "detectors", "instructions" } })
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "Run", path = PATH }) -- (the welcome's read)
+assert(ed:setInstructions("Jump three times") == true, "the draft kept from before: sent again")
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "Jump three times", path = PATH })
+assert(ed.instructionsDraft == nil, "saved as sent: no draft")
+ed:typedInstructions("abc")
+assert(ed:setInstructions("abc") == true and sent[#sent].base == "Jump three times", "a save of abc")
+ed:typedInstructions("abcd") -- (typed while its answer is out)
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "abc", path = PATH })
+b = box(d)
+assert(b.Text == "abcd" and table.find(labels, "Not saved yet: leave the box to save."), "typed during the save: kept")
+assert(ed:setInstructions("abcd") == true and sent[#sent].text == "abcd" and sent[#sent].base == "abc",
+	"sent next, over the words just saved")
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "abcd", path = PATH })
+assert(ed.instructionsDraft == nil and box(d).Text == "abcd", "then saved, no draft")
 print("ok")
 """
 

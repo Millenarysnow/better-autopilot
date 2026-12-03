@@ -461,13 +461,22 @@ def test_each_plugin_sends_the_base_and_keeps_a_refused_save_in_the_box(name):
     sends_base = {"roblox": 'base = self.instructionsBase', "godot": '"base": instructions_base',
                   "unity": '["base"] = instructionsBase', "unreal": 'SetStringField(TEXT("base"), InstructionsBase)'}
     assert sends_base[name] in client
-    # (the answer to a save: the draft goes only when it was taken; refused, the base moves to the file's text)
-    kept = {"roblox": "if frame.ok == false then self.instructionsBase = self.instructions.text else "
+    # (the answer to a save: refused, the base moves to the file's text and the draft stays; taken, the draft goes
+    # unless it was typed on while the answer was out)
+    kept = {"roblox": "if frame.ok == false then self.instructionsBase = self.instructions.text elseif "
+                      "self.instructionsDraft ~= nil and self.instructionsDraft ~= sentText then "
+                      "self.instructionsBase = self.instructions.text self.instructionsDirty = true else "
                       "self.instructionsDraft = nil end",
-            "godot": "if saved: instructions_draft = null else: instructions_base = str(instructions[\"text\"])",
-            "unity": 'if (InstructionsMessage == "") InstructionsDraft = null; else instructionsBase = Instructions;',
-            "unreal": "if (bSaved) { bInstructionsDraft = false; InstructionsDraft.Empty(); } else { "
-                      "InstructionsBase = Instructions; }"}
+            "godot": "if not saved: instructions_base = str(instructions[\"text\"]) elif instructions_draft != null "
+                     "and instructions_draft != sent_text: instructions_base = str(instructions[\"text\"]) "
+                     "instructions_dirty = true else: instructions_draft = null",
+            "unity": 'if (InstructionsMessage != "") instructionsBase = Instructions; else if (InstructionsDraft '
+                     "!= null && InstructionsDraft != sentText) { instructionsBase = Instructions; "
+                     "instructionsDirty = true; } else InstructionsDraft = null;",
+            "unreal": "if (!bSaved) { InstructionsBase = Instructions; } else if (bInstructionsDraft && "
+                      "!InstructionsDraft.Equals(SentText.GetValue(), ESearchCase::CaseSensitive)) { "
+                      "InstructionsBase = Instructions; bInstructionsDirty = true; } else { "
+                      "bInstructionsDraft = false; InstructionsDraft.Empty(); }"}
     assert kept[name] in client
     # (a save only when the words changed since the last read or answer)
     dirty = {"roblox": "if not self.instructionsDirty then return false end",
@@ -598,11 +607,37 @@ def test_each_plugin_forgets_awaited_answers_on_a_new_or_ended_connection_and_ke
               "unreal": "ForgetInstructionAnswers(); // (every way a connection ends"}
     assert on_end[name] in client
     # (an answer is a save's only when the oldest awaited one was a save)
-    in_order = {"roblox": "if table.remove(self.instructionsAwaited, 1) == true then",
-                "godot": "not instructions_awaited.is_empty() and instructions_awaited.pop_front()",
-                "unity": "if (instructionsAwaited.Count > 0 && instructionsAwaited.Dequeue())",
-                "unreal": "InstructionsAwaited.Num() > 0 && InstructionsAwaited[0]"}
+    in_order = {"roblox": "local sentText = table.remove(self.instructionsAwaited, 1) "
+                          "if type(sentText) == \"string\" then",
+                "godot": "var sent_text = null if instructions_awaited.is_empty() else "
+                         "instructions_awaited.pop_front() if sent_text is String:",
+                "unity": "string sentText = instructionsAwaited.Count > 0 ? instructionsAwaited.Dequeue() : null; "
+                         "if (sentText != null)",
+                "unreal": "SentText = InstructionsAwaited[0]; InstructionsAwaited.RemoveAt(0); } if (SentText.IsSet())"}
     assert in_order[name] in client
+
+
+@pytest.mark.parametrize("name", sorted(PLUGINS))
+def test_each_plugin_keeps_words_typed_while_a_save_was_out(name):
+    # (a source tripwire; Roblox's and Godot's are also run: tests/test_roblox.py's Luau test and
+    # plugin/godot/tests/dock_units.gd. A save remembers the text it sent; its answer, taken, clears the draft only when
+    # the box still holds that text: typed on meanwhile, the rest stays unsaved and goes next over the saved words)
+    client, _, _ = _plugin(name)
+    remembers = {"roblox": "table.insert(self.instructionsAwaited, text)",
+                 "godot": "instructions_awaited.append(text)",
+                 "unity": "instructionsAwaited.Enqueue(text);",
+                 "unreal": "InstructionsAwaited.Add(TOptional<FString>(Text));"}
+    assert remembers[name] in client
+    typed_on = {"roblox": "elseif self.instructionsDraft ~= nil and self.instructionsDraft ~= sentText then "
+                          "self.instructionsBase = self.instructions.text self.instructionsDirty = true",
+                "godot": "elif instructions_draft != null and instructions_draft != sent_text: instructions_base = "
+                         "str(instructions[\"text\"]) instructions_dirty = true",
+                "unity": "else if (InstructionsDraft != null && InstructionsDraft != sentText) { instructionsBase = "
+                         "Instructions; instructionsDirty = true; }",
+                "unreal": "else if (bInstructionsDraft && !InstructionsDraft.Equals(SentText.GetValue(), "
+                          "ESearchCase::CaseSensitive)) { InstructionsBase = Instructions; "
+                          "bInstructionsDirty = true; }"}
+    assert typed_on[name] in client
 
 
 # A file the user wrote by hand that isn't UTF-8 (CONTRIBUTING says it may be written by hand)

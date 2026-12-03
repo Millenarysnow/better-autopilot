@@ -790,7 +790,7 @@ void UPlaytestSubsystem::SetInstructions(const FString& Text)
 	Message->SetStringField(TEXT("type"), TEXT("instructions"));
 	Message->SetStringField(TEXT("text"), Text);
 	Message->SetStringField(TEXT("base"), InstructionsBase);
-	InstructionsAwaited.Add(true);
+	InstructionsAwaited.Add(TOptional<FString>(Text));
 	Send(Message);
 }
 
@@ -809,7 +809,7 @@ void UPlaytestSubsystem::ReadInstructions()
 {
 	if (CanSetInstructions())
 	{
-		InstructionsAwaited.Add(false);
+		InstructionsAwaited.Add(TOptional<FString>());
 		SendType(TEXT("instructions"));
 	}
 }
@@ -1104,22 +1104,29 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 			Status(FString::Printf(TEXT("Instructions for Autopilot not saved: %s"), *InstructionsMessage));
 		}
 		bInstructionsKnown = true;
-		const bool bWasSave = InstructionsAwaited.Num() > 0 && InstructionsAwaited[0];
+		TOptional<FString> SentText;
 		if (InstructionsAwaited.Num() > 0)
 		{
+			SentText = InstructionsAwaited[0];
 			InstructionsAwaited.RemoveAt(0);
 		}
-		if (bWasSave)
+		if (SentText.IsSet())
 		{
-			// (the answer to a save: taken, the draft goes; refused, it stays in the box with the reason)
-			if (bSaved)
+			// (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it
+			// stays, unsaved, and goes next over the words just saved; refused, it stays in the box with the reason)
+			if (!bSaved)
 			{
-				bInstructionsDraft = false;
-				InstructionsDraft.Empty();
+				InstructionsBase = Instructions;
+			}
+			else if (bInstructionsDraft && !InstructionsDraft.Equals(SentText.GetValue(), ESearchCase::CaseSensitive))
+			{
+				InstructionsBase = Instructions;
+				bInstructionsDirty = true;
 			}
 			else
 			{
-				InstructionsBase = Instructions;
+				bInstructionsDraft = false;
+				InstructionsDraft.Empty();
 			}
 		}
 		++InstructionsRevision;
