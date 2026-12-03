@@ -131,7 +131,7 @@ var _token: LineEdit
 # composer
 var _composer: VBoxContainer
 var _c_prompt: TextEdit
-var _c_row: HBoxContainer  # under the words: the Model, the Time limit, then Run
+var _c_row: HBoxContainer  # under the words and the Model: the Time limit, then Run
 var _c_spacer: Control
 var _c_model: OptionButton  # the Model the run plays (run_choices): kept for this project; none offered: hidden
 var _c_models := []  # its entries now (Model.run_choices_of's items)
@@ -929,7 +929,8 @@ func _build_composer() -> void:
 	_c_credits = _panel(ch, HT.box(HT.RED_FILL, 0, HT.RED_LINE, 1, Vector4(11, 9, 11, 9)))
 	_c_credits.visible = false
 	v.add_child(_c_credits)
-	# the prompt box: the words, then (one row, at the right) the Time limit and Run
+	# the prompt box: the words, the Model (its own line: in the row it got ~4 characters at the dock's default width),
+	# then (one row, at the right) the Time limit and Run
 	var bv := VBoxContainer.new()
 	bv.add_theme_constant_override("separation", HT.px(8))
 	v.add_child(_panel(bv, HT.box(HT.WELL, HT.R_PLATE, HT.LINE, 1, Vector4(12, 11, 12, 9))))
@@ -940,24 +941,24 @@ func _build_composer() -> void:
 	_c_prompt.placeholder_text = PROMPT_PLACEHOLDER
 	_c_prompt.text_changed.connect(_render_composer)
 	bv.add_child(_c_prompt)
-	_c_row = HBoxContainer.new()
-	_c_row.add_theme_constant_override("separation", HT.px(8))
-	bv.add_child(_c_row)
-	_c_spacer = _spacer()
-	_c_row.add_child(_c_spacer)
 	_c_model = OptionButton.new()
 	_c_model.clip_text = true
 	_c_model.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	_c_model.fit_to_longest_item = false
 	_c_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_c_model.custom_minimum_size = Vector2(HT.px(60), HT.px(28))
+	_c_model.custom_minimum_size = Vector2(0, HT.px(28))
 	_c_model.tooltip_text = "The model this run plays with (kept for this project)"
 	_c_model.visible = false
 	_c_model.get_popup().index_pressed.connect(func(i: int) -> void:
 		var said := on_run_model_pressed(i)  # (a choice of the entry shown counts too: the popup's press, not item_selected)
 		if said != "":
 			_set_status(said))
-	_c_row.add_child(_c_model)
+	bv.add_child(_c_model)
+	_c_row = HBoxContainer.new()
+	_c_row.add_theme_constant_override("separation", HT.px(8))
+	bv.add_child(_c_row)
+	_c_spacer = _spacer()
+	_c_row.add_child(_c_spacer)
 	_c_time_row = HBoxContainer.new()
 	_c_time_row.add_theme_constant_override("separation", HT.px(8))
 	_c_time_row.add_child(_caps("Time limit"))
@@ -3298,7 +3299,6 @@ func _render_run_model() -> void:
 		return
 	var at: int = shown_run_model().index
 	_c_model.visible = at != -1
-	_c_spacer.visible = not _c_model.visible
 	if at != -1 and _c_model.selected != at:
 		_c_model.select(at)
 

@@ -79,7 +79,7 @@ Using it from then on:
    user and project as you change it (the editor's project metadata), so the next run starts with it. Run again sends
    the run's own Time limit.
 
-   The **Model** dropdown left of the Time limit (shown when the agent service offers a choice) is what the run plays
+   The **Model** dropdown on its own line under the words (shown when the agent service offers a choice) is what the run plays
    with: signed in to Aura, **Autopilot's own** model first (what runs play when you never pick), then the models Aura's
    chat offers, billed as Aura bills them (one greyed with why when it can't play here); with your own keys, each Coding
    Agent's models for your key. Your pick is kept for this project only (the editor's project metadata, one for runs

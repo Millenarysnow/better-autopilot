@@ -1300,7 +1300,7 @@ func run_checks() -> void:
 	detectors_checks()
 	history_checks()
 	parity_checks()
-	run_model_checks()
+	await run_model_checks()
 	await flash_checks()
 	await layout_checks()
 
@@ -3973,6 +3973,14 @@ func _start_frames() -> Array:
 	return bridge.link.sent.filter(func(f): return f.get("type") == "start")
 
 
+## The width an OptionButton needs to show its selected entry's label whole (the label, the box's margins, the arrow).
+func _closed_label_width(d: OptionButton) -> float:
+	var font: Font = d.get_theme_font("font")
+	var arrow: Texture2D = d.get_theme_icon("arrow")
+	return (font.get_string_size(d.text, HORIZONTAL_ALIGNMENT_LEFT, -1, d.get_theme_font_size("font_size")).x
+		+ d.get_theme_stylebox("normal").get_minimum_size().x + (arrow.get_width() if arrow else 0) + d.get_theme_constant("arrow_margin"))
+
+
 func run_model_checks() -> void:
 	var fake = bridge.link
 	if not bridge.is_connected_to_brain():
@@ -3995,9 +4003,25 @@ func run_model_checks() -> void:
 	bridge.run_active = false
 
 	_run_model_frame(RC_AURA_LIST)
-	check("model: Aura's list, the dropdown left of the Time limit, Autopilot's own shown first", dock._c_model.visible
-		and dock._c_model.get_index() < dock._c_time_row.get_index() and dock._c_model.item_count == 5
+	check("model: Aura's list, the dropdown on its own line over the Time limit and Run, Autopilot's own shown first", dock._c_model.visible
+		and dock._c_model.get_parent() == dock._c_row.get_parent() and dock._c_model.get_index() < dock._c_row.get_index()
+		and dock._c_spacer.visible and dock._c_model.item_count == 5
 		and dock._c_model.get_item_text(0) == "Autopilot's own (Claude Opus 5.5)" and dock._c_model.selected == 0, dock._c_model.item_count)
+	# B-8: the closed box's label whole at the narrowest dock and at the board's width ("Auto" is a model of its own: a
+	# label cut to it names another one)
+	var cut := []
+	_composer_view("Verify that the gate opens")  # (the composer shown: laid out)
+	for sz in [LAYOUT_SIZES[0], LAYOUT_SIZES[1]]:
+		dock.size = sz
+		for i in 4:
+			dock.size = sz
+			await process_frame
+		var need := _closed_label_width(dock._c_model)
+		if need > dock._c_model.size.x + 0.5:
+			cut.append("%s: %d in %d" % [sz, need, dock._c_model.size.x])
+	check("model: the closed box's label not cut at %dx%d and %dx%d" % [LAYOUT_SIZES[0].x, LAYOUT_SIZES[0].y, LAYOUT_SIZES[1].x,
+		LAYOUT_SIZES[1].y], cut.is_empty(), cut)
+	dock.size = Vector2(420, 700)
 	check("model: a greyed one with why, not pickable", dock._c_model.is_item_disabled(4)
 		and dock._c_model.get_item_text(4) == "Grok 9 (not available for Autopilot runs yet)")
 	var said: String = dock.on_run_model_pressed(4)
