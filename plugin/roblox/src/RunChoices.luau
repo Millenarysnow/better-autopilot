@@ -157,4 +157,21 @@ function M.words(item: any): string
 	return if item.playable or item.reason == "" then item.label else item.label .. " (" .. item.reason .. ")"
 end
 
+-- Where the list opens, in the dock's pixels from the box's top and bottom, the dock's height and the list's full height:
+-- under the box when it fits there, else over it when it fits there (the box sits at a short dock's bottom), else on the
+-- side with more room, as tall as that room (the list then scrolls). Returns the list's top and its height.
+function M.listPlace(top: number, bottom: number, room: number, list: number, gap: number?): (number, number)
+	local g = gap or 2
+	local below = math.max(0, room - bottom - g)
+	local above = math.max(0, top - g)
+	if list <= below then
+		return bottom + g, list
+	elseif list <= above then
+		return top - g - list, list
+	elseif below >= above then
+		return bottom + g, below
+	end
+	return top - g - above, above
+end
+
 return M

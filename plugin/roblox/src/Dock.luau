@@ -815,9 +815,17 @@ function Dock:_makeRunModel(row: Instance)
 		end
 		local choices, at = self:shownRunModel()
 		local rootPos = self.root.AbsolutePosition
-		local p = self:_popup(b.AbsolutePosition.X - rootPos.X, b.AbsolutePosition.Y + b.AbsoluteSize.Y - rootPos.Y + 2,
-			math.max(b.AbsoluteSize.X, 220))
+		-- (under the box, else over it: the box sits at the dock's bottom, and a short dock cut the list off; with room
+		-- on neither side, as tall as the larger, scrolling)
+		local y, h = RC.listPlace(b.AbsolutePosition.Y - rootPos.Y, b.AbsolutePosition.Y + b.AbsoluteSize.Y - rootPos.Y,
+			self.root.AbsoluteSize.Y, (#choices.items * 28 + 8) * self.scale)
+		local p = self:_popup(b.AbsolutePosition.X - rootPos.X, y, math.max(b.AbsoluteSize.X, 220))
+		p.AutomaticSize = Enum.AutomaticSize.None
+		p.Size = UDim2.new(p.Size.X.Scale, p.Size.X.Offset, 0, h / self.scale)
 		T.pad(p, 4, 4, 4, 4)
+		local list = T.scroll(p, "ModelList")
+		list.ZIndex = 61
+		T.list(list, 0)
 		for i, item in ipairs(choices.items) do
 			local it = Instance.new("TextButton")
 			it.Name = "ModelItem"
@@ -835,7 +843,7 @@ function Dock:_makeRunModel(row: Instance)
 			it.ZIndex = 61
 			it.LayoutOrder = T.nextOrder()
 			T.pad(it, 8, 0, 8, 0)
-			it.Parent = p
+			it.Parent = list
 			it.MouseEnter:Connect(function()
 				it.BackgroundTransparency = 0
 			end)

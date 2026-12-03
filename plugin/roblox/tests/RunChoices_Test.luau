@@ -101,6 +101,17 @@ local back = RC.kept({ agent = "claude", model = "x", own = true })
 check("a kept pick read back, junk read as none", back.agent == "claude" and back.own == true and RC.kept("junk") == nil
 	and RC.kept({ agent = "claude" }) == nil)
 
+-- where the list opens (B-10: the box sits at the dock's bottom; a short dock cut the list under it). In the dock's
+-- pixels: the box's top and bottom, the dock's height, the list's height; back: the list's top and its height
+local y, h = RC.listPlace(100, 128, 600, 148)
+check("list: room under the box, opens under it, whole", y == 130 and h == 148)
+y, h = RC.listPlace(200, 228, 260, 148)
+check("list: no room under the box (a short dock), opens over it, whole", y == 50 and h == 148 and y + h == 198)
+y, h = RC.listPlace(60, 88, 140, 148)
+check("list: room on neither side, on the side with more (over), as tall as it (it scrolls)", y == 0 and h == 58)
+y, h = RC.listPlace(20, 48, 160, 148)
+check("list: room on neither side, more under: under, as tall as that", y == 50 and h == 110 and y + h == 160)
+
 print(string.format("\n%d/%d checks passed", passed, passed + failed))
 if failed > 0 then
 	error("run choices: " .. failed .. " failed")
