@@ -1244,14 +1244,18 @@ namespace Autopilot.Playtest.Editor
         /// plugins'): Autopilot's own first, then Aura's chat models when signed in, or each agent's models with your
         /// own keys. A pick is kept for this project only (UserSettings, beside the Time limit, one for each way runs
         /// go) and never sent to the agent service; a pick made here wins over serve's --model until the editor
-        /// reloads its scripts.</summary>
+        /// closes (kept in SessionState: every run enters Play mode, which reloads the scripts).</summary>
         public const string RunModelTip = "The model this run plays with (kept for this project)";
-        static readonly bool[] runPickedHere = new bool[2];
+        internal const string PickedHereKey = "Autopilot.RunPickedHere.";
 
-        /// <summary>Forget the picks made in this run box (tests; a script reload does it too).</summary>
+        static string Way(bool aura) => aura ? AccountInfo.ModeAura : AccountInfo.ModeOwnKeys;
+        static bool PickedHere(bool aura) => SessionState.GetBool(PickedHereKey + Way(aura), false);
+
+        /// <summary>Forget the picks made in this run box (tests; the editor closing does it too).</summary>
         internal static void ForgetRunPicksHere()
         {
-            runPickedHere[0] = runPickedHere[1] = false;
+            SessionState.EraseBool(PickedHereKey + Way(true));
+            SessionState.EraseBool(PickedHereKey + Way(false));
         }
 
         static bool ThroughAura(AccountInfo account) => account != null && account.Mode == AccountInfo.ModeAura;
@@ -1264,7 +1268,7 @@ namespace Autopilot.Playtest.Editor
             var choices = account?.RunChoices;
             if (choices == null || !choices.Offered) return null;
             var aura = ThroughAura(account);
-            var at = choices.Start(s.PickFor(aura), runPickedHere[aura ? 1 : 0], out missing);
+            var at = choices.Start(s.PickFor(aura), PickedHere(aura), out missing);
             if (at < 0)
             {
                 missing = false;
@@ -1283,8 +1287,17 @@ namespace Autopilot.Playtest.Editor
             if (aura) s.RunPickAura = RunPick.Of(item);
             else s.RunPickOwnKeys = RunPick.Of(item);
             s.Save();
-            runPickedHere[aura ? 1 : 0] = true;
+            SessionState.SetBool(PickedHereKey + Way(aura), true);
             return "";
+        }
+
+        /// <summary>An entry chosen in the menu (<paramref name="picked"/>, from the list as it was when the menu
+        /// opened): picked from the account as it is now (<paramref name="now"/>), so it goes to the slot of the way
+        /// runs go now, and only when the list now has it; else nothing is kept.</summary>
+        public static string PickFromMenu(AccountInfo now, PlaytestSettings s, RunModel picked)
+        {
+            var match = now?.RunChoices?.Items.Find(i => i.Agent == picked.Agent && i.Model == picked.Model && i.Own == picked.Own);
+            return match == null ? "" : PickRunModel(now, s, match);
         }
 
         /// <summary>The run's start frame with the entry shown (none offered: as before); the words for the status
@@ -1310,7 +1323,7 @@ namespace Autopilot.Playtest.Editor
                 if (it.Playable)
                     menu.AddItem(it.Words, it == shown, () =>
                     {
-                        PickRunModel(account, s, it);
+                        PickFromMenu(EditorHost.Client?.Account, s, it);  // (the account as it is when picked)
                         Refresh(true);
                     });
                 else

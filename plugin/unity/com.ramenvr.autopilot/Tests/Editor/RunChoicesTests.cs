@@ -6,6 +6,7 @@ using System.Collections.Generic;
 using System.IO;
 using Autopilot.Playtest.Editor;
 using NUnit.Framework;
+using UnityEditor;
 
 namespace Autopilot.Playtest.Tests
 {
@@ -27,6 +28,25 @@ namespace Autopilot.Playtest.Tests
             + "{\"id\": \"opencode\", \"label\": \"OpenCode\", \"models\": [{\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]},"
             + "{\"id\": \"claude\", \"label\": \"Claude Code\", \"models\": [{\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]}],"
             + "\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\"}}}";
+
+        string settingsFile;
+
+        // (the settings a pick saves go to a temporary file, never this project's UserSettings)
+        [SetUp]
+        public void UseATemporarySettingsFile()
+        {
+            settingsFile = Path.Combine(Path.GetTempPath(), "autopilot-runchoices-" + System.Guid.NewGuid().ToString("N") + ".json");
+            PlaytestSettings.PathForTests = settingsFile;
+            AutopilotView.ForgetRunPicksHere();
+        }
+
+        [TearDown]
+        public void PutTheSettingsFileBack()
+        {
+            PlaytestSettings.PathForTests = null;
+            AutopilotView.ForgetRunPicksHere();
+            if (File.Exists(settingsFile)) File.Delete(settingsFile);
+        }
 
         static AccountInfo Account(string json) => AccountInfo.From(Json.ParseObject(json));
         static RunPick Pick(string agent, string model, bool own = false) => new RunPick { Agent = agent, Model = model, Own = own };
@@ -125,8 +145,7 @@ namespace Autopilot.Playtest.Tests
             Assert.AreEqual("Grok 9: not available for Autopilot runs yet", AutopilotView.PickRunModel(aura, s, aura.RunChoices.Items[4]));
             Assert.IsNull(s.RunPickAura, "a greyed one isn't kept");
             var path = PlaytestSettings.FilePath;
-            var before = File.Exists(path) ? File.ReadAllText(path) : null;
-            try
+            Assert.AreEqual(settingsFile, path, "a temporary file, not this project's UserSettings");
             {
                 Assert.AreEqual("", AutopilotView.PickRunModel(aura, s, aura.RunChoices.Items[2]));
                 Assert.AreEqual("opus-5.5", s.RunPickAura.Model);
@@ -147,12 +166,36 @@ namespace Autopilot.Playtest.Tests
                 AutopilotView.PickRunModel(flagged, s, flagged.RunChoices.Items[2]);
                 Assert.AreEqual(2, flagged.RunChoices.Items.IndexOf(AutopilotView.ShownRunModel(flagged, s, out _)));
             }
-            finally
-            {
-                AutopilotView.ForgetRunPicksHere();
-                if (before == null) File.Delete(path);
-                else File.WriteAllText(path, before);
-            }
+        }
+
+        [Test]
+        public void APickMadeHereOutlivesADomainReload()
+        {
+            // Every run enters Play mode, which reloads the scripts: the pick made in the box is kept in SessionState
+            // (kept for the editor session), so it still wins over serve's --model after the run
+            var s = new PlaytestSettings();
+            var flagged = Account(AuraListFrame.Replace("\"chosen\": {", "\"command_line\": true, \"chosen\": {"));
+            AutopilotView.PickRunModel(flagged, s, flagged.RunChoices.Items[2]);
+            Assert.IsTrue(SessionState.GetBool(AutopilotView.PickedHereKey + "aura", false), "kept across a domain reload");
+            Assert.IsFalse(SessionState.GetBool(AutopilotView.PickedHereKey + "own_keys", false), "Aura's way only");
+            Assert.AreEqual(2, flagged.RunChoices.Items.IndexOf(AutopilotView.ShownRunModel(flagged, s, out _)));
+        }
+
+        [Test]
+        public void AMenuPickIsKeptForTheWayRunsGoWhenItIsPicked()
+        {
+            // The menu was opened with own keys; an account frame came meanwhile (signed in to Aura): the pick goes to
+            // Aura's slot, and only if Aura's list has it
+            var s = new PlaytestSettings();
+            var before = Account(OwnKeysFrame);
+            var now = Account(AuraListFrame);
+            Assert.AreEqual("", AutopilotView.PickFromMenu(now, s, before.RunChoices.Items[0]));
+            Assert.IsNull(s.RunPickAura, "an entry the list now hasn't: nothing kept");
+            Assert.IsNull(s.RunPickOwnKeys, "nothing kept in the old way's slot");
+            var older = Account(AuraListFrame);
+            AutopilotView.PickFromMenu(now, s, older.RunChoices.Items[3]);
+            Assert.AreEqual("gpt-6.1-sol", s.RunPickAura?.Model, "the same entry in the list now: kept for the way runs go now");
+            Assert.IsNull(s.RunPickOwnKeys);
         }
     }
 }

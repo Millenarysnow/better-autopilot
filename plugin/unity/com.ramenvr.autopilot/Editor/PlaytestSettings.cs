@@ -55,7 +55,10 @@ namespace Autopilot.Playtest.Editor
         public static event Action Saved;
 
         /// <summary>The file the settings are kept in (UserSettings/AutopilotPlaytest.json).</summary>
-        public static string FilePath => Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserSettings", "AutopilotPlaytest.json");
+        public static string FilePath => PathForTests ?? Path.Combine(Directory.GetParent(Application.dataPath).FullName, "UserSettings", "AutopilotPlaytest.json");
+
+        /// <summary>A file of the tests' own in place of the project's (null: the project's).</summary>
+        internal static string PathForTests;
 
         public static PlaytestSettings Get()
         {
