@@ -27,11 +27,25 @@ ALL = "all.md"
 
 
 def _read(path):
+    """A file's text, stripped ("" when there is none)."""
+    return _read_checked(path)[0]
+
+
+def _read_checked(path):
+    """(a file's text, stripped; whether it was UTF-8). A file that isn't (written by hand in another encoding) is still
+    read, the characters UTF-8 can't read as U+FFFD, never dropped: ("", True) when there is none."""
     try:
         with open(path, encoding="utf-8") as f:
-            return f.read().strip()
+            return f.read().strip(), True
+    except UnicodeDecodeError:
+        pass
     except OSError:
-        return ""
+        return "", True
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().strip(), False
+    except OSError:
+        return "", True
 
 
 def files(kind, root=None):
@@ -77,9 +91,12 @@ def _is_all(path, root):
 
 def instructions(root=None):
     """The user's own words on how to play this game (the project's all.md), for every kind of run: its heading, that
-    the user wrote it (follow it, never edit it), and its text. "" when there is none."""
-    body = _read(os.path.join(root, PROJECT_FOLDER, ALL)) if root else ""
+    the user wrote it (follow it, never edit it), and its text. "" when there is none. A file that isn't UTF-8 is still
+    shown, saying so (the characters it couldn't read as U+FFFD)."""
+    body, utf8 = _read_checked(os.path.join(root, PROJECT_FOLDER, ALL)) if root else ("", True)
     if not body:
         return ""
+    odd = "" if utf8 else (" The file isn't UTF-8 text, so a character it couldn't read shows as \ufffd: read around "
+                           "it.")
     return (f"## How to play this game\nWritten by the user (Instructions for Autopilot, this game's {PROJECT_FOLDER}/"
-            f"{ALL}): follow it. Never edit it.\n\n{body}")
+            f"{ALL}): follow it. Never edit it.{odd}\n\n{body}")

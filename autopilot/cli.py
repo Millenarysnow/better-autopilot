@@ -1088,7 +1088,8 @@ def answer_instructions(link, msg):
     project's workflows/all.md (autopilot/instructions.py), in the memory folder every run of this project uses, never
     outside the memory folder. Answered with {"type": "instructions", "ok", "text": the file's text now, "path",
     "limit"}, and "message" when it wasn't saved (the project's folder unusable, too long, not text, changed elsewhere,
-    or the file couldn't be written: the file stays as it was)."""
+    the file there not UTF-8, the project's memory in use by the team's sync, or the file couldn't be written: the file
+    stays as it was) or, for a read, when the file there isn't UTF-8 (then "text" is "", and saves are refused)."""
     answer = {"type": "instructions", "ok": True, "text": "", "path": "", "limit": instructionsmod.LIMIT}
     try:
         folder = instructionsmod.folder_of(link.hello)
@@ -1113,11 +1114,17 @@ def answer_instructions(link, msg):
                           f"({instructionsmod.path(folder)})")
                 except instructionsmod.TooLong as e:
                     why = f"too long: {e}"
-                except (instructionsmod.BadText, instructionsmod.Changed) as e:
+                except (instructionsmod.BadText, instructionsmod.Changed, instructionsmod.Unreadable) as e:
                     why = str(e)
+                except memory.Busy as e:
+                    why = f"{e}: try again in a moment"
                 except OSError as e:
                     why = f"the agent service couldn't write {instructionsmod.path(folder)}: {e}"
-        answer.update(ok=why is None, text=instructionsmod.read(folder), path=instructionsmod.path(folder))
+        try:
+            now = instructionsmod.read(folder)
+        except instructionsmod.Unreadable as e:  # (never shown as empty: a save of the box would replace it)
+            now, why = "", why or str(e)
+        answer.update(ok=why is None, text=now, path=instructionsmod.path(folder))
         if why:
             answer["message"] = why
     try:

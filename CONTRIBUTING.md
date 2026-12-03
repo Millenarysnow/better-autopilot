@@ -324,8 +324,10 @@ a game. Report results on games you didn't tune the change on.
 ### The user's instructions for a game
 
 A project's `memory/<project>/workflows/all.md` is the user's: how to play this game, typed in each plugin's Settings
-box "Instructions for Autopilot" (at most 8,000 characters) or written by hand. Every run's briefing shows it as "How to
-play this game", apart from the workflow for the request (`autopilot/workflows.py`). The plugins read and save it through
+box "Instructions for Autopilot" (at most 8,000 characters) or written by hand, as UTF-8 (a file in another encoding is
+never shown in the box as empty or replaced from it: the box says why, and the briefing still shows it, saying so). Every
+run's briefing shows it as "How to play this game", apart from the workflow for the request (`autopilot/workflows.py`).
+A save waits for the project's lock, which the sync with Aura holds while it places files. The plugins read and save it through
 the agent service's `instructions` frame (`autopilot/cli.py`, `autopilot/instructions.py`), offered in the welcome's
 features as `"instructions"`; a plugin connected to an agent service without it shows the box read-only and says to
 update Autopilot. Autopilot's agents' file tools can't write it: keep `workflows/` out of what `autopilot/agents/files.py`,

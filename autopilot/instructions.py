@@ -18,11 +18,15 @@ removes the file.
     folder_of(hello)         the project's memory folder for a plugin's hello (codex.project_of), or Unsafe when that
                              folder would not be inside the memory folder
     path(folder)             where it is, for the project whose memory folder is folder
-    read(folder)             its text ("" when there is none)
+    read(folder)             its text ("" when there is none); Unreadable when the file isn't UTF-8 (written by hand
+                             in another encoding): never shown as empty, so a save can't replace it unseen
     write(folder, t, base)   replaces it in one step (a reader sees the old text or the new); an empty text removes it.
                              base: the text the box was edited from; when the file holds other text now, Changed and
-                             nothing is written. Raises TooLong over LIMIT, BadText when it isn't text UTF-8 can hold
-                             (half an emoji), OSError when it can't be written: the file stays as it was
+                             nothing is written. Under the project's lock (memory.locked, held by the team's sync while
+                             it compares and places files), waiting up to LOCK_WAIT seconds. Raises TooLong over LIMIT,
+                             BadText when it isn't text UTF-8 can hold (half an emoji), Unreadable when the file there
+                             isn't UTF-8, memory.Busy when the lock is still held, OSError when it can't be written: the
+                             file stays as it was
 """
 
 import os
@@ -31,6 +35,7 @@ import re
 from . import codex, memory, workflows
 
 LIMIT = 8000
+LOCK_WAIT = 5.0  # seconds a save waits for the project's lock (the team's sync holds it while it places files)
 
 
 class TooLong(ValueError):
@@ -48,6 +53,11 @@ class BadText(ValueError):
 class Changed(ValueError):
     """The file holds other text than the box was edited from (another box, a hand edit or the team's sync changed it
     since): nothing was written."""
+
+
+class Unreadable(ValueError):
+    """The file there isn't UTF-8 text (written by hand in another encoding): it is neither shown as empty nor
+    replaced."""
 
 
 class Unsafe(ValueError):
@@ -82,7 +92,7 @@ def folder_of(hello):
     folder's name and every folder project_of may pick, and the file in it, resolve inside the memory folder (a
     symlink that leads out included). Checked before project_of, which may record the project's id in its folder."""
     hello = hello or {}
-    name = hello.get("project")
+    name = hello.get("project") or "game"  # (as project_of names a game without one: where its runs read)
     if _bad_name(name):
         raise Unsafe(f"the editor's project name {name!r} isn't a folder name Autopilot can use")
     pid = re.sub(r"[^0-9a-z]", "", str(hello.get("project_id") or "").strip().lower())
@@ -104,7 +114,10 @@ def read(folder):
     try:
         with open(path(folder), encoding="utf-8", newline="") as f:
             return form(f.read())
-    except (OSError, ValueError):  # (missing, or not UTF-8: read as none, as the briefing does)
+    except UnicodeDecodeError:
+        raise Unreadable(f"{path(folder)} isn't UTF-8 text (written by hand in another encoding?): it was left as it "
+                         f"is; save it as UTF-8 to edit it here") from None
+    except OSError:  # (missing: none)
         return ""
 
 
@@ -116,12 +129,14 @@ def write(folder, text, base=None):
         raise BadText(f"a broken character at {e.start + 1:,} (half of an emoji?)") from None
     if len(text) > LIMIT:
         raise TooLong(len(text))
-    if base is not None and form(base) != read(folder) and text != read(folder):  # (the same words: nothing to lose)
-        raise Changed("they were changed elsewhere since this box read them")
-    if not text:
-        try:
-            os.remove(path(folder))
-        except FileNotFoundError:
-            pass
-        return
-    memory.write_atomic(path(folder), text + "\n")
+    with memory.locked(folder, "saving the instructions", wait=LOCK_WAIT):
+        now = read(folder)
+        if base is not None and form(base) != now and text != now:  # (the same words: nothing to lose)
+            raise Changed("they were changed elsewhere since this box read them")
+        if not text:
+            try:
+                os.remove(path(folder))
+            except FileNotFoundError:
+                pass
+            return
+        memory.write_atomic(path(folder), text + "\n")

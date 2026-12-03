@@ -281,7 +281,7 @@ def test_the_users_own_agent_is_told_the_file_is_the_users():
 
 # The project's folder must be inside the memory folder: a name from the editor's hello never leads elsewhere
 
-@pytest.mark.parametrize("name", ["../../escape", "..", ".", "a/b", "a\\b", "", "   ", None, 42, "x\x00y"])
+@pytest.mark.parametrize("name", ["../../escape", "..", ".", "a/b", "a\\b", "   ", 42, "x\x00y"])
 def test_a_name_that_leaves_the_memory_folder_is_refused_and_nothing_is_read_or_written(mem, quiet, tmp_path, name):
     outside = tmp_path / "escape"
     (outside / "workflows").mkdir(parents=True)
@@ -603,3 +603,71 @@ def test_each_plugin_forgets_awaited_answers_on_a_new_or_ended_connection_and_ke
                 "unity": "if (instructionsAwaited.Count > 0 && instructionsAwaited.Dequeue())",
                 "unreal": "InstructionsAwaited.Num() > 0 && InstructionsAwaited[0]"}
     assert in_order[name] in client
+
+
+# A file the user wrote by hand that isn't UTF-8 (CONTRIBUTING says it may be written by hand)
+
+CP1252 = "Don't use the caf\u00e9's debug menu\n".encode("cp1252")
+
+
+def _hand_written(folder, raw=CP1252):
+    where = instructions.path(folder)
+    os.makedirs(os.path.dirname(where), exist_ok=True)
+    with open(where, "wb") as f:
+        f.write(raw)
+    return where
+
+
+def test_a_file_that_isnt_utf8_is_never_replaced_and_the_box_says_why(mem, quiet):
+    folder = str(mem / "Game")
+    where = _hand_written(folder)
+    link = Plugin([{"type": "instructions"},
+                   {"type": "instructions", "text": "new words", "base": ""},
+                   {"type": "instructions", "text": "", "base": ""}])
+    _serve(link)
+    for answer in _answers(link):
+        assert answer["ok"] is False and answer["path"] == where and answer["text"] == "", answer
+        assert "UTF-8" in answer["message"], answer
+    with open(where, "rb") as f:
+        assert f.read() == CP1252  # (the user's file, byte for byte)
+    with pytest.raises(instructions.Unreadable):
+        instructions.read(folder)
+    with pytest.raises(instructions.Unreadable):
+        instructions.write(folder, "new words", base="")
+    assert instructions.read(str(mem / "None")) == ""  # (no file: none, as before)
+
+
+def test_the_briefing_keeps_a_file_that_isnt_utf8_and_says_so(tmp_path):
+    root = str(tmp_path)
+    _hand_written(root)
+    told = workflows.instructions(root)
+    assert told.startswith("## How to play this game")
+    assert "Don't use the caf" in told and "s debug menu" in told  # (the rest of the words, the one character replaced)
+    assert "UTF-8" in told
+
+
+def test_a_save_waits_for_the_projects_lock_and_is_refused_while_it_is_held(mem, quiet, monkeypatch):
+    # (the team's sync holds the project's lock while it compares and places files: a save in between would be put
+    # over by the team's copy, so a save waits for it, and is refused, the words kept in the box, when it holds on)
+    folder = str(mem / "Game")
+    monkeypatch.setattr(instructions, "LOCK_WAIT", 0.2)
+    with memory.locked(folder, "fetching the memory"):
+        link = Plugin()
+        cli.answer_instructions(link, {"type": "instructions", "text": "my words", "base": ""})
+    (answer,) = _answers(link)
+    assert answer["ok"] is False and "fetching the memory" in answer["message"], answer
+    assert instructions.read(folder) == ""
+    cli.answer_instructions(link, {"type": "instructions", "text": "my words", "base": ""})
+    assert _answers(link)[-1]["ok"] is True and instructions.read(folder) == "my words"
+
+
+@pytest.mark.parametrize("hello", [{}, {"project": ""}, {"project": None, "project_id": "ABCDEF12"}])
+def test_a_hello_without_a_name_uses_the_folder_its_runs_use(mem, quiet, hello):
+    # (codex.project_of names it "game": the box writes where those runs read)
+    link = Plugin()
+    link.hello = hello
+    cli.answer_instructions(link, {"type": "instructions", "text": "x"})
+    (answer,) = _answers(link)
+    assert answer["ok"] is True, answer
+    assert answer["path"] == instructions.path(codex.project_dir(codex.project_of(hello)))
+    assert os.path.basename(os.path.dirname(os.path.dirname(answer["path"]))) == "game"
