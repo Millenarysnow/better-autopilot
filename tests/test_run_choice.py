@@ -1348,6 +1348,41 @@ def test_the_aura_app_is_asked_briefly_and_once_for_a_burst_of_frames(signed_in,
     assert len(asked) == 2
 
 
+@pytest.mark.parametrize("app", ["slow", "quit"])
+def test_an_aura_app_slower_than_the_quick_check_keeps_the_list_one_that_quit_hides_it(signed_in, monkeypatch, app):
+    """B-2: the account frame's quick ask of the Aura app (APP_CHECK_TIMEOUT) times out when the app answers slowly (it
+    asks Supabase each time): the app's last answer stands for that frame, so the run box keeps Aura's list and its
+    pick. An app that is gone (nothing listens: refused at once) is no answer to keep: the list is hidden."""
+    import requests
+
+    def client_session(project_path=None, http=requests, timeout=None):
+        try:
+            http.get("http://127.0.0.1:41200/api/validateSessionToken", timeout=timeout)
+        except requests.RequestException:
+            return None, None
+        return "http://127.0.0.1:41200", "app-user1"
+
+    def get(url, timeout=None):
+        if answers[0] == "slow":
+            raise requests.ReadTimeout("slow")
+        if answers[0] == "quit":
+            raise requests.ConnectionError("refused")
+        return types.SimpleNamespace(status_code=200)
+
+    answers = ["on"]
+    monkeypatch.setattr(aura, "client_session", client_session)
+    monkeypatch.setattr(requests, "get", get)
+    link = Link()
+    aura_with_list(signed_in, link)
+    assert "opus-5.5" in keys_shown(link)
+    answers[0] = app
+    signed_in.now[0] += account.APP_CHECK_SECONDS + 1  # (the last answer is no longer reused as it is)
+    if app == "slow":
+        assert account.aura_models(link) is not None and "opus-5.5" in keys_shown(link)
+    else:
+        assert account.aura_models(link) is None
+
+
 def test_the_list_a_run_start_brings_is_sent_to_the_run_box_at_once(signed_in):
     link = Link()
     link.auth_token = "aura-session"

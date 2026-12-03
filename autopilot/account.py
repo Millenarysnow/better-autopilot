@@ -69,8 +69,9 @@ MODELS_KEEP_SECONDS = 1800.0
 MODELS_MISSING_SECONDS = 6 * 3600.0
 MODELS_TIMEOUT = 10.0
 # Before a kept list is shown in an account frame, the Aura app on this machine is asked who is signed in (account_of):
-# briefly, so a hung app never holds the serve loop for long (an app that doesn't answer in time hides the list for
-# that frame), and once for the frames of a burst (the answer is reused APP_CHECK_SECONDS)
+# briefly, so a hung app never holds the serve loop for long, and once for the frames of a burst (the answer is reused
+# APP_CHECK_SECONDS). An app that doesn't answer in time (it asks Supabase on every ask) keeps its last answer for that
+# frame; one that is gone (nothing listens) is no one
 APP_CHECK_TIMEOUT = 0.25
 APP_CHECK_SECONDS = 1.0
 _app_seen = {"fingerprint": None, "at": None}
@@ -262,6 +263,20 @@ def _fingerprint(text):
     return hashlib.sha256(text.encode()).hexdigest()[:16] if isinstance(text, str) and text else None
 
 
+class _TimeoutWatch:
+    """`http` as aura.client_session uses it, noting whether an ask timed out (an app that is slow, not gone)."""
+
+    def __init__(self, http):
+        self.http, self.timed_out = http, False
+
+    def get(self, *args, **kwargs):
+        try:
+            return self.http.get(*args, **kwargs)
+        except requests.Timeout:
+            self.timed_out = True
+            raise
+
+
 def _app_fingerprint(http=requests, quick=False):
     """The Aura app's session on this machine, as a fingerprint. quick (an account frame): asked with
     APP_CHECK_TIMEOUT, and the answer of the last APP_CHECK_SECONDS reused; else asked as a run asks it."""
@@ -269,8 +284,11 @@ def _app_fingerprint(http=requests, quick=False):
         seen = dict(_app_seen)
     if quick and seen["at"] is not None and 0 <= _clock() - seen["at"] <= APP_CHECK_SECONDS:
         return seen["fingerprint"]
-    fingerprint = _fingerprint(aura.client_session(None, http, timeout=APP_CHECK_TIMEOUT if quick
-                                                   else aura.CLIENT_TIMEOUT)[1])
+    watched = _TimeoutWatch(http)
+    url, token = aura.client_session(None, watched, timeout=APP_CHECK_TIMEOUT if quick else aura.CLIENT_TIMEOUT)
+    fingerprint = _fingerprint(token)
+    if quick and url is None and watched.timed_out and seen["at"] is not None:
+        fingerprint = seen["fingerprint"]  # (slow, not gone: its last answer stands)
     with _bill_lock:
         _app_seen.update(fingerprint=fingerprint, at=_clock())
     return fingerprint
