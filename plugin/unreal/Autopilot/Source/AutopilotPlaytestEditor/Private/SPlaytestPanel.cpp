@@ -1856,7 +1856,11 @@ TSharedRef<SWidget> SPlaytestPanel::MakeComposer()
 	// connection and Disconnect. The kind of run the words ask for is the decision model's to read once the run starts
 	auto Shown = [](bool bShow) { return bShow ? EVisibility::Visible : EVisibility::Collapsed; };
 	TSharedRef<SHorizontalBox> RunRow = SNew(SHorizontalBox)
-		+ SHorizontalBox::Slot().FillWidth(1.f)
+		// (the Model, when the agent service offers a choice: in the row's spare width, cut short in a narrow dock)
+		+ SHorizontalBox::Slot().FillWidth(1.f).VAlign(VAlign_Center).HAlign(HAlign_Left)
+		[
+			MakeRunModel()
+		]
 		+ SHorizontalBox::Slot().AutoWidth().VAlign(VAlign_Center).Padding(8.f, 0.f, 8.f, 0.f)
 		[
 			SNew(SBox)
@@ -1959,6 +1963,142 @@ TSharedRef<SWidget> SPlaytestPanel::MakeComposer()
 		ComposerMax, TAttribute<FMargin>::CreateLambda([this]() { return bNarrow ? FMargin(12.f, 16.f, 12.f, 12.f) : FMargin(20.f, 28.f, 20.f, 20.f); }));
 }
 
+TSharedRef<SWidget> SPlaytestPanel::MakeRunModel()
+{
+	// The Model the run plays (the account frame's run_choices): Autopilot's own first, then Aura's chat models when
+	// signed in, or each agent's models with your own keys; kept for this project. None offered (an older agent
+	// service, Aura's own plugin): no dropdown, and runs start as before
+	const FText What = LOCTEXT("RunModelTip", "The model this run plays with (kept for this project)");
+	auto Shown = [this](FPlaytestRunModel& Item) { bool bMissing = false; return ShownRunModel(Item, bMissing); };
+	return SNew(SBox)
+		.Padding(0.f, 0.f, 8.f, 0.f)
+		.MaxDesiredWidth(280.f)
+		.HeightOverride(AutopilotUI::ButtonHeight)
+		.Clipping(EWidgetClipping::ClipToBounds)
+		.Visibility_Lambda([Shown]() { FPlaytestRunModel Item; return Shown(Item) ? EVisibility::Visible : EVisibility::Collapsed; })
+		[
+			SAssignNew(RunModelCombo, SComboBox<TSharedPtr<FPlaytestRunModel>>)
+			.ComboBoxStyle(&FAutopilotStyle::Get().GetWidgetStyle<FComboBoxStyle>("Autopilot.ComboBox"))
+			.ItemStyle(&FAutopilotStyle::Get().GetWidgetStyle<FTableRowStyle>("Autopilot.Row"))
+			.OptionsSource(&RunModelItems)
+			.ReselectionTriggersOnSelectionChanged(true)  // (choosing the entry shown keeps it: a pick, as any other)
+			.ToolTipText(What)
+			.AccessibleText(What)
+			.OnComboBoxOpening_Lambda([this, Shown]()
+			{
+				// (the last account frame's entries, opening on the one shown)
+				FPlaytestRunModel Now;
+				const bool bShown = Shown(Now);
+				RunModelItems.Reset();
+				TSharedPtr<FPlaytestRunModel> Selected;
+				for (const FPlaytestRunModel& Item : ShownAccount().RunChoices.Items)
+				{
+					RunModelItems.Add(MakeShared<FPlaytestRunModel>(Item));
+					if (bShown && !Selected.IsValid() && Item.Agent == Now.Agent && Item.Model == Now.Model && Item.bOwn == Now.bOwn)
+					{
+						Selected = RunModelItems.Last();
+					}
+				}
+				if (RunModelCombo.IsValid())
+				{
+					RunModelCombo->RefreshOptions();
+					if (Selected.IsValid())
+					{
+						RunModelCombo->SetSelectedItem(Selected);
+					}
+					else
+					{
+						RunModelCombo->ClearSelection();
+					}
+				}
+			})
+			.OnGenerateWidget_Lambda([](TSharedPtr<FPlaytestRunModel> Item) -> TSharedRef<SWidget>
+			{
+				// (one that can't be picked here is greyed, with why)
+				const bool bPlayable = Item.IsValid() && Item->bPlayable;
+				const FString Words = !Item.IsValid() ? FString()
+					: bPlayable || Item->Reason.IsEmpty() ? Item->Label : FString::Printf(TEXT("%s (%s)"), *Item->Label, *Item->Reason);
+				return SNew(SBox).Padding(FMargin(9.f, 5.f))
+					[
+						SNew(STextBlock)
+						.Text(Str(Words))
+						.Font(FAutopilotStyle::Font(EAutopilotFont::Body, 13.f))
+						.ColorAndOpacity(FSlateColor(bPlayable ? AutopilotColor::Text() : AutopilotColor::Muted()))
+					];
+			})
+			.OnSelectionChanged_Lambda([this](TSharedPtr<FPlaytestRunModel> Item, ESelectInfo::Type How)
+			{
+				const FString Said = OnRunModelSelected(Item, How);
+				if (!Said.IsEmpty())
+				{
+					FAutopilotSession::Get().Say(Said);
+				}
+			})
+			[
+				SNew(STextBlock)
+				.Font(FAutopilotStyle::Font(EAutopilotFont::Body, 13.f))
+				.ColorAndOpacity(FSlateColor(AutopilotColor::Text()))
+				.OverflowPolicy(ETextOverflowPolicy::Ellipsis)
+				.Text_Lambda([Shown]() { FPlaytestRunModel Item; return Shown(Item) ? Str(Item.Label) : FText::GetEmpty(); })
+			]
+		];
+}
+
+FString SPlaytestPanel::OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& Item, ESelectInfo::Type How)
+{
+	// (the box set from code, as it opens, saves nothing)
+	if (!Item.IsValid() || How == ESelectInfo::Direct)
+	{
+		return FString();
+	}
+	if (!Item->bPlayable)
+	{
+		// (its words for the status line, and the pick stays: a model Aura's list greys)
+		return FString::Printf(TEXT("%s: %s"), *Item->Label, Item->Reason.IsEmpty() ? TEXT("can't be picked here") : *Item->Reason);
+	}
+	PickRunModel(*Item);
+	return FString();
+}
+
+bool SPlaytestPanel::ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const
+{
+	const FPlaytestAccount& Account = ShownAccount();
+	const bool bAura = Account.Mode == TEXT("aura");
+	const int32 Index = PlaytestAccount::StartRunModel(Account.RunChoices, ProjectRunPick(bAura), bRunModelPicked[bAura ? 1 : 0], bOutProjectMissing);
+	if (!Account.RunChoices.bOffered || !Account.RunChoices.Items.IsValidIndex(Index))
+	{
+		bOutProjectMissing = false;
+		return false;
+	}
+	Out = Account.RunChoices.Items[Index];
+	return true;
+}
+
+FPlaytestRunPick SPlaytestPanel::ProjectRunPick(bool bAura) const
+{
+	const UPlaytestSettings* Settings = GetDefault<UPlaytestSettings>();
+	const FPlaytestRunPickSetting& Kept = bAura ? Settings->RunPickAura : Settings->RunPickOwnKeys;
+	FPlaytestRunPick Pick;
+	Pick.Agent = Kept.Agent;
+	Pick.Model = Kept.Model;
+	Pick.bOwn = Kept.bOwn;
+	return Pick;
+}
+
+void SPlaytestPanel::PickRunModel(const FPlaytestRunModel& Item)
+{
+	// Kept for this project only (beside the Time limit), one for each way runs go: never the agent service's pair for
+	// the computer, so the other editors' runs and a project with no pick of its own play as the agent service says
+	const bool bAura = ShownAccount().Mode == TEXT("aura");
+	UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
+	FPlaytestRunPickSetting& Kept = bAura ? Settings->RunPickAura : Settings->RunPickOwnKeys;
+	Kept.Agent = Item.Agent;
+	Kept.Model = Item.Model;
+	Kept.bOwn = Item.bOwn;
+	Settings->SaveConfig();
+	bRunModelPicked[bAura ? 1 : 0] = true;  // (picked here: it wins over serve's --model from now on)
+}
+
 TSharedRef<SWidget> SPlaytestPanel::MakeOutOfCredits()
 {
 	// Aura's words while the team has no credits left for a run (the account frame's out_of_credits), red, over the
@@ -1994,6 +2134,26 @@ TSharedRef<SWidget> SPlaytestPanel::MakeOutOfCredits()
 		];
 }
 
+TSharedRef<FJsonObject> SPlaytestPanel::RunStartFrame(const FString& Text, FString& OutPrompt, FString& OutSaid) const
+{
+	TSharedRef<FJsonObject> Frame = FAutopilotSession::RunFrame(Text, TimeLimit, GetDefault<UPlaytestSettings>()->DesignBrief, OutPrompt);
+	// The Model shown goes with the run (none offered: the frame as before); this project's pick not offered now: said
+	OutSaid.Reset();
+	FPlaytestRunModel Model;
+	bool bProjectMissing = false;
+	if (ShownRunModel(Model, bProjectMissing))
+	{
+		const FPlaytestAccount& Account = ShownAccount();
+		PlaytestAccount::AddRunPick(Frame, Account.RunChoices, Model);
+		if (bProjectMissing)
+		{
+			OutSaid = FString::Printf(TEXT("This project's model %s isn't offered now: this run plays %s"),
+				*ProjectRunPick(Account.Mode == TEXT("aura")).Model, *Model.Label);
+		}
+	}
+	return Frame;
+}
+
 FReply SPlaytestPanel::OnRun()
 {
 	if (PromptText().IsEmpty())
@@ -2011,7 +2171,12 @@ FReply SPlaytestPanel::OnRun()
 		return FReply::Handled();
 	}
 	FString Prompt;
-	const TSharedRef<FJsonObject> Frame = FAutopilotSession::RunFrame(PromptText(), TimeLimit, GetDefault<UPlaytestSettings>()->DesignBrief, Prompt);
+	FString Said;
+	const TSharedRef<FJsonObject> Frame = RunStartFrame(PromptText(), Prompt, Said);
+	if (!Said.IsEmpty())
+	{
+		FAutopilotSession::Get().Say(Said);
+	}
 	// (its kind blank until the decision model reads it: run_kind)
 	if (TSharedPtr<FAutopilotRun> Run = FAutopilotSession::Get().StartRun(FString(), Prompt, Frame))
 	{
@@ -5202,14 +5367,16 @@ TSharedRef<SWidget> SPlaytestPanel::MakeServiceLine()
 	}
 	return Line;
 }
-FPlaytestAccount SPlaytestPanel::ShownAccount() const
+const FPlaytestAccount& SPlaytestPanel::ShownAccount() const
 {
+	// (by reference: it is read several times per paint and holds the run box's whole model list)
 	if (TestAccount.IsSet())
 	{
 		return TestAccount.GetValue();
 	}
+	static const FPlaytestAccount None;
 	const UPlaytestSubsystem* B = UPlaytestSubsystem::Get();
-	return B ? B->GetAccount() : FPlaytestAccount();
+	return B ? B->GetAccount() : None;
 }
 
 FString SPlaytestPanel::AccountKey() const

@@ -57,6 +57,7 @@ class SPlaytestPanel : public SCompoundWidget
 	friend class FAutopilotSettingCardsTest; // (the Settings page's Time limit, sharing and Claude Code & Codex plates: AutopilotPanelTests.cpp)
 	friend class FAutopilotActivityTest;     // (the activity feed: the Feed tab's stage groups, folds; the Live page's lines: AutopilotPanelTests.cpp)
 	friend class FAutopilotDetectorsSwitchTest;  // (the Settings page's Bug detectors switch and what it sends: AutopilotPanelTests.cpp)
+	friend class FAutopilotRunModelTest;     // (the composer's Model dropdown: AutopilotPanelTests.cpp)
 public:
 	SLATE_BEGIN_ARGS(SPlaytestPanel) {}
 		/** The folder of autopilot.env, which the setup's keys go to ("": the user settings folder; the layout test's own). */
@@ -113,6 +114,27 @@ private:
 	/** Connect now when set up and not connected (or connecting): not after the user's Disconnect, nor while a refusal stands. */
 	void AutoConnect();
 	TSharedRef<SWidget> MakeComposer();
+	/** The composer's Model dropdown (the account frame's run_choices); collapsed when the agent service offers none. */
+	TSharedRef<SWidget> MakeRunModel();
+	/**
+	 * The Model the run box shows and Run sends (PlaytestAccount::StartRunModel's order), false when none is offered.
+	 * bOutProjectMissing: this project's pick isn't offered now (Run says so in one status line).
+	 */
+	bool ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const;
+	/** This project's pick for the way runs go (bAura: through Aura, else your own keys). */
+	FPlaytestRunPick ProjectRunPick(bool bAura) const;
+	/** A Model picked: kept for this project only (nothing is sent to the agent service). */
+	void PickRunModel(const FPlaytestRunModel& Item);
+	/**
+	 * The dropdown's selection: set from code (Direct), nothing; a greyed entry, nothing kept and its reason returned
+	 * (the dropdown says it on the status line); else PickRunModel.
+	 */
+	FString OnRunModelSelected(const TSharedPtr<FPlaytestRunModel>& Item, ESelectInfo::Type How);
+	/**
+	 * The start frame Run sends for Text: FAutopilotSession::RunFrame, with the Model shown (none offered: as
+	 * before). OutSaid: the status line when this project's pick isn't offered now ("" otherwise).
+	 */
+	TSharedRef<FJsonObject> RunStartFrame(const FString& Text, FString& OutPrompt, FString& OutSaid) const;
 	TSharedRef<SWidget> MakeLive();
 	TSharedRef<SWidget> MakeStageTrack();
 	/** The stage bar's width: the Live page's, less its margins. */
@@ -160,7 +182,7 @@ private:
 	void RebuildAccount();
 	FString AccountKey() const;
 	/** The agent service's account as the card shows it (the layout test's TestAccount when set). */
-	FPlaytestAccount ShownAccount() const;
+	const FPlaytestAccount& ShownAccount() const;
 	TSharedRef<SWidget> MakeServiceLine();
 	/** The Settings page's last section: Uninstall, asked in place (Delete Autopilot's memories). */
 	TSharedRef<SWidget> MakeRemoveSection();
@@ -299,6 +321,9 @@ private:
 
 	int32 Minutes = 10;     // the first-run Explore card's minutes of play
 	int32 TimeLimit = 30;   // the composer's Time limit
+	TArray<TSharedPtr<FPlaytestRunModel>> RunModelItems;  // the Model dropdown's entries, filled when it opens
+	TSharedPtr<SComboBox<TSharedPtr<FPlaytestRunModel>>> RunModelCombo;
+	bool bRunModelPicked[2] = { false, false };  // a Model picked in this run box since the tab opened: own keys, Aura
 	int32 SelectedId = INDEX_NONE;  // INDEX_NONE: New run (the composer)
 	int32 Tab = TabMain;
 	bool bNarrow = false;
