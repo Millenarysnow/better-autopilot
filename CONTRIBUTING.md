@@ -151,8 +151,9 @@ lists the one model that plays through Aura, as before. With your own keys the o
 start frame's pair) >
 `serve --model` > the pair saved > `AUTOPILOT_AGENT` with `AUTOPILOT_MODEL` (or the provider's default), as before;
 the run box starts on the same order (`--model`, else the pair saved, else `AUTOPILOT_MODEL`); the frame's
-`run_choices.command_line` is true when `--model` set it. The Unreal plugin keeps its pick per project instead (in the
-editor's per-project settings, one for runs through Aura and one for your own keys) and never saves the machine's pair:
+`run_choices.command_line` is true when `--model` set it. The Unreal, Unity, Godot and Roblox plugins keep their pick per
+project instead (Unreal's per-project editor settings, Unity's `UserSettings/`, Godot's project metadata, Roblox's plugin
+settings under the place's id; one for runs through Aura and one for your own keys) and never save the machine's pair:
 a project with a pick of its own starts on it unless `--model` is set, and one without starts on `chosen`. An agent is offered
 only with a key for its provider (Claude Code also on your own Claude Code sign-in, with no key). The run box never changes
 `AUTOPILOT_AGENT`, which stays the default for `autopilot serve` from a terminal. Every list and label the run box
