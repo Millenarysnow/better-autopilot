@@ -77,7 +77,9 @@ and is never saved.
    this computer, if another plugin saved one, else its default model). An agent service started with `--model` starts
    the field on that model until you pick one in it (until the plugin reloads). A model this place kept that isn't
    offered now (e.g. while Aura's list hasn't come) leaves the field on the agent service's choice, and **Run** says so
-   on the status line. **Run again** plays the run's own model.
+   on the status line. **Run again** plays the run's own model. A place that isn't published yet has no id: its pick is
+   kept under the place's name, so unpublished places with the same name (two new Baseplates) share one pick, and a
+   place's pick doesn't follow it when it is published (the plugin keeps nothing in the place itself to tell them apart).
 5. **Follow the run** on the run page's tabs. **Live**: the request, **Elapsed** and **Stop**; the stage track
    (Launch, Analyze, Probe env, Build harness, Rollout, Process result, Report, each with its time), what the agent
    does **Now** (*Waiting for the game to start* while the run's play session comes up), the harness attempts (a

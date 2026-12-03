@@ -981,6 +981,13 @@ def test_the_run_box_has_the_model_dropdown_kept_per_place():
     assert "here[self:runWay()] = RC.pickOf(item)" in pick and "send" not in pick
     assert "isn't offered now: this run plays" in _function_body(dock, "function Dock:addRunModel(")
     assert "if self.mirror then" in _function_body(dock, "function Dock:_makeRunModel(")
+    # (a Run from the play session's mirror dock: the edit dock adds its own pick, as its box shows it, and the mirror
+    # shows what the edit dock would play)
+    assert "run.pick_model = true" in run and "if self.mirror then" in run
+    act = _function_body(sources["Mirror"], "function Mirror.act(")
+    assert act.index("f.run.pick_model = nil") < act.index("dock:addRunModel(f.run)") < act.index("dock:startRun(f.run")
+    assert "runPickedHere = self.runPickedHere" in _function_body(dock, "function Dock:snapshot(")
+    assert "self.runPickedHere = s.runPickedHere" in _function_body(dock, "function Dock:applySnapshot(")
     for m, src in sources.items():
         # (save_preferences carries only `share` from this plugin)
         assert not re.search(r"\brun_choice\b", re.sub(r"--.*", "", src)), m

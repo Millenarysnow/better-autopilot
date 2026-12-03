@@ -718,7 +718,12 @@ function Dock:_onRun()
 	if brief ~= "" then
 		run.design_brief = brief -- (how the game is meant to work: the Settings' Design brief)
 	end
-	local said = self:addRunModel(run)
+	local said = ""
+	if self.mirror then
+		run.pick_model = true -- (the edit dock adds its pick: Mirror.act)
+	else
+		said = self:addRunModel(run)
+	end
 	if self:startRun(run, words) and said ~= "" then
 		self:status(said)
 	end
@@ -1975,7 +1980,7 @@ end
 function Dock:snapshot(steps: number?): any
 	local ed = self.editor
 	local s: any = { ed = Dock.editorState(ed), account = ed.account, shown = if self.shown then self.shown.id else nil,
-		composing = self.composing, tab = self.tab }
+		composing = self.composing, tab = self.tab, runPickedHere = self.runPickedHere }
 	local r = self.active
 	if r ~= nil then
 		local a = r:saved()
@@ -2008,6 +2013,7 @@ function Dock:applySnapshot(s: any)
 	if type(s) ~= "table" then
 		return
 	end
+	self.runPickedHere = s.runPickedHere -- (the Model shown as the edit dock shows it)
 	local a = s.active
 	if type(a) == "table" then
 		local r = M.fromSaved(a)

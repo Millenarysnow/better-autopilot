@@ -127,7 +127,13 @@ end
 function Mirror.act(editor: any, dock: any, f: any)
 	local a = tostring(f.action or "")
 	if a == "start" and type(f.run) == "table" then
-		dock:startRun(f.run, tostring(f.prompt or ""))
+		-- (the mirror's composer Run: this dock's Model pick goes with it, as this dock's box shows it)
+		local pick = f.run.pick_model == true
+		f.run.pick_model = nil
+		local said = if pick then dock:addRunModel(f.run) else ""
+		if dock:startRun(f.run, tostring(f.prompt or "")) and said ~= "" then
+			dock:status(said)
+		end
 	elseif a == "stop" then
 		dock:stopRun()
 	elseif a == "steer" then
