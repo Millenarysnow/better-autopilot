@@ -1,7 +1,8 @@
 """The run box's Model dropdown in every plugin (Unreal, Unity, Godot, Roblox), read from their sources: each keeps its
 pick per project and never sends it to the agent service as the computer's pair (no `run_choice` in a
-save_preferences), each reads the frame's command_line (serve's --model wins over the project's pick), and each says
-the same line when the project's pick isn't offered. Tripwires: the plugins' own tests run their logic (Unreal's
+save_preferences), each reads the frame's run_choices, command_line (serve's --model wins over the project's pick) and
+playable, and each says the same line when the project's pick isn't offered. Each check fails on the plugins' code
+before their dropdowns. Tripwires: the plugins' own tests run their logic (Unreal's
 automation tests, Unity's RunChoicesTests, Godot's units.gd and dock_units.gd, Roblox's RunChoices_Test.luau)."""
 
 import os
@@ -35,11 +36,18 @@ def _code(plugin):
     return "\n".join(out)
 
 
+def _reads(code, key):
+    """Whether the code reads the frame's `key`: as a quoted name ("key", 'key', TEXT("key")) or a field (.key)."""
+    return re.search(r"""["']%s["']|\.%s\b""" % (key, key), code) is not None
+
+
 @pytest.mark.parametrize("plugin", sorted(PLUGINS))
 def test_each_plugin_keeps_its_pick_per_project_and_never_sends_it(plugin):
     code = _code(plugin)
     assert not re.search(r"\brun_choice\b", code), plugin  # (never the agent service's pair for the computer)
-    assert "command_line" in code, plugin  # (serve's --model over the project's pick)
     assert "isn't offered now: this run plays" in code, plugin
-    for field in ("run_choices", "playable", "reason", "own"):
-        assert field in code, (plugin, field)
+    # (the frame's run_choices read, with command_line, so serve's --model wins over the project's pick, and playable,
+    # for greyed entries: keys no plugin read before the dropdowns. chosen, reason and own are read elsewhere too, so a
+    # check here would pass without a dropdown: the plugins' own tests cover them)
+    for key in ("run_choices", "command_line", "playable"):
+        assert _reads(code, key), (plugin, key)
