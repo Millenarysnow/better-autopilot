@@ -1144,7 +1144,11 @@ class Session:
             pass
 
         def check_harness(file="harness.py", **kwargs):
-            """runtime.check on this run's harness (as the kit's reference says): the harness as it is on disk now."""
+            """runtime.check on this run's harness (as the kit's reference says): the harness as it is on disk now.
+            The path the agent reads it under (runs/<id>/harness.py, ./runs/<id>/harness.py) names this run's file."""
+            own = file.removeprefix("./")
+            if own.startswith(self.run_rel + "/"):
+                file = own[len(self.run_rel) + 1:]
             path = os.path.join(self.run_dir, file)
             if not os.path.exists(path):
                 return f"{self.run_rel}/{file} doesn't exist yet: write it first."
@@ -2217,6 +2221,9 @@ def briefing(session, opening=None, short=False, room=None):
         flow = workflows.text(kind_by_words(session.prompt), root)
         if flow:
             add("workflow", flow)
+        told = workflows.instructions(root)  # (the user's own: workflows/all.md, the Settings' Instructions box)
+        if told:
+            add("how to play", told)
     except Exception as e:  # noqa: BLE001 - a run never fails for its playbook
         session.note(f"workflow: {e}")
     if opening:  # (last: the live game's state is the part a long briefing is cut at, and it is kept whole in a file)

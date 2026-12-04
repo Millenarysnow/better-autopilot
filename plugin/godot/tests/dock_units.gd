@@ -1298,8 +1298,10 @@ func run_checks() -> void:
 	fixes_checks()
 	assistants_checks()
 	detectors_checks()
+	instructions_checks()
 	history_checks()
 	parity_checks()
+	await run_model_checks()
 	await flash_checks()
 	await layout_checks()
 
@@ -2089,9 +2091,9 @@ func assistants_checks() -> void:
 		var caps: Array = p.find_children("*", "Label", true, false).filter(func(l): return l.theme_type_variation == "AutopilotCaps")
 		titles.append(caps[0].text if not caps.is_empty() else "")
 	var at_sharing := titles.find("SHARE RUNS TO IMPROVE AUTOPILOT")
-	check("Settings: the plates in order, Research agent right after Data sharing, Bug detectors, then Design brief and Show Policy Log",
+	check("Settings: the plates in order, Research agent right after Data sharing, Bug detectors, then Design brief, Instructions for Autopilot and Show Policy Log",
 		at_sharing >= 0 and titles.slice(at_sharing) == ["SHARE RUNS TO IMPROVE AUTOPILOT", "RESEARCH AGENT", "BUG DETECTORS",
-			"DESIGN BRIEF", "SHOW POLICY LOG", "AUTOPILOT IN CLAUDE CODE & CODEX", "UNINSTALL AUTOPILOT"], titles)
+			"DESIGN BRIEF", "INSTRUCTIONS FOR AUTOPILOT", "SHOW POLICY LOG", "AUTOPILOT IN CLAUDE CODE & CODEX", "UNINSTALL AUTOPILOT"], titles)
 	check("Settings: no other words about it (no MCP, no Jev)", not "MCP" in t and not "Jev" in t)
 	var copies := []
 	for b in dock._settings_page.find_children("*", "Button", true, false):
@@ -2118,6 +2120,31 @@ func assistants_checks() -> void:
 ## or putting it back, a run going on included; not connected: disabled, the last known value shown, nothing sent;
 ## connected to an agent service older than this plugin (its welcome's features without "detectors"), which can't turn
 ## them off: disabled and on, a line under it and its tooltip saying why, flipped anyway nothing sent, put back.
+## The Instructions for Autopilot box's draft (kept by the editor bridge): typed on while a save's answer was out, the
+## answer counts for what was sent; the rest stays a draft, unsaved, sent next over the words just saved (not refused as
+## changed elsewhere).
+func instructions_checks() -> void:
+	var fake := FakeLink.new()
+	bridge.link = fake
+	if bridge.is_connected_to_brain():
+		unwelcome()
+	welcome(["steer", "usage", "account", "detectors", "instructions"])
+	const WHERE := "/m/p/workflows/all.md"
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "X", "path": WHERE})  # (the welcome's read)
+	bridge.typed_instructions("abc")
+	check("instructions: a save of abc over X", bridge.set_instructions("abc") and fake.sent[-1].get("text") == "abc"
+		and fake.sent[-1].get("base") == "X", fake.sent)
+	bridge.typed_instructions("abcd")  # (typed while its answer is out)
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "abc", "path": WHERE})
+	check("instructions: typed on while the save was out: kept as a draft, unsaved", bridge.instructions_draft == "abcd"
+		and bridge.instructions_dirty, [bridge.instructions_draft, bridge.instructions_dirty])
+	check("instructions: sent next, over the words just saved", bridge.set_instructions("abcd")
+		and fake.sent[-1].get("text") == "abcd" and fake.sent[-1].get("base") == "abc", fake.sent)
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "abcd", "path": WHERE})
+	check("instructions: then saved, no draft", bridge.instructions_draft == null, bridge.instructions_draft)
+	unwelcome()
+
+
 func detectors_checks() -> void:
 	var fake := FakeLink.new()
 	bridge.link = fake
@@ -3939,3 +3966,152 @@ func flash_checks() -> void:
 		check("no flash: %s laid out before it is drawn (%d controls)" % [name, later.size()], later.size() > 5 and moved.is_empty(),
 			moved.slice(0, 6))
 	dock._set_tab("main")
+
+
+## The run box's Model dropdown (as the Unreal plugin's): shown with the account frame's run_choices, Autopilot's own
+## first then Aura's, greyed entries with why; a pick kept for this project only (the project metadata, one for each way
+## runs go; nothing sent to the agent service); serve's --model over this project's pick, not over a pick made here;
+## Run sends the entry shown, and says when this project's pick isn't offered now. The frames are tests/units.gd's.
+## (the same frames as tests/units.gd's run_choice_tests)
+const RC_AURA_LIST := {"type": "account", "mode": "aura", "signed_in": true, "run_choices": {
+	"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Autopilot's own (Claude Opus 5.5)", "own": true}]}],
+	"models": [
+		{"id": "claude-opus-5-5", "label": "Autopilot's own (Claude Opus 5.5)", "agents": ["claude"], "playable": true, "own": true},
+		{"id": "auto", "label": "Auto", "agents": ["opencode", "claude"], "playable": true},
+		{"id": "opus-5.5", "label": "Claude Opus 5.5", "agents": ["claude"], "playable": true, "cost_multiplier": 3},
+		{"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol", "agents": ["codex"], "playable": true, "cost_multiplier": 1.5},
+		{"id": "grok-9", "label": "Grok 9", "agents": [], "playable": false, "reason": "not available for Autopilot runs yet"}],
+	"chosen": {"agent": "claude", "model": "claude-opus-5-5", "own": true}}}
+const RC_AURA_ONE_ITEM := {"type": "account", "mode": "aura", "signed_in": true, "run_choices": {
+	"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]}],
+	"chosen": {"agent": "claude", "model": "claude-opus-5-5"}}}
+const RC_OWN_KEYS := {"type": "account", "mode": "own_keys", "run_choices": {"agents": [
+	{"id": "opencode", "label": "OpenCode", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]},
+	{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]}],
+	"chosen": {"agent": "claude", "model": "claude-opus-5-5"}}}
+
+
+func _run_model_frame(frame: Dictionary) -> void:
+	bridge._on_brain_frame(frame.duplicate(true))
+
+
+func _start_frames() -> Array:
+	return bridge.link.sent.filter(func(f): return f.get("type") == "start")
+
+
+## The width an OptionButton needs to show its selected entry's label whole (the label, the box's margins, the arrow).
+func _closed_label_width(d: OptionButton) -> float:
+	var font: Font = d.get_theme_font("font")
+	var arrow: Texture2D = d.get_theme_icon("arrow")
+	return (font.get_string_size(d.text, HORIZONTAL_ALIGNMENT_LEFT, -1, d.get_theme_font_size("font_size")).x
+		+ d.get_theme_stylebox("normal").get_minimum_size().x + (arrow.get_width() if arrow else 0) + d.get_theme_constant("arrow_margin"))
+
+
+func run_model_checks() -> void:
+	var fake = bridge.link
+	if not bridge.is_connected_to_brain():
+		welcome(["steer", "usage", "account"])
+	dock.active = null
+	bridge.run_active = false
+	dock._meta_local.erase("run_pick_aura")
+	dock._meta_local.erase("run_pick_own_keys")
+	dock._run_picked_here.clear()
+	_composer_view("Verify that the gate opens")
+	_run_model_frame({"type": "account", "mode": "own_keys", "signed_in": false, "keys": {}})
+	check("model: no run_choices (an older agent service, Aura's own plugin): no dropdown", not dock._c_model.visible and dock._c_spacer.visible)
+	fake.sent.clear()
+	_composer_view("Verify that the gate opens")  # (a run shown: back to the composer)
+	press(dock._composer, "Run")
+	var starts := _start_frames()
+	check("model: none offered, the start frame as before (no agent, no model)", starts.size() == 1 and not starts[0].run.has("agent")
+		and not starts[0].run.has("model"), starts)
+	dock.active = null
+	bridge.run_active = false
+
+	_run_model_frame(RC_AURA_LIST)
+	check("model: Aura's list, the dropdown on its own line over the Time limit and Run, Autopilot's own shown first", dock._c_model.visible
+		and dock._c_model.get_parent() == dock._c_row.get_parent() and dock._c_model.get_index() < dock._c_row.get_index()
+		and dock._c_spacer.visible and dock._c_model.item_count == 5
+		and dock._c_model.get_item_text(0) == "Autopilot's own (Claude Opus 5.5)" and dock._c_model.selected == 0, dock._c_model.item_count)
+	# B-8: the closed box's label whole at the narrowest dock and at the board's width ("Auto" is a model of its own: a
+	# label cut to it names another one)
+	var cut := []
+	_composer_view("Verify that the gate opens")  # (the composer shown: laid out)
+	for sz in [LAYOUT_SIZES[0], LAYOUT_SIZES[1]]:
+		dock.size = sz
+		for i in 4:
+			dock.size = sz
+			await process_frame
+		var need := _closed_label_width(dock._c_model)
+		if need > dock._c_model.size.x + 0.5:
+			cut.append("%s: %d in %d" % [sz, need, dock._c_model.size.x])
+	check("model: the closed box's label not cut at %dx%d and %dx%d" % [LAYOUT_SIZES[0].x, LAYOUT_SIZES[0].y, LAYOUT_SIZES[1].x,
+		LAYOUT_SIZES[1].y], cut.is_empty(), cut)
+	dock.size = Vector2(420, 700)
+	check("model: a greyed one with why, not pickable", dock._c_model.is_item_disabled(4)
+		and dock._c_model.get_item_text(4) == "Grok 9 (not available for Autopilot runs yet)")
+	var said: String = dock.on_run_model_pressed(4)
+	check("model: a greyed one pressed: its words, nothing kept", said == "Grok 9: not available for Autopilot runs yet"
+		and not dock._meta_local.has("run_pick_aura") and dock._c_model.selected == 0, said)
+	fake.sent.clear()
+	said = dock.on_run_model_pressed(2)
+	check("model: a pick kept for this project (Aura's slot), nothing sent to the agent service", said == ""
+		and dock._meta_local.get("run_pick_aura") == {"agent": "claude", "model": "opus-5.5", "own": false}
+		and not dock._meta_local.has("run_pick_own_keys") and fake.sent.is_empty() and dock._c_model.selected == 2, fake.sent)
+	_composer_view("Verify that the gate opens")  # (a run shown: back to the composer)
+	press(dock._composer, "Run")
+	starts = _start_frames()
+	check("model: Run sends the pick (agent, Aura's key, own false)", starts.size() == 1 and starts[0].run.get("agent") == "claude"
+		and starts[0].run.model == "opus-5.5" and starts[0].run.own == false, starts)
+	dock.active = null
+	bridge.run_active = false
+
+	# serve's --model: over this project's pick when the dock opens, not over a pick made here since
+	var flagged: Dictionary = RC_AURA_LIST.duplicate(true)
+	flagged.run_choices.command_line = true
+	dock._run_picked_here.clear()
+	_run_model_frame(flagged)
+	check("model: --model over this project's pick", dock._c_model.selected == 0 and dock.shown_run_model() == {"index": 0, "missing": false})
+	dock.on_run_model_pressed(2)
+	check("model: a pick made here over --model", dock._c_model.selected == 2)
+	dock._run_picked_here.clear()
+
+	# this project's pick not offered now (Aura's list not come yet): the box on the agent service's choice, said at Run
+	_run_model_frame(RC_AURA_ONE_ITEM)
+	check("model: before Aura's list, the one item (own), the project's pick kept", dock._c_model.item_count == 1
+		and dock._c_model.selected == 0 and dock._meta_local.get("run_pick_aura").model == "opus-5.5")
+	fake.sent.clear()
+	_composer_view("Verify that the gate opens")  # (a run shown: back to the composer)
+	press(dock._composer, "Run")
+	starts = _start_frames()
+	check("model: Run plays own (own true) and says the project's pick isn't offered", starts.size() == 1 and starts[0].run.get("own") == true
+		and dock._status.text == "This project's model opus-5.5 isn't offered now: this run plays Claude Opus 5.5", [starts, dock._status.text])
+	dock.active = null
+	bridge.run_active = false
+
+	# own keys: its own slot; each agent's models named with the agent
+	_run_model_frame(RC_OWN_KEYS)
+	check("model: own keys, each agent's models with the agent, on the agent service's choice", dock._c_model.item_count == 2
+		and dock._c_model.get_item_text(0) == "Claude Opus 5.5 · OpenCode" and dock._c_model.selected == 1)
+	dock.on_run_model_pressed(0)
+	check("model: own keys' pick in its own slot, Aura's kept", dock._meta_local.get("run_pick_own_keys") == {"agent": "opencode",
+		"model": "claude-opus-5-5", "own": false} and dock._meta_local.get("run_pick_aura").model == "opus-5.5")
+	fake.sent.clear()
+	_composer_view("Verify that the gate opens")  # (a run shown: back to the composer)
+	press(dock._composer, "Run")
+	starts = _start_frames()
+	check("model: own keys, no own field", starts.size() == 1 and starts[0].run.get("agent") == "opencode" and not starts[0].run.has("own"), starts)
+	dock.active = null
+	bridge.run_active = false
+	# a run again plays the run's own pair (it copies the run's frame)
+	var again = dock.runs[-1]
+	_run_model_frame(RC_AURA_LIST)
+	fake.sent.clear()
+	dock._run_again(again)
+	starts = _start_frames()
+	check("model: Run again plays the run's own pair", starts.size() == 1 and starts[0].run.get("agent") == "opencode", starts)
+	dock.active = null
+	bridge.run_active = false
+	dock._meta_local.erase("run_pick_aura")
+	dock._meta_local.erase("run_pick_own_keys")
+	dock._run_picked_here.clear()

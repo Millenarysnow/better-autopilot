@@ -16,12 +16,12 @@ wall_clock = pytest.mark.skipif(sys.platform == "darwin" and os.environ.get("GIT
 
 @pytest.fixture(autouse=True)
 def no_account_threads_left(monkeypatch):
-    """A test's sign-in and bill threads (autopilot/account.py) end inside it, while its stand-ins are still in place.
-    One left running (a sign-in thread still sending its account frame) once finished during a later test, under that
-    test's stand-ins, and asked for its bill first: the later test never saw the bill come in."""
+    """A test's sign-in, bill and model-list threads (autopilot/account.py) end inside it, while its stand-ins are
+    still in place. One left running (a sign-in thread still sending its account frame) once finished during a later
+    test, under that test's stand-ins, and asked for its bill first: the later test never saw the bill come in."""
     yield
     for t in threading.enumerate():
-        if t.name in ("aura-sign-in", "aura-bill"):
+        if t.name in ("aura-sign-in", "aura-bill", "aura-models"):
             t.join(10)
 
 
@@ -91,14 +91,19 @@ def own_preferences(tmp_path, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_aura_bill(monkeypatch):
-    """Tests never ask Aura for the period's bill or the team's credits (autopilot/account.py): they answer what a test
-    sets ({} = signed out: "credits" is fetch_credits' answer, (False, None) when Aura didn't say)."""
+    """Tests never ask Aura for the period's bill, the team's credits or its model list (autopilot/account.py): they
+    answer what a test sets ({} = signed out: "credits" is fetch_credits' answer, (False, None) when Aura didn't say;
+    "models" fetch_models')."""
     from autopilot import account
 
     answer = {}
     monkeypatch.setattr(account, "fetch_bill", lambda link=None, http=None: answer.get("bill"))
     monkeypatch.setattr(account, "fetch_credits", lambda link=None, http=None: answer.get("credits", (False, None)))
+    # (and Aura's model list for the run box: "models" is fetch_models' answer; by default Aura gave none)
+    monkeypatch.setattr(account, "fetch_models", lambda link=None, http=None: answer.get("models", ("later", "none")))
     monkeypatch.setitem(account._bill, "credits", None)
+    monkeypatch.setattr(account, "_models", account.fresh_models())
+    monkeypatch.setattr(account, "_app_seen", {"fingerprint": None, "at": None})  # (who the Aura app said is on)
     return answer
 
 

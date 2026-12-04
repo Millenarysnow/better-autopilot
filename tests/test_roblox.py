@@ -820,14 +820,24 @@ local script = { Parent = setmetatable({}, { __index = function(_, k) return k e
 local Instance, UDim2, Color3, Vector2, Enum, DateTime = any(), any(), any(), any(), any(), any()
 local task = { defer = function() end, spawn = function() end, delay = function() end }
 local function warn(...) end
-local switches, labels = {}, {}
+local switches, labels, inputs, labelBoxes = {}, {}, {}, {}
 local Theme = setmetatable({ focused = false, C = any(),
+	input = function(parent, opts)
+		local box = setmetatable({ Text = opts.text or "" }, { __index = function() return any() end })
+		inputs[opts.name] = box
+		return box
+	end,
 	switch = function(parent, on, onWords, offWords, onToggle, opts)
 		table.insert(switches, { on = on, onWords = onWords, offWords = offWords, onToggle = onToggle,
 			opts = opts or {} })
 		return any()
 	end,
-	label = function(parent, text) table.insert(labels, text) return any() end },
+	label = function(parent, text)
+		table.insert(labels, text)
+		local l = setmetatable({ Text = text }, { __index = function() return any() end })
+		table.insert(labelBoxes, l)
+		return l
+	end },
 	{ __index = function() return any() end })
 local modules = { Theme = Theme }
 local function require(name: any): any
@@ -841,7 +851,9 @@ local sent = {}
 local link = { connected = true, role = "editor", url = "ws://127.0.0.1:8765/v1/bridge", problem = "",
 	send = function(_, frame) table.insert(sent, frame) return true end }
 local ed = setmetatable({ plugin = plugin, link = link, listeners = {}, memory = {}, detectors = true,
-	runActive = false, account = {}, connection = 0, sides = {} }, Editor)
+	instructions = { known = false, text = "", path = "", limit = 8000 }, instructionsBase = "",
+	instructionsDirty = false, instructionsAwaited = {}, runActive = false, account = {}, connection = 0, sides = {} },
+	Editor)
 local WHY = "The agent service in use is older than this plugin and can't turn them off."
 -- this plugin's agent service: its welcome's features say "detectors"
 ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s1", features = { "steer", "detectors" } })
@@ -919,6 +931,79 @@ s = card(d)
 assert(s.on == false and not s.opts.disabled and not table.find(labels, WHY), "this agent service again: as it says")
 s.onToggle(true)
 assert(sent[#sent].type == "detectors" and sent[#sent].enabled == true, "this agent service again: flipped, sent")
+-- Instructions for Autopilot. This agent service's welcome has no "instructions": the box can't be edited, a line says
+-- to update Autopilot, and nothing is read
+local OLDER = "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin."
+local function box(d)
+	table.clear(labelBoxes)
+	card(d)
+	return inputs.AutopilotInstructions
+end
+-- a line as it reads now (the character count is written after the line is made)
+local function shown(text)
+	for _, l in ipairs(labelBoxes) do
+		if l.Text == text then
+			return true
+		end
+	end
+	return false
+end
+local b = box(d)
+assert(b.TextEditable == false and table.find(labels, OLDER), "older: not editable, the line saying to update")
+assert(table.find(labels, "Instructions for Autopilot") and shown("0 / 8,000 characters"), "its title, count")
+n = #sent
+ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s4", features = { "detectors", "instructions" } })
+local reads = 0
+for i = n + 1, #sent do
+	if sent[i].type == "instructions" then
+		assert(sent[i].text == nil, "a read, not a save")
+		reads += 1
+	end
+end
+assert(reads == 1, "this agent service: one read")
+assert(box(d).TextEditable == false and not table.find(labels, OLDER), "not read yet: not editable, no update line")
+local PATH = "/m/p/workflows/all.md"
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "Jump twice", path = PATH, limit = 8000 })
+b = box(d)
+assert(b.Text == "Jump twice" and b.TextEditable == true, "read: the file's words, editable")
+assert(table.find(labels, "Saved in /m/p/workflows/all.md") and shown("10 / 8,000 characters"), "its path")
+-- typed and not saved: the draft stays in the box with a line saying so; leaving the box sends it with the base
+ed:typedInstructions("Jump three times")
+b = box(d)
+assert(b.Text == "Jump three times" and table.find(labels, "Not saved yet: leave the box to save."), "typed: unsaved")
+assert(ed:setInstructions("Jump three times") == true, "left: sent")
+assert(sent[#sent].text == "Jump three times" and sent[#sent].base == "Jump twice", "the save with its base")
+-- refused (the file changed since): the typed words stay, the reason under the box
+ed:_onBrainFrame({ type = "instructions", ok = false, message = "changed since", text = "Run", path = PATH })
+b = box(d)
+assert(b.Text == "Jump three times" and table.find(labels, "Not saved: changed since"), "refused: kept, and why")
+-- not connected: as last read, not editable, a line saying to connect
+link.connected = false
+b = box(d)
+assert(b.TextEditable == false and table.find(labels, "Connect to the agent service to edit these instructions."),
+	"not connected: not editable")
+link.connected = true
+-- connected again to an older agent service, with the words read before: still not editable, the update line
+ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s5", features = { "detectors" } })
+b = box(d)
+assert(ed.instructions.known and b.TextEditable == false and table.find(labels, OLDER), "older after a read: closed")
+-- typed on while a save was out: the answer counts for what was sent; the rest stays in the box, unsaved, and is sent
+-- next over the saved words (not refused as "changed elsewhere")
+ed:_onBrainFrame({ type = "welcome", role = "editor", session = "s6", features = { "detectors", "instructions" } })
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "Run", path = PATH }) -- (the welcome's read)
+assert(ed:setInstructions("Jump three times") == true, "the draft kept from before: sent again")
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "Jump three times", path = PATH })
+assert(ed.instructionsDraft == nil, "saved as sent: no draft")
+ed:typedInstructions("abc")
+assert(ed:setInstructions("abc") == true and sent[#sent].base == "Jump three times", "a save of abc")
+ed:typedInstructions("abcd") -- (typed while its answer is out)
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "abc", path = PATH })
+b = box(d)
+assert(b.Text == "abcd" and table.find(labels, "Not saved yet: leave the box to save."), "typed during the save: kept")
+assert(ed:setInstructions("abcd") == true and sent[#sent].text == "abcd" and sent[#sent].base == "abc",
+	"sent next, over the words just saved")
+ed:_onBrainFrame({ type = "instructions", ok = true, text = "abcd", path = PATH })
+assert(ed.instructionsDraft == nil and box(d).Text == "abcd", "then saved, no draft")
 print("ok")
 """
 
@@ -931,7 +1016,9 @@ def test_the_bug_detectors_switch_in_luau(tmp_path):
     """The Editor and the Settings page themselves, run in Luau's CLI (when `luau` is on PATH, as in CI's Luau step):
     memory_state's "detectors" sets the switch (on without it), flipping it sends {"type": "detectors"} over the link
     as clear_memory and feedback go, the next memory_state corrects it, and it is disabled while not connected or
-    mid-play."""
+    mid-play. Then the Instructions for Autopilot box on the same page: not editable with an older agent service (a line
+    says to update), read on welcome, editable once read, a typed draft kept and saved with its base, a refused save
+    keeps the draft with why, and not editable while not connected."""
     exe = shutil.which("luau")
     if not exe:
         pytest.skip("no luau on PATH")
@@ -942,3 +1029,52 @@ def test_the_bug_detectors_switch_in_luau(tmp_path):
     path.write_text(chunk, encoding="utf-8")
     r = subprocess.run([exe, str(path)], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip().endswith("ok"), f"{r.stdout[-2000:]}{r.stderr[-2000:]}"
+
+
+def _lune():
+    """Lune (a standalone Luau runtime), when on PATH or named by AUTOPILOT_LUNE; None otherwise."""
+    exe = os.environ.get("AUTOPILOT_LUNE") or shutil.which("lune")
+    return exe if exe and os.path.isfile(exe) else None
+
+
+def test_the_run_model_dropdowns_logic_runs_outside_studio():
+    """src/RunChoices.luau (the run box's Model dropdown: run_choices read, the entry it starts on, what a run sends, as
+    the Unreal and Godot plugins') through tests/RunChoices_Test.luau, with Lune (skipped without it)."""
+    exe = _lune()
+    if exe is None:
+        pytest.skip("no lune (AUTOPILOT_LUNE or on PATH)")
+    r = subprocess.run([exe, "run", os.path.join(ROOT, "plugin", "roblox", "tests", "RunChoices_Test.luau")],
+                       capture_output=True, text=True, timeout=60, cwd=ROOT)
+    if "Failed to find tool" in r.stderr + r.stdout:
+        pytest.skip("lune is a rokit shim with no project manifest here: set AUTOPILOT_LUNE to the binary")
+    assert r.returncode == 0 and "FAIL" not in r.stdout, r.stdout + r.stderr
+    assert re.search(r"\n(\d+)/\1 checks passed", r.stdout), r.stdout
+
+
+def test_the_run_box_has_the_model_dropdown_kept_per_place():
+    """The Model field on the Run row (before the Time limit), its pick kept in the plugin's settings under this place
+    only (one for each way runs go), never sent to the agent service; Run sends the entry shown and says when this
+    place's pick isn't offered now."""
+    sources = _sources()
+    dock, logic = sources["Dock"], sources["RunChoices"]
+    code = re.sub(r"--.*", "", logic)
+    assert "Roblox" not in code and "game:" not in code and "Instance" not in code  # (pure Luau)
+    composer = dock[dock.index("-- the prompt box: the words"):dock.index("self.cMinutes = minutes")]
+    assert composer.index("self:_makeRunModel(row)") < composer.index('"Time limit"')
+    run = _function_body(dock, "function Dock:_onRun()")
+    assert run.index("self:addRunModel(run)") < run.index("self:startRun(run, words)")
+    pick = _function_body(dock, "function Dock:pickRunModel(")
+    assert 'Settings.set(self.plugin, "run_picks", all)' in pick and "all[placeKey()] = here" in pick
+    assert "here[self:runWay()] = RC.pickOf(item)" in pick and "send" not in pick
+    assert "isn't offered now: this run plays" in _function_body(dock, "function Dock:addRunModel(")
+    assert "if self.mirror then" in _function_body(dock, "function Dock:_makeRunModel(")
+    # (a Run from the play session's mirror dock: the edit dock adds its own pick, as its box shows it, and the mirror
+    # shows what the edit dock would play)
+    assert "run.pick_model = true" in run and "if self.mirror then" in run
+    act = _function_body(sources["Mirror"], "function Mirror.act(")
+    assert act.index("f.run.pick_model = nil") < act.index("dock:addRunModel(f.run)") < act.index("dock:startRun(f.run")
+    assert "runPickedHere = self.runPickedHere" in _function_body(dock, "function Dock:snapshot(")
+    assert "self.runPickedHere = s.runPickedHere" in _function_body(dock, "function Dock:applySnapshot(")
+    for m, src in sources.items():
+        # (save_preferences carries only `share` from this plugin)
+        assert not re.search(r"\brun_choice\b", re.sub(r"--.*", "", src)), m

@@ -131,7 +131,12 @@ var _token: LineEdit
 # composer
 var _composer: VBoxContainer
 var _c_prompt: TextEdit
-var _c_row: HBoxContainer  # under the words: the Time limit, then Run
+var _c_row: HBoxContainer  # under the words and the Model: the Time limit, then Run
+var _c_spacer: Control
+var _c_model: OptionButton  # the Model the run plays (run_choices): kept for this project; none offered: hidden
+var _c_models := []  # its entries now (Model.run_choices_of's items)
+var _run_choices := {}  # the last account frame's run_choices as read (Model.run_choices_of)
+var _run_picked_here := {}  # a pick made in this run box since the dock opened, by the way runs go: wins over --model
 var _c_time_row: HBoxContainer
 var _c_time_limit: SpinBox  # the run's minutes in all (an exploration's minutes of play); kept per project as it changes
 var _c_run: Button
@@ -388,6 +393,8 @@ func _ready() -> void:
 	bridge.policy_step.connect(_on_policy_step)
 	bridge.memory_changed.connect(_render_footer)
 	bridge.memory_changed.connect(_show_detectors)
+	bridge.instructions_received.connect(_show_instructions)
+	bridge.connection_changed.connect(func(_on): _show_instructions())
 	bridge.memory_cleared.connect(_on_memory_cleared)
 	bridge.usage_received.connect(_on_usage)
 	bridge.bill_received.connect(_on_bill)
@@ -555,6 +562,7 @@ func toggle_settings() -> void:
 	settings_open = not settings_open
 	if settings_open:
 		ask_account()
+		bridge.read_instructions()  # (the Instructions for Autopilot box shows the file as it is now)
 	_render()
 
 
@@ -735,6 +743,8 @@ func _build() -> void:
 	_settings_page.remove_asked.connect(remove_from_computer)
 	_settings_page.brief_changed.connect(set_design_brief)
 	_settings_page.policy_log_toggled.connect(set_show_policy_log)
+	_settings_page.instructions_changed.connect(_on_instructions_changed)
+	_settings_page.instructions_typed.connect(func(text: String) -> void: bridge.typed_instructions(text))
 	_pages.add_child(_settings_page)
 
 	_footer_slot = VBoxContainer.new()
@@ -924,7 +934,8 @@ func _build_composer() -> void:
 	_c_credits = _panel(ch, HT.box(HT.RED_FILL, 0, HT.RED_LINE, 1, Vector4(11, 9, 11, 9)))
 	_c_credits.visible = false
 	v.add_child(_c_credits)
-	# the prompt box: the words, then (one row, at the right) the Time limit and Run
+	# the prompt box: the words, the Model (its own line: in the row it got ~4 characters at the dock's default width),
+	# then (one row, at the right) the Time limit and Run
 	var bv := VBoxContainer.new()
 	bv.add_theme_constant_override("separation", HT.px(8))
 	v.add_child(_panel(bv, HT.box(HT.WELL, HT.R_PLATE, HT.LINE, 1, Vector4(12, 11, 12, 9))))
@@ -935,10 +946,24 @@ func _build_composer() -> void:
 	_c_prompt.placeholder_text = PROMPT_PLACEHOLDER
 	_c_prompt.text_changed.connect(_render_composer)
 	bv.add_child(_c_prompt)
+	_c_model = OptionButton.new()
+	_c_model.clip_text = true
+	_c_model.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	_c_model.fit_to_longest_item = false
+	_c_model.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_c_model.custom_minimum_size = Vector2(0, HT.px(28))
+	_c_model.tooltip_text = "The model this run plays with (kept for this project)"
+	_c_model.visible = false
+	_c_model.get_popup().index_pressed.connect(func(i: int) -> void:
+		var said := on_run_model_pressed(i)  # (a choice of the entry shown counts too: the popup's press, not item_selected)
+		if said != "":
+			_set_status(said))
+	bv.add_child(_c_model)
 	_c_row = HBoxContainer.new()
 	_c_row.add_theme_constant_override("separation", HT.px(8))
 	bv.add_child(_c_row)
-	_c_row.add_child(_spacer())
+	_c_spacer = _spacer()
+	_c_row.add_child(_c_spacer)
 	_c_time_row = HBoxContainer.new()
 	_c_time_row.add_theme_constant_override("separation", HT.px(8))
 	_c_time_row.add_child(_caps("Time limit"))
@@ -1700,6 +1725,7 @@ func _render_composer() -> void:
 	_c_credits_text.text = str(credits.get("message", ""))
 	_c_credits_url = str(credits.get("url", ""))
 	_c_credits_btn.visible = _c_credits_url != ""
+	_render_run_model()
 
 
 ## Aura's out-of-credits notice from the agent service's last account frame (ui/usage.gd parse_out_of_credits(): {}
@@ -2596,7 +2622,10 @@ func _on_run() -> void:
 	var run := Model.run_of(text, int(_c_time_limit.value))
 	if design_brief() != "":
 		run.design_brief = design_brief()  # (as Unreal's composer: how the game is meant to work)
+	var said := add_run_model(run)
 	_start(run, text)
+	if said != "" and active != null and active.request == run:
+		_set_status(said)
 
 
 func _run_again(r) -> void:
@@ -3232,9 +3261,80 @@ func _render_usage() -> void:
 	var prefs := Prefs.load_preferences()
 	# (the Research agent switch: the user's choice, else on, the agent service's default)
 	var research := SettingsPage.research_shown(Prefs.research_agent(prefs))
+	_settings_page.show_instructions(bridge.instructions_view())  # (what the box shows when the page is built)
 	_settings_page.show_data(_usage_runs, Prefs.share_data(prefs), _usage_note, account_view(prefs),
 		{"design_brief": str(_meta("design_brief", "")), "show_policy_log": show_policy_log()}, research,
 		bridge.shown_detectors(), bridge.can_set_detectors(), bridge.detectors_fixed_on())
+
+
+## The run box's Model dropdown (the account frame's run_choices, as the Unreal plugin's): Autopilot's own first, then
+## Aura's chat models when signed in, or each agent's models with your own keys; a pick kept for this project only (the
+## project metadata beside the Time limit, one for each way runs go), never sent to the agent service. "aura" or
+## "own_keys": the way runs go now.
+func _run_way() -> String:
+	return "aura" if bridge.account.get("mode") == "aura" else "own_keys"
+
+
+## This project's pick for the way runs go now ({} for none).
+func project_run_pick() -> Dictionary:
+	return Model.run_pick_of(_meta("run_pick_" + _run_way(), {}))
+
+
+## The entry the box shows now ({"index" (-1: no dropdown), "missing"}).
+func shown_run_model() -> Dictionary:
+	if not _run_choices.get("offered", false):
+		return {"index": -1, "missing": false}
+	return Model.start_run_model(_run_choices, project_run_pick(), _run_picked_here.get(_run_way(), false))
+
+
+func _fill_run_models() -> void:
+	if _c_model == null:
+		return
+	_c_models = _run_choices.get("items", [])
+	_c_model.clear()
+	for i in _c_models.size():
+		var item: Dictionary = _c_models[i]
+		_c_model.add_item(item.label if item.playable or item.reason == "" else "%s (%s)" % [item.label, item.reason], i)
+		_c_model.set_item_disabled(i, not item.playable)  # (greyed, with why: it can't be picked here)
+		_c_model.set_item_tooltip(i, item.reason)
+	_render_run_model()
+
+
+func _render_run_model() -> void:
+	if _c_model == null:
+		return
+	var at: int = shown_run_model().index
+	_c_model.visible = at != -1
+	if at != -1 and _c_model.selected != at:
+		_c_model.select(at)
+
+
+## The entry at `index` chosen in the dropdown: kept for this project (and it wins over serve's --model from now on);
+## one that can't be picked here is not kept, and its words are returned for the status line.
+func on_run_model_pressed(index: int) -> String:
+	if index < 0 or index >= _c_models.size():
+		return ""
+	var item: Dictionary = _c_models[index]
+	if not item.playable:
+		_render_run_model()
+		return "%s: %s" % [item.label, item.reason if item.reason != "" else "can't be picked here"]
+	_set_meta("run_pick_" + _run_way(), Model.pick_of(item))
+	_run_picked_here[_run_way()] = true
+	_render_run_model()
+	return ""
+
+
+## The run's start frame with the entry shown (none offered: as before); the words for the status line when this
+## project's pick isn't offered now ("" otherwise).
+func add_run_model(run: Dictionary) -> String:
+	var shown := shown_run_model()
+	if shown.index == -1:
+		return ""
+	var item: Dictionary = _c_models[shown.index] if shown.index < _c_models.size() else _run_choices.items[shown.index]
+	Model.add_run_pick(run, _run_choices, item)
+	if shown.missing:
+		return "This project's model %s isn't offered now: this run plays %s" % [project_run_pick().get("model", ""), item.label]
+	return ""
 
 
 ## The composer's Time limit as last set (a run's minutes in all), kept per user and project (project metadata
@@ -3270,6 +3370,26 @@ func _on_detectors_toggled(on: bool) -> void:
 		else:
 			_set_status("Not connected: connect first to turn the bug detectors on or off")
 		_show_detectors(true)
+
+
+## The Settings page's Instructions for Autopilot box, left: its words, when changed, sent to the agent service, which
+## saves them as the project's workflows/all.md and answers with what the file holds (bridge.instructions_received). Not
+## connected, or an agent service older than this plugin: the status line says why, and what was typed stays in the box.
+func _on_instructions_changed(text: String) -> void:
+	if bridge.instructions_older():
+		_set_status(SettingsPage.INSTRUCTIONS_OLDER)
+	elif not bridge.is_connected_to_brain():
+		_set_status("Not connected: connect first to save the Instructions for Autopilot")
+	else:
+		bridge.set_instructions(text)
+	_show_instructions()
+
+
+## The Instructions for Autopilot as the agent service last said, set in place on the Settings page (its box keeps the
+## caret).
+func _show_instructions() -> void:
+	if _settings_page:
+		_settings_page.show_instructions(bridge.instructions_view())
 
 
 ## The Bug detectors switch as the agent service last said (a memory_state came, or the connection closed): set in place
@@ -3586,6 +3706,8 @@ static func sign_in_error(frame: Dictionary) -> Dictionary:
 
 
 func _on_account() -> void:
+	_run_choices = Model.run_choices_of(bridge.account)
+	_fill_run_models()
 	_render_footer()
 	_render_composer()  # (out of Aura credits, or not any more)
 	if _settings_page and _settings_page.visible:

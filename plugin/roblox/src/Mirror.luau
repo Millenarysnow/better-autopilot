@@ -127,7 +127,13 @@ end
 function Mirror.act(editor: any, dock: any, f: any)
 	local a = tostring(f.action or "")
 	if a == "start" and type(f.run) == "table" then
-		dock:startRun(f.run, tostring(f.prompt or ""))
+		-- (the mirror's composer Run: this dock's Model pick goes with it, as this dock's box shows it)
+		local pick = f.run.pick_model == true
+		f.run.pick_model = nil
+		local said = if pick then dock:addRunModel(f.run) else ""
+		if dock:startRun(f.run, tostring(f.prompt or "")) and said ~= "" then
+			dock:status(said)
+		end
 	elseif a == "stop" then
 		dock:stopRun()
 	elseif a == "steer" then
@@ -167,6 +173,7 @@ function MirrorEditor.new(mirror: any): any
 	self.account = {}
 	self.memory = { known = false, runs = 0, notes = false, lib = false }
 	self.detectors = true
+	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
 	self.runActive = false
 	self.starting = false
 	self.playing = true
@@ -175,6 +182,7 @@ function MirrorEditor.new(mirror: any): any
 	self.brainSteers = false
 	self.brainSteerModes = false
 	self.brainDetectors = false
+	self.brainInstructions = false
 	self.sides = {}
 	return self
 end
@@ -216,6 +224,12 @@ function MirrorEditor:applyState(s: any)
 	self.brainSteers = s.brainSteers == true
 	self.brainSteerModes = s.brainSteerModes == true
 	self.brainDetectors = s.brainDetectors == true
+	self.brainInstructions = s.brainInstructions == true
+	if type(s.instructions) == "table" then
+		self.instructions = { known = s.instructions.known == true, text = tostring(s.instructions.text or ""),
+			path = tostring(s.instructions.path or ""), limit = tonumber(s.instructions.limit) or 8000,
+			message = if s.instructions.message ~= nil then tostring(s.instructions.message) else nil }
+	end
 	if type(s.memory) == "table" then
 		self.memory = { known = s.memory.known == true, runs = tonumber(s.memory.runs) or 0, notes = s.memory.notes == true,
 			lib = s.memory.lib == true }
@@ -263,6 +277,22 @@ end
 function MirrorEditor:detectorsFixedOn(): boolean
 	return self:connected() and not self.brainDetectors
 end
+
+-- (as the edit side's: an agent service that can't read or save the Instructions for Autopilot)
+function MirrorEditor:instructionsOlder(): boolean
+	return self:connected() and not self.brainInstructions
+end
+
+-- The Instructions for Autopilot are shown, not changed, mid-play (the Settings page's box is read-only in the mirror):
+-- as the edit side last sent them, nothing read, typed or saved here
+function MirrorEditor:setInstructions(_text: string): boolean
+	self:status("Stop the playtest to change the Instructions for Autopilot")
+	return false
+end
+
+function MirrorEditor:readInstructions() end
+
+function MirrorEditor:typedInstructions(_text: string) end
 
 function MirrorEditor:canSteer(): boolean
 	return self:connected() and self.runActive and self.brainSteers
