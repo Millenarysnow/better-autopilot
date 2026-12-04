@@ -20,6 +20,7 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
 #include "Misc/Paths.h"
+#include "Misc/ScopeExit.h"
 #include "PlaytestAccount.h"
 #include "PlaytestAura.h"
 #include "PlaytestJson.h"
@@ -945,6 +946,14 @@ NoVideo->bDone = false;
 		const FString NoCredits = TEXT("Your team is out of Aura credits. Add credits at https://aura.example.com/account/pricing to keep playtesting.");
 		Aura.OutOfCredits = NoCredits;
 		Aura.AddCreditsUrl = TEXT("https://aura.example.com/account/pricing");
+		{
+			// (and the composer's Model dropdown, on a model with a long name: it fits the row, cut short)
+			FPlaytestAccount Choices;
+			PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"run_choices\": {\"agents\": [], \"models\": ["
+				"{\"id\": \"claude-opus-5-5\", \"label\": \"Autopilot's own (Claude Opus 5.5 with an extra long name that cannot fit a narrow dock)\", \"agents\": [\"claude\"], \"playable\": true, \"own\": true}],"
+				"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\", \"own\": true}}}")), Choices);
+			Aura.RunChoices = Choices.RunChoices;
+		}
 		Panel->TestAccount = Aura;
 		Panel->RebuildAccount();
 		Check(TEXT("settings (Aura, out of credits)"), Size, LayOut(SettingsPage, Main, Size.Height));
@@ -2948,6 +2957,126 @@ bool FAutopilotDetectorsSwitchTest::RunTest(const FString& Parameters)
 	}
 	Panel->TestBridge.Reset();
 	Bridge->TestSent = nullptr;
+	return true;
+}
+
+// The composer's Model dropdown: shown only with run_choices; where it starts (this project's pick, --model, a pick made
+// here); a selection as a click makes it (one set from code and a greyed one keep nothing; a pick is kept for this project
+// only); the start frame Run sends (RunStartFrame: Run itself would start a run on the editor's agent service).
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutopilotRunModelTest, "AutopilotPlaytest.Editor.RunModel",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FAutopilotRunModelTest::RunTest(const FString& Parameters)
+{
+	if (!FSlateApplication::IsInitialized())
+	{
+		AddWarning(TEXT("No Slate here: the Model dropdown test is skipped"));
+		return true;
+	}
+	// (a pick saves this project's picks to its per-project settings: the test puts them back as they were when it ends;
+	// a crash in the middle of it leaves them cleared)
+	UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
+	const FPlaytestRunPickSetting KeptAura = Settings->RunPickAura;
+	const FPlaytestRunPickSetting KeptOwnKeys = Settings->RunPickOwnKeys;
+	ON_SCOPE_EXIT
+	{
+		Settings->RunPickAura = KeptAura;
+		Settings->RunPickOwnKeys = KeptOwnKeys;
+		Settings->SaveConfig();
+	};
+	Settings->RunPickAura = FPlaytestRunPickSetting();
+	Settings->RunPickOwnKeys = FPlaytestRunPickSetting();
+	FScratchDir Dir;
+	TSharedRef<SPlaytestPanel> Panel = SNew(SPlaytestPanel).KeysDir(Dir.Path);
+	auto Frame = [](const TCHAR* Json)
+	{
+		FPlaytestAccount Account;
+		PlaytestAccount::ParseAccount(PlaytestJson::Parse(Json), Account);
+		return Account;
+	};
+	auto Item = [&Panel](int32 Index) { return MakeShared<FPlaytestRunModel>(Panel->ShownAccount().RunChoices.Items[Index]); };
+	FPlaytestRunModel Model;
+	bool bMissing = false;
+	FString Prompt;
+	FString Said;
+
+	// An older agent service: no dropdown, and a run starts as before (no agent, no model)
+	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\"}"));
+	TestFalse(TEXT("no run_choices: nothing shown"), Panel->ShownRunModel(Model, bMissing));
+	TestFalse(TEXT("no run_choices: no model in the composer"), Shown(Panel->MakeComposer(), 900.f, 600.f).Contains(TEXT("Claude Opus 5.5")));
+	{
+		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
+		TestTrue(TEXT("no run_choices: the start frame as before"), !Run->HasField(TEXT("agent")) && !Run->HasField(TEXT("model")) && !Run->HasField(TEXT("own")));
+		TestEqual(TEXT("no run_choices: its prompt"), Run->GetStringField(TEXT("prompt")), FString(TEXT("Walk to the door")));
+		TestTrue(TEXT("no run_choices: nothing said"), Said.IsEmpty());
+	}
+
+	// Through Aura with Aura's list: Autopilot's own first and where it starts
+	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"run_choices\": {\"agents\": [], \"models\": ["
+		"{\"id\": \"claude-opus-5-5\", \"label\": \"Autopilot's own (Claude Opus 5.5)\", \"agents\": [\"claude\"], \"playable\": true, \"own\": true},"
+		"{\"id\": \"gpt-6.1-sol\", \"label\": \"GPT-6.1 Sol\", \"agents\": [\"codex\"], \"playable\": true},"
+		"{\"id\": \"grok-9\", \"label\": \"Grok 9\", \"agents\": [], \"playable\": false, \"reason\": \"not available for Autopilot runs yet\"}],"
+		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\", \"own\": true}}}"));
+	TestTrue(TEXT("Aura: shown"), Panel->ShownRunModel(Model, bMissing) && Model.bOwn);
+	TestTrue(TEXT("Aura: in the composer"), Shown(Panel->MakeComposer(), 900.f, 600.f).Contains(TEXT("Autopilot's own (Claude Opus 5.5)")));
+
+	// Set from code (as the box opens): nothing kept
+	TestTrue(TEXT("set from code: nothing said"), Panel->OnRunModelSelected(Item(1), ESelectInfo::Direct).IsEmpty());
+	TestTrue(TEXT("set from code: nothing kept"), Settings->RunPickAura.Model.IsEmpty());
+	// A greyed one clicked: its reason returned for the status line (not said here), nothing kept
+	TestEqual(TEXT("greyed: its reason said"), Panel->OnRunModelSelected(Item(2), ESelectInfo::OnMouseClick),
+		FString(TEXT("Grok 9: not available for Autopilot runs yet")));
+	TestTrue(TEXT("greyed: nothing kept"), Settings->RunPickAura.Model.IsEmpty());
+
+	// A pick clicked: kept for this project only (through Aura), and the run box starts on it (nothing is sent to the
+	// agent service for it: tests/test_unreal_run_model.py checks the plugin's whole source)
+	TestTrue(TEXT("picked: nothing said"), Panel->OnRunModelSelected(Item(1), ESelectInfo::OnMouseClick).IsEmpty());
+	TestEqual(TEXT("kept for this project"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
+	TestTrue(TEXT("own keys' pick untouched"), Settings->RunPickOwnKeys.Model.IsEmpty());
+	TestTrue(TEXT("starts on the pick"), Panel->ShownRunModel(Model, bMissing) && Model.Model == TEXT("gpt-6.1-sol") && !bMissing);
+	TestTrue(TEXT("kept: Aura's entry, not own"), Settings->RunPickAura.Agent == TEXT("codex") && !Settings->RunPickAura.bOwn);
+	{
+		// What Run sends: the pick, nothing said
+		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
+		bool bOwn = true;
+		TestEqual(TEXT("run: model"), Run->GetStringField(TEXT("model")), FString(TEXT("gpt-6.1-sol")));
+		TestEqual(TEXT("run: agent"), Run->GetStringField(TEXT("agent")), FString(TEXT("codex")));
+		TestTrue(TEXT("run: not own"), Run->TryGetBoolField(TEXT("own"), bOwn) && !bOwn);
+		TestTrue(TEXT("run: nothing said"), Said.IsEmpty());
+	}
+
+	// The list gone (an older Aura, or not come yet): the one item, this project's pick kept, and Run says it isn't offered
+	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"run_choices\": {\"agents\": ["
+		"{\"id\": \"claude\", \"label\": \"Claude Code\", \"models\": [{\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]}],"
+		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\"}}}"));
+	TestTrue(TEXT("no list: own"), Panel->ShownRunModel(Model, bMissing) && Model.bOwn && bMissing);
+	TestEqual(TEXT("no list: the pick kept"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
+	{
+		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
+		bool bOwn = false;
+		TestEqual(TEXT("no list: run plays own"), Run->GetStringField(TEXT("model")), FString(TEXT("claude-opus-5-5")));
+		TestTrue(TEXT("no list: run asks for own"), Run->TryGetBoolField(TEXT("own"), bOwn) && bOwn);
+		TestEqual(TEXT("no list: one line"), Said, FString(TEXT("This project's model gpt-6.1-sol isn't offered now: this run plays Claude Opus 5.5")));
+	}
+
+	// Own keys: --model wins over this project's pick until one is picked in this run box
+	Settings->RunPickOwnKeys.Agent = TEXT("opencode");
+	Settings->RunPickOwnKeys.Model = TEXT("claude-opus-5-5");
+	const TCHAR* OwnKeys = TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"run_choices\": {\"agents\": ["
+		"{\"id\": \"opencode\", \"label\": \"OpenCode\", \"models\": [{\"id\": \"claude-sonnet-5\", \"label\": \"claude-sonnet-5\"}, {\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]},"
+		"{\"id\": \"claude\", \"label\": \"Claude Code\", \"models\": [{\"id\": \"claude-sonnet-5\", \"label\": \"claude-sonnet-5\"}, {\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]}],"
+		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-sonnet-5\"}, \"command_line\": true}}");
+	Panel->TestAccount = Frame(OwnKeys);
+	TestTrue(TEXT("--model: chosen"), Panel->ShownRunModel(Model, bMissing) && Model.Agent == TEXT("claude") && Model.Model == TEXT("claude-sonnet-5"));
+	Panel->OnRunModelSelected(Item(1), ESelectInfo::OnMouseClick);
+	TestTrue(TEXT("picked here: over --model"), Panel->ShownRunModel(Model, bMissing) && Model.Agent == TEXT("opencode") && Model.Model == TEXT("claude-opus-5-5"));
+	TestEqual(TEXT("the Aura pick untouched"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
+	{
+		// (own keys: kept for this project's own keys, and the run has no own field)
+		TestTrue(TEXT("own keys: kept"), Settings->RunPickOwnKeys.Agent == TEXT("opencode") && Settings->RunPickOwnKeys.Model == TEXT("claude-opus-5-5"));
+		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
+		TestTrue(TEXT("own keys: run without own"), Run->GetStringField(TEXT("agent")) == TEXT("opencode") && !Run->HasField(TEXT("own")));
+	}
 	return true;
 }
 

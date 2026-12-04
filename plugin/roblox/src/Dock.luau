@@ -15,6 +15,7 @@ local RunService = game:GetService("RunService")
 
 local Json = require(script.Parent.Json)
 local M = require(script.Parent.RunModel)
+local RC = require(script.Parent.RunChoices)
 local Settings = require(script.Parent.Settings)
 local T = require(script.Parent.Theme)
 
@@ -654,7 +655,7 @@ function Dock:_buildComposer()
 	self.cCreditsText = T.label(credits, "", "body", { color = C.redFg })
 	self.cCreditsUrl = T.selectable(credits, "", { height = 24, size = 11 })
 	self.cCredits = credits
-	-- the prompt box: the words, then (one row, at the right) the Time limit and Run
+	-- the prompt box: the words, then (one row, at the right) the Model, the Time limit and Run
 	local well = T.plate(v, { bg = C.well, border = C.line, pad = { 12, 11, 12, 9 }, gap = 8, name = "Prompt" })
 	self.cPrompt = T.input(well, { multiline = true, height = 100, bare = true, placeholder = PROMPT_PLACEHOLDER,
 		name = "PromptBox" })
@@ -664,6 +665,7 @@ function Dock:_buildComposer()
 	local row = T.row(well, 8)
 	local l = row:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	l.HorizontalAlignment = Enum.HorizontalAlignment.Right
+	self:_makeRunModel(row)
 	T.label(row, "Time limit", "caps", { wrap = false })
 	local minutes = T.input(row, { mono = true, width = 52, text = tostring(Settings.get(self.plugin, "time_limit") or 30),
 		name = "Minutes" })
@@ -716,7 +718,158 @@ function Dock:_onRun()
 	if brief ~= "" then
 		run.design_brief = brief -- (how the game is meant to work: the Settings' Design brief)
 	end
-	self:startRun(run, words)
+	local said = ""
+	if self.mirror then
+		run.pick_model = true -- (the edit dock adds its pick: Mirror.act)
+	else
+		said = self:addRunModel(run)
+	end
+	if self:startRun(run, words) and said ~= "" then
+		self:status(said)
+	end
+end
+
+-- The run box's Model dropdown (the account frame's run_choices, as the Unreal and Godot plugins'): Autopilot's own
+-- first, then Aura's chat models when signed in, or each agent's models with your own keys. A pick is kept for this
+-- place only (the plugin's settings, under the place's id, one for each way runs go) and never sent to the agent
+-- service; a pick made here wins over serve's --model until the dock closes. None offered: no dropdown.
+local function placeKey(): string
+	return if game.PlaceId ~= 0 then tostring(game.PlaceId) else "file:" .. game.Name
+end
+
+-- "aura" or "own_keys": the way runs go now.
+function Dock:runWay(): string
+	return if (self.editor.account or {}).mode == "aura" then "aura" else "own_keys"
+end
+
+-- This place's pick for the way runs go now (nil for none).
+function Dock:projectRunPick(): any
+	local all = Settings.get(self.plugin, "run_picks")
+	local here = if type(all) == "table" then all[placeKey()] else nil
+	return RC.kept(if type(here) == "table" then here[self:runWay()] else nil)
+end
+
+-- The choices now, the entry the box shows (nil: no dropdown) and whether this place's pick isn't offered now.
+function Dock:shownRunModel(): (any, number?, boolean)
+	local choices = RC.of(self.editor.account)
+	if not choices.offered then
+		return choices, nil, false
+	end
+	local at, missing = RC.start(choices, self:projectRunPick(), (self.runPickedHere or {})[self:runWay()] == true)
+	return choices, at, missing
+end
+
+-- An entry chosen in the list: kept for this place (and it wins over serve's --model from now on); one that can't be
+-- picked here is not kept, and its words are returned for the status line.
+function Dock:pickRunModel(item: any): string
+	if not item.playable then
+		return item.label .. ": " .. (if item.reason ~= "" then item.reason else "can't be picked here")
+	end
+	local all = Settings.get(self.plugin, "run_picks")
+	all = if type(all) == "table" then table.clone(all) else {}
+	local here = if type(all[placeKey()]) == "table" then table.clone(all[placeKey()]) else {}
+	here[self:runWay()] = RC.pickOf(item)
+	all[placeKey()] = here
+	Settings.set(self.plugin, "run_picks", all)
+	self.runPickedHere = self.runPickedHere or {}
+	self.runPickedHere[self:runWay()] = true
+	return ""
+end
+
+-- The run's start frame with the entry shown (none offered: as before); the words for the status line when this
+-- place's pick isn't offered now ("" otherwise).
+function Dock:addRunModel(run: any): string
+	local choices, at, missing = self:shownRunModel()
+	if at == nil then
+		return ""
+	end
+	local item = choices.items[at]
+	RC.addTo(run, choices, item)
+	if missing then
+		return "This project's model " .. tostring((self:projectRunPick() or {}).model) .. " isn't offered now: this run plays "
+			.. item.label
+	end
+	return ""
+end
+
+function Dock:_makeRunModel(row: Instance)
+	local b = T.button(row, "", "field", nil, false, { name = "Model" })
+	b.AutomaticSize = Enum.AutomaticSize.None
+	b.Size = UDim2.new(0, 60, 0, 28)
+	T.fill(b)
+	local cap = Instance.new("UISizeConstraint")
+	cap.MaxSize = Vector2.new(280, 28)
+	cap.Parent = b
+	T.pad(b, 9, 0, 6, 0)
+	local inner = Instance.new("Frame")
+	inner.BackgroundTransparency = 1
+	inner.Size = UDim2.fromScale(1, 1)
+	inner.Parent = b
+	T.list(inner, 4, true)
+	self.cModelText = T.label(inner, "", "body", { wrap = false, fill = true })
+	T.chevron(inner, C.text3)
+	b.Visible = false
+	b.MouseButton1Click:Connect(function()
+		if self.mirror then
+			return
+		end
+		local choices, at = self:shownRunModel()
+		local rootPos = self.root.AbsolutePosition
+		-- (under the box, else over it: the box sits at the dock's bottom, and a short dock cut the list off; with room
+		-- on neither side, as tall as the larger, scrolling)
+		local y, h = RC.listPlace(b.AbsolutePosition.Y - rootPos.Y, b.AbsolutePosition.Y + b.AbsoluteSize.Y - rootPos.Y,
+			self.root.AbsoluteSize.Y, (#choices.items * 28 + 8) * self.scale)
+		local p = self:_popup(b.AbsolutePosition.X - rootPos.X, y, math.max(b.AbsoluteSize.X, 220))
+		p.AutomaticSize = Enum.AutomaticSize.None
+		p.Size = UDim2.new(p.Size.X.Scale, p.Size.X.Offset, 0, h / self.scale)
+		T.pad(p, 4, 4, 4, 4)
+		local list = T.scroll(p, "ModelList")
+		list.ZIndex = 61
+		T.list(list, 0)
+		for i, item in ipairs(choices.items) do
+			local it = Instance.new("TextButton")
+			it.Name = "ModelItem"
+			it.AutoButtonColor = false
+			it.BorderSizePixel = 0
+			it.BackgroundColor3 = C.hover
+			it.BackgroundTransparency = 1
+			it.Text = (if i == at then "✓  " else "     ") .. RC.words(item)
+			it.FontFace = T.F.body
+			it.TextSize = 14
+			it.TextColor3 = if item.playable then C.text2 else C.text3 -- (greyed, with why: it can't be picked here)
+			it.TextXAlignment = Enum.TextXAlignment.Left
+			it.TextTruncate = Enum.TextTruncate.AtEnd
+			it.Size = UDim2.new(1, 0, 0, 28)
+			it.ZIndex = 61
+			it.LayoutOrder = T.nextOrder()
+			T.pad(it, 8, 0, 8, 0)
+			it.Parent = list
+			it.MouseEnter:Connect(function()
+				it.BackgroundTransparency = 0
+			end)
+			it.MouseLeave:Connect(function()
+				it.BackgroundTransparency = 1
+			end)
+			it.MouseButton1Click:Connect(function()
+				self:closePopup()
+				local said = self:pickRunModel(item)
+				if said ~= "" then
+					self:status(said)
+				end
+				self:_renderComposer()
+			end)
+		end
+	end)
+	self.cModel = b
+end
+
+function Dock:_renderRunModel()
+	if self.cModel == nil then
+		return
+	end
+	local choices, at = self:shownRunModel()
+	self.cModel.Visible = at ~= nil
+	self.cModelText.Text = if at ~= nil then choices.items[at].label else ""
 end
 
 function Dock:_renderComposer()
@@ -726,6 +879,7 @@ function Dock:_renderComposer()
 	if text ~= "" then
 		T.grey(self.cRun, self.active ~= nil or not ed:connected())
 	end
+	self:_renderRunModel()
 	self.cNote.Text = if self.active ~= nil then RUN_NOTE else ""
 	self.cNote.Visible = self.cNote.Text ~= ""
 	local credits = self:outOfCredits()
@@ -1835,7 +1989,7 @@ end
 function Dock:snapshot(steps: number?): any
 	local ed = self.editor
 	local s: any = { ed = Dock.editorState(ed), account = ed.account, shown = if self.shown then self.shown.id else nil,
-		composing = self.composing, tab = self.tab }
+		composing = self.composing, tab = self.tab, runPickedHere = self.runPickedHere }
 	s.ed.instructions = ed.instructions -- (whole, whatever the batches sent)
 	local r = self.active
 	if r ~= nil then
@@ -1874,6 +2028,7 @@ function Dock:applySnapshot(s: any)
 	if type(s) ~= "table" then
 		return
 	end
+	self.runPickedHere = s.runPickedHere -- (the Model shown as the edit dock shows it)
 	local a = s.active
 	if type(a) == "table" then
 		local r = M.fromSaved(a)
