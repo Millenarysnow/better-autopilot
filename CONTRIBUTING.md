@@ -321,6 +321,20 @@ well Autopilot plays. Changes to them are judged by results: describe in the pul
 before and after, and how the outcomes changed. `bench/run_autopilot.py` runs a suite of prompts against a headless copy of
 a game. Report results on games you didn't tune the change on.
 
+### The user's instructions for a game
+
+A project's `memory/<project>/workflows/all.md` is the user's: how to play this game, typed in each plugin's Settings
+box "Instructions for Autopilot" (at most 8,000 characters) or written by hand, as UTF-8 (a file in another encoding is
+never shown in the box as empty or replaced from it: the box says why, and the briefing still shows it, saying so). Every
+agent run's briefing (verify, goal, explore; not play, run or regress) shows it as "How to play this game", apart from
+the workflow for the request (`autopilot/workflows.py`).
+A save waits for the project's lock, which the sync with Aura holds while it places files. The plugins read and save it through
+the agent service's `instructions` frame (`autopilot/cli.py`, `autopilot/instructions.py`), offered in the welcome's
+features as `"instructions"`; a plugin connected to an agent service without it shows the box read-only and says to
+update Autopilot. Autopilot's agents' file tools can't write it: keep `workflows/` out of what `autopilot/agents/files.py`,
+the Claude Code guard and OpenCode's rules let them write (`tests/test_instructions.py` fails otherwise). The harness and
+probe code an agent writes runs as Python (`autopilot/sandbox.py`), which those rules don't cover.
+
 ## Evolve
 
 `autopilot evolve` searches for such changes for you, in the manner of autoresearch: one change at a time, measured on a

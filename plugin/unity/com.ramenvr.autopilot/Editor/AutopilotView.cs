@@ -196,6 +196,8 @@ namespace Autopilot.Playtest.Editor
             pop.style.display = DisplayStyle.None;
             // (the account corner shows the agent service's account: asked again, as it may be stale)
             if (Page == "settings") EditorHost.Client?.AskAccount();
+            // (and the Instructions for Autopilot: the box shows the file as it is now)
+            if (Page == "settings") EditorHost.Client?.ReadInstructions();
             Changed();
             Refresh(true);
         }

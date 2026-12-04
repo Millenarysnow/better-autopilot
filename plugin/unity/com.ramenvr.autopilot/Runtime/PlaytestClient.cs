@@ -174,6 +174,31 @@ namespace Autopilot.Playtest
         // Why the Bug detectors switch can't be flipped with an agent service that can't turn them off (the card and the
         // status line say it; the same words in every plugin)
         public const string BugDetectorsFixedOnWhy = "The agent service in use is older than this plugin and can't turn them off.";
+        // The project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+        // `instructions` frame: asked for when connected, and the answer to each save). InstructionsMessage: why the last
+        // save was refused ("" when it wasn't). InstructionsVersion counts the frames (the Settings page draws again)
+        public string Instructions { get; private set; } = "";
+        public string InstructionsPath { get; private set; } = "";
+        public int InstructionsLimit { get; private set; } = 8000;
+        public string InstructionsMessage { get; private set; } = "";
+        public bool InstructionsKnown { get; private set; }
+        public int InstructionsVersion { get; private set; }
+        // The welcome's features had "instructions": the brain reads and saves them (an `instructions` frame)
+        public bool BrainInstructions { get; private set; }
+        // Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it
+        public bool CanSetInstructions => Connected && BrainRole != null && BrainInstructions;
+        // Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it
+        // would ignore the box's frames, so the box can't be edited and the card says to update Autopilot
+        public bool InstructionsOlder => Connected && BrainRole != null && !BrainInstructions;
+        public const string InstructionsOlderWhy = "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin.";
+        // What was typed in the box and not saved yet (null: nothing), kept until a save is taken (a refused one keeps it
+        // in the box), and the text it was typed over (sent as the save's "base": a file changed since is not replaced)
+        public string InstructionsDraft { get; private set; }
+        string instructionsBase = "";
+        bool instructionsDirty;
+        // The answers awaited on this connection in the order asked (a save's: the text it sent; null: a read's; the agent
+        // service answers in order). A read's answer never replaces the draft
+        readonly Queue<string> instructionsAwaited = new Queue<string>();
         public string Problem { get; private set; } = "";
         public int ProblemCode { get; private set; }
         public string LastStatus { get; private set; } = "";
@@ -601,6 +626,7 @@ namespace Autopilot.Playtest
             Connected = connected;
             if (connected) ++connectionSerial;
             else ForgetMemoryState();
+            ForgetInstructionAnswers();  // (either way, no answer of the old connection will come)
             OnConnectionChanged?.Invoke(connected);
         }
 
@@ -850,6 +876,59 @@ namespace Autopilot.Playtest
             }
             BugDetectors = on;
             Send(new Dictionary<string, object> { ["type"] = "detectors", ["enabled"] = on });
+        }
+
+        // The Instructions for Autopilot box, left: when the user changed its words since the last read or answer, the
+        // agent service saves them as the project's workflows/all.md ("" removes it), unless the file changed since the
+        // box read it ("base"), and answers with an `instructions` frame saying what the file holds now. Not connected,
+        // or an agent service older than this plugin: nothing sent, the status line says why, the words stay in the box
+        public void SetInstructions(string text)
+        {
+            if (!instructionsDirty) return;
+            if (!Connected)
+            {
+                Status("Not connected: connect first to save the Instructions for Autopilot");
+                return;
+            }
+            if (!CanSetInstructions)
+            {
+                Status(InstructionsOlderWhy);
+                return;
+            }
+            instructionsDirty = false;
+            text = text ?? "";
+            if (text == Instructions)
+            {
+                InstructionsDraft = null;
+                return;
+            }
+            instructionsAwaited.Enqueue(text);
+            Send(new Dictionary<string, object> { ["type"] = "instructions", ["text"] = text, ["base"] = instructionsBase });
+        }
+
+        // The box's words changed as the user typed: kept as a draft until a save is taken
+        public void TypedInstructions(string text)
+        {
+            if (InstructionsDraft == null) instructionsBase = Instructions;
+            InstructionsDraft = text ?? "";
+            instructionsDirty = true;
+        }
+
+        // Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
+        // the box, from Aura's box, a hand edit or the team's sync before a run)
+        public void ReadInstructions()
+        {
+            if (!CanSetInstructions) return;
+            instructionsAwaited.Enqueue(null);
+            Send(new Dictionary<string, object> { ["type"] = "instructions" });
+        }
+
+        // The connection ended or a new one began: no answer of the old one will come. What was typed and not saved
+        // stays in the box and is sent again the next time the box is left
+        void ForgetInstructionAnswers()
+        {
+            instructionsAwaited.Clear();
+            if (InstructionsDraft != null) instructionsDirty = true;
         }
 
         // -- the account (docs/protocol.md, Account) ------------------------------------------------------------
@@ -1132,6 +1211,7 @@ namespace Autopilot.Playtest
                     BrainSteerModes = false;
                     BrainHasAccount = false;
                     BrainDetectors = false;
+                    BrainInstructions = false;
                     var features = Json.List(m, "features");
                     if (features != null)
                         foreach (var feature in features)
@@ -1140,6 +1220,7 @@ namespace Autopilot.Playtest
                             BrainSteerModes |= feature is string mode && mode == "steer_mode";
                             BrainHasAccount |= feature is string acc && acc == "account";
                             BrainDetectors |= feature is string det && det == "detectors";
+                            BrainInstructions |= feature is string ins && ins == "instructions";
                         }
                     var session = Json.Str(m, "session");
                     // (a resume the brain didn't take is a new connection: no recording goes on)
@@ -1154,6 +1235,9 @@ namespace Autopilot.Playtest
                     if (BrainRole == "cli") RunActive = true;
                     // (every connection: what this client knew of the account may be stale)
                     AskAccount();
+                    // (and the project's Instructions for Autopilot, for the Settings page's box)
+                    ForgetInstructionAnswers();
+                    ReadInstructions();
                     break;
                 case "status":
                     Status(Json.Str(m, "text"));
@@ -1196,6 +1280,30 @@ namespace Autopilot.Playtest
                     BugDetectors = Json.Bool(m, "detectors", true);
                     MemoryKnown = true;
                     OnMemoryState?.Invoke();
+                    break;
+                case "instructions":
+                    // The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+                    Instructions = Json.Str(m, "text");
+                    InstructionsPath = Json.Str(m, "path");
+                    InstructionsLimit = Math.Max(1, (int)Json.Num(m, "limit", 8000));
+                    InstructionsMessage = Json.Bool(m, "ok", false) ? "" : Json.Str(m, "message");
+                    InstructionsKnown = true;
+                    string sentText = instructionsAwaited.Count > 0 ? instructionsAwaited.Dequeue() : null;
+                    if (sentText != null)
+                    {
+                        // (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out:
+                        // then it stays, unsaved, and goes next over the words just saved; refused, it stays in the box
+                        // with the reason)
+                        if (InstructionsMessage != "") instructionsBase = Instructions;
+                        else if (InstructionsDraft != null && InstructionsDraft != sentText)
+                        {
+                            instructionsBase = Instructions;
+                            instructionsDirty = true;
+                        }
+                        else InstructionsDraft = null;
+                    }
+                    ++InstructionsVersion;
+                    if (InstructionsMessage != "") Status("Instructions for Autopilot not saved: " + InstructionsMessage);
                     break;
                 case "memory_cleared":
                     Status(Json.Bool(m, "ok", false)
