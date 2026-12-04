@@ -96,6 +96,36 @@ public:
 	 *  at once; the memory_state it answers with says what the project's setting is now. Not connected, or connected to
 	 *  an agent service that can't turn them off: nothing is sent or changes, and the status line says why. */
 	void SetDetectorsEnabled(bool bOn);
+	/** The project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+	 *  `instructions` message: asked for when connected, and the answer to each save). Known once read; the message:
+	 *  why the last save was refused (empty when it wasn't). The revision counts the answers (the tab shows them anew). */
+	const FString& GetInstructions() const { return Instructions; }
+	const FString& GetInstructionsPath() const { return InstructionsPath; }
+	const FString& GetInstructionsMessage() const { return InstructionsMessage; }
+	int32 GetInstructionsLimit() const { return InstructionsLimit; }
+	bool AreInstructionsKnown() const { return bInstructionsKnown; }
+	int32 GetInstructionsRevision() const { return InstructionsRevision; }
+	/** Whether the Instructions for Autopilot box can be saved: the agent service on this connection takes the
+	 *  `instructions` message (its welcome's features had "instructions"). */
+	bool CanSetInstructions() const { return IsWelcomed() && bBrainInstructions; }
+	/** Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it
+	 *  would ignore the box's messages, so the box can't be edited and the card says to update Autopilot. */
+	bool AreInstructionsOlder() const { return IsWelcomed() && !bBrainInstructions; }
+	static const TCHAR* InstructionsOlderWhy() { return TEXT("Update Autopilot to edit these instructions here: the agent service in use is older than this plugin."); }
+	/** The Instructions for Autopilot box, left: when the user changed its words since the last read or answer,
+	 *  `{"type": "instructions", "text", "base"}` to the agent service, which saves them as the project's
+	 *  workflows/all.md ("" removes it) unless the file changed since the box read it ("base"), and answers with what the
+	 *  file holds now. Not connected, or an agent service older than this plugin: nothing is sent, the status line says
+	 *  why, and the words stay in the box. */
+	void SetInstructions(const FString& Text);
+	/** The box's words changed as the user typed: kept as a draft until a save is taken (a refused one keeps them). */
+	void TypedInstructions(const FString& Text);
+	/** Reads the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
+	 *  the box, from Aura's box, a hand edit or the team's sync before a run). */
+	void ReadInstructions();
+	/** What was typed in the box and not saved yet (HasInstructionsDraft), else nothing. */
+	bool HasInstructionsDraft() const { return bInstructionsDraft; }
+	const FString& GetInstructionsDraft() const { return InstructionsDraft; }
 	/** Whether the user can steer the run going now (the agent service takes `steer`: its welcome said so). */
 	bool CanSteer() const { return bConnected && bRunActive && bBrainSteers; }
 	/** And whether a steer can say how it lands (its welcome's features had "steer_mode"): a hint that lets play go on
@@ -357,6 +387,20 @@ private:
 	bool bBrainSteerModes = false;  // and "steer_mode": a steer says "hint" or "redirect"
 	bool bBrainAccount = false;  // ... "account"
 	bool bBrainDetectors = false;  // ... "detectors": the Bug detectors switch can turn them off (CanSetDetectors)
+	bool bBrainInstructions = false;  // ... "instructions": the Instructions for Autopilot box (CanSetInstructions)
+	FString Instructions;  // the project's Instructions for Autopilot, as last said (GetInstructions)
+	FString InstructionsPath;
+	FString InstructionsMessage;
+	int32 InstructionsLimit = 8000;
+	bool bInstructionsKnown = false;
+	int32 InstructionsRevision = 0;
+	FString InstructionsDraft;  // typed and not saved yet (bInstructionsDraft), kept until a save is taken
+	bool bInstructionsDraft = false;
+	FString InstructionsBase;   // the text the draft was typed over: the save's "base"
+	bool bInstructionsDirty = false;   // changed since the last save or answer
+	// The answers awaited on this connection in the order asked (a save's: the text it sent; unset: a read's; the agent
+	// service answers in order). A read's answer never replaces the draft
+	TArray<TOptional<FString>> InstructionsAwaited;
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
 	FPlaytestSignIn SignIn;
@@ -374,6 +418,9 @@ private:
 	/** The connection closed: its memory_state isn't true any more (the agent service removed from this computer,
 	 *  say). The next connection's says again. (The Bug detectors switch keeps what it showed.) */
 	void ForgetMemoryState();
+	/** The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays
+	 *  in the box and is sent again the next time the box is left. */
+	void ForgetInstructionAnswers();
 	/** The tests' socket: what Send would send, written out, instead (AutopilotPanelTests.cpp). */
 	TFunction<void(const FString&)> TestSent;
 	friend class FAutopilotDetectorsSwitchTest;  // (feeds a subsystem of its own memory_state, flips the switch: AutopilotPanelTests.cpp)

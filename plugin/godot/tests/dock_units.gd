@@ -1298,6 +1298,7 @@ func run_checks() -> void:
 	fixes_checks()
 	assistants_checks()
 	detectors_checks()
+	instructions_checks()
 	history_checks()
 	parity_checks()
 	await run_model_checks()
@@ -2090,9 +2091,9 @@ func assistants_checks() -> void:
 		var caps: Array = p.find_children("*", "Label", true, false).filter(func(l): return l.theme_type_variation == "AutopilotCaps")
 		titles.append(caps[0].text if not caps.is_empty() else "")
 	var at_sharing := titles.find("SHARE RUNS TO IMPROVE AUTOPILOT")
-	check("Settings: the plates in order, Research agent right after Data sharing, Bug detectors, then Design brief and Show Policy Log",
+	check("Settings: the plates in order, Research agent right after Data sharing, Bug detectors, then Design brief, Instructions for Autopilot and Show Policy Log",
 		at_sharing >= 0 and titles.slice(at_sharing) == ["SHARE RUNS TO IMPROVE AUTOPILOT", "RESEARCH AGENT", "BUG DETECTORS",
-			"DESIGN BRIEF", "SHOW POLICY LOG", "AUTOPILOT IN CLAUDE CODE & CODEX", "UNINSTALL AUTOPILOT"], titles)
+			"DESIGN BRIEF", "INSTRUCTIONS FOR AUTOPILOT", "SHOW POLICY LOG", "AUTOPILOT IN CLAUDE CODE & CODEX", "UNINSTALL AUTOPILOT"], titles)
 	check("Settings: no other words about it (no MCP, no Jev)", not "MCP" in t and not "Jev" in t)
 	var copies := []
 	for b in dock._settings_page.find_children("*", "Button", true, false):
@@ -2119,6 +2120,31 @@ func assistants_checks() -> void:
 ## or putting it back, a run going on included; not connected: disabled, the last known value shown, nothing sent;
 ## connected to an agent service older than this plugin (its welcome's features without "detectors"), which can't turn
 ## them off: disabled and on, a line under it and its tooltip saying why, flipped anyway nothing sent, put back.
+## The Instructions for Autopilot box's draft (kept by the editor bridge): typed on while a save's answer was out, the
+## answer counts for what was sent; the rest stays a draft, unsaved, sent next over the words just saved (not refused as
+## changed elsewhere).
+func instructions_checks() -> void:
+	var fake := FakeLink.new()
+	bridge.link = fake
+	if bridge.is_connected_to_brain():
+		unwelcome()
+	welcome(["steer", "usage", "account", "detectors", "instructions"])
+	const WHERE := "/m/p/workflows/all.md"
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "X", "path": WHERE})  # (the welcome's read)
+	bridge.typed_instructions("abc")
+	check("instructions: a save of abc over X", bridge.set_instructions("abc") and fake.sent[-1].get("text") == "abc"
+		and fake.sent[-1].get("base") == "X", fake.sent)
+	bridge.typed_instructions("abcd")  # (typed while its answer is out)
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "abc", "path": WHERE})
+	check("instructions: typed on while the save was out: kept as a draft, unsaved", bridge.instructions_draft == "abcd"
+		and bridge.instructions_dirty, [bridge.instructions_draft, bridge.instructions_dirty])
+	check("instructions: sent next, over the words just saved", bridge.set_instructions("abcd")
+		and fake.sent[-1].get("text") == "abcd" and fake.sent[-1].get("base") == "abc", fake.sent)
+	bridge._on_brain_frame({"type": "instructions", "ok": true, "text": "abcd", "path": WHERE})
+	check("instructions: then saved, no draft", bridge.instructions_draft == null, bridge.instructions_draft)
+	unwelcome()
+
+
 func detectors_checks() -> void:
 	var fake := FakeLink.new()
 	bridge.link = fake

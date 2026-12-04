@@ -1,5 +1,5 @@
 """Workflows (autopilot/workflows.py): the playbook for a run's kind in the briefing, the package's by default, a
-project's own instead, and a project's all.md added to every kind's."""
+project's own instead, and a project's all.md (the user's: how to play this game) beside every kind's."""
 
 import os
 
@@ -16,7 +16,7 @@ def test_each_kind_has_a_default_and_an_unknown_kind_gets_the_goals():
     assert "describe" in workflows.text("verify") and "finding" in workflows.text("explore").lower()
 
 
-def test_a_projects_own_workflow_replaces_the_default_and_all_md_is_added(tmp_path):
+def test_a_projects_own_workflow_replaces_the_default_and_all_md_is_shown_beside_it(tmp_path):
     root = str(tmp_path)
     folder = os.path.join(root, workflows.PROJECT_FOLDER)
     os.makedirs(folder)
@@ -26,9 +26,11 @@ def test_a_projects_own_workflow_replaces_the_default_and_all_md_is_added(tmp_pa
         f.write("- Always read the HUD after a death.\n")
     text = workflows.text("goal", root)
     assert "Our own goal playbook" in text and "Autopilot's default" not in text
-    assert "this game's workflows/goal.md" in text and "Always read the HUD" in text
+    assert "this game's workflows/goal.md" in text and "Always read the HUD" not in text
     verify = workflows.text("verify", root)
-    assert "Autopilot's default for a verify" in verify and "Always read the HUD" in verify
+    assert "Autopilot's default for a verify" in verify and "Always read the HUD" not in verify
+    told = workflows.instructions(root)  # (all.md: its own part of every kind's briefing, "How to play this game")
+    assert told.startswith("## How to play this game") and "Always read the HUD" in told
     assert [os.path.basename(p) for p in workflows.files("goal", root)] == ["goal.md", "all.md"]
 
 

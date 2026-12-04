@@ -1827,6 +1827,7 @@ function Dock:toggleSettings()
 	self:closePopup()
 	if self.settingsOpen then
 		self.editor:askAccount()
+		self.editor:readInstructions() -- (the box shows the file as it is now)
 	end
 	self:render()
 end
@@ -1989,6 +1990,7 @@ function Dock:snapshot(steps: number?): any
 	local ed = self.editor
 	local s: any = { ed = Dock.editorState(ed), account = ed.account, shown = if self.shown then self.shown.id else nil,
 		composing = self.composing, tab = self.tab, runPickedHere = self.runPickedHere }
+	s.ed.instructions = ed.instructions -- (whole, whatever the batches sent)
 	local r = self.active
 	if r ~= nil then
 		local a = r:saved()
@@ -2007,12 +2009,17 @@ function Dock:snapshot(steps: number?): any
 	return s
 end
 
--- What the mirror's editor needs of the editor's state (sent with each batch of events).
+-- What the mirror's editor needs of the editor's state (sent with each batch of events). The Instructions for Autopilot
+-- (up to 8,000 characters) only when they changed since the last time (ed.instructionsSent; the snapshot always has
+-- them): the editor makes a new table for each answer.
 function Dock.editorState(ed: any): any
 	local l = ed.link
+	local told = if ed.instructions ~= ed.instructionsSent then ed.instructions else nil
+	ed.instructionsSent = ed.instructions
 	return { connected = ed:connected(), url = l.url, problem = l.problem, want = l.want, refused = l.refused == true,
 		runActive = ed.runActive, starting = ed.starting, playing = ed.playing, brainAccount = ed.brainAccount,
 		brainSetup = ed.brainSetup, brainSteers = ed.brainSteers, brainSteerModes = ed.brainSteerModes, memory = ed.memory,
+		instructions = told, brainInstructions = ed.brainInstructions,
 		detectors = ed.detectors, brainDetectors = ed.brainDetectors }
 end
 

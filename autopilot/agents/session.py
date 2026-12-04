@@ -2217,6 +2217,9 @@ def briefing(session, opening=None, short=False, room=None):
         flow = workflows.text(kind_by_words(session.prompt), root)
         if flow:
             add("workflow", flow)
+        told = workflows.instructions(root)  # (the user's own: workflows/all.md, the Settings' Instructions box)
+        if told:
+            add("how to play", told)
     except Exception as e:  # noqa: BLE001 - a run never fails for its playbook
         session.note(f"workflow: {e}")
     if opening:  # (last: the live game's state is the part a long briefing is cut at, and it is kept whole in a file)

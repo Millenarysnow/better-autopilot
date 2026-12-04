@@ -389,8 +389,18 @@ void UPlaytestSubsystem::Disconnect()
 	Status(TEXT("Disconnected"));
 }
 
+void UPlaytestSubsystem::ForgetInstructionAnswers()
+{
+	InstructionsAwaited.Reset();
+	if (bInstructionsDraft)
+	{
+		bInstructionsDirty = true;
+	}
+}
+
 void UPlaytestSubsystem::ForgetMemoryState()
 {
+	ForgetInstructionAnswers();  // (every way a connection ends comes here: its answers won't come)
 	bMemoryKnown = false;
 	MemoryRuns = 0;
 	bMemoryNotes = false;
@@ -753,6 +763,57 @@ void UPlaytestSubsystem::SetDetectorsEnabled(bool bOn)
 	bDetectorsEnabled = bOn;  // (shown at once: the memory_state it answers with confirms it, or puts it back)
 }
 
+void UPlaytestSubsystem::SetInstructions(const FString& Text)
+{
+	if (!bInstructionsDirty)
+	{
+		return;  // (not changed since the last read or answer: nothing to save)
+	}
+	if (!bConnected)
+	{
+		Status(TEXT("Not connected: connect first to save the Instructions for Autopilot"));
+		return;
+	}
+	if (!CanSetInstructions())
+	{
+		Status(InstructionsOlderWhy());
+		return;
+	}
+	bInstructionsDirty = false;
+	if (Text.Equals(Instructions, ESearchCase::CaseSensitive))
+	{
+		bInstructionsDraft = false;
+		InstructionsDraft.Empty();
+		return;
+	}
+	TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
+	Message->SetStringField(TEXT("type"), TEXT("instructions"));
+	Message->SetStringField(TEXT("text"), Text);
+	Message->SetStringField(TEXT("base"), InstructionsBase);
+	InstructionsAwaited.Add(TOptional<FString>(Text));
+	Send(Message);
+}
+
+void UPlaytestSubsystem::TypedInstructions(const FString& Text)
+{
+	if (!bInstructionsDraft)
+	{
+		InstructionsBase = Instructions;
+	}
+	InstructionsDraft = Text;
+	bInstructionsDraft = true;
+	bInstructionsDirty = true;
+}
+
+void UPlaytestSubsystem::ReadInstructions()
+{
+	if (CanSetInstructions())
+	{
+		InstructionsAwaited.Add(TOptional<FString>());
+		SendType(TEXT("instructions"));
+	}
+}
+
 UWorld* UPlaytestSubsystem::GetGameWorld() const
 {
 	return GetPlayerWorld(1);
@@ -953,6 +1014,7 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		bBrainSteerModes = false;
 		bBrainAccount = false;
 		bBrainDetectors = false;
+		bBrainInstructions = false;
 		const TArray<TSharedPtr<FJsonValue>>* BrainFeatures = nullptr;
 		if (Message->TryGetArrayField(TEXT("features"), BrainFeatures) && BrainFeatures)
 		{
@@ -963,6 +1025,7 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 				bBrainSteerModes |= Name == TEXT("steer_mode");
 				bBrainAccount |= Name == TEXT("account");
 				bBrainDetectors |= Name == TEXT("detectors");
+				bBrainInstructions |= Name == TEXT("instructions");
 			}
 		}
 		Problem.Empty();
@@ -972,6 +1035,8 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		{
 			SendType(TEXT("account"));  // (asked again at every connection: what the tab knows may be stale)
 		}
+		ForgetInstructionAnswers();
+		ReadInstructions();  // (the project's Instructions for Autopilot, for the Settings page's box)
 		Status(TEXT("Connected to the agent service"));
 		OnConnectionChanged.Broadcast(true, BrainRole);
 		if (BrainRole == TEXT("cli"))
@@ -1019,6 +1084,52 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 		// And whether the game's detectors run for it: the Bug detectors switch (an older agent service doesn't say: on)
 		bDetectorsEnabled = true;
 		Message->TryGetBoolField(TEXT("detectors"), bDetectorsEnabled);
+	}
+	else if (Type == TEXT("instructions"))
+	{
+		// The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+		Instructions.Empty();
+		InstructionsPath.Empty();
+		InstructionsMessage.Empty();
+		Message->TryGetStringField(TEXT("text"), Instructions);
+		Message->TryGetStringField(TEXT("path"), InstructionsPath);
+		double Limit = 8000;
+		Message->TryGetNumberField(TEXT("limit"), Limit);
+		InstructionsLimit = FMath::Max(1, (int32)Limit);
+		bool bSaved = false;
+		Message->TryGetBoolField(TEXT("ok"), bSaved);
+		if (!bSaved)
+		{
+			Message->TryGetStringField(TEXT("message"), InstructionsMessage);
+			Status(FString::Printf(TEXT("Instructions for Autopilot not saved: %s"), *InstructionsMessage));
+		}
+		bInstructionsKnown = true;
+		TOptional<FString> SentText;
+		if (InstructionsAwaited.Num() > 0)
+		{
+			SentText = InstructionsAwaited[0];
+			InstructionsAwaited.RemoveAt(0);
+		}
+		if (SentText.IsSet())
+		{
+			// (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it
+			// stays, unsaved, and goes next over the words just saved; refused, it stays in the box with the reason)
+			if (!bSaved)
+			{
+				InstructionsBase = Instructions;
+			}
+			else if (bInstructionsDraft && !InstructionsDraft.Equals(SentText.GetValue(), ESearchCase::CaseSensitive))
+			{
+				InstructionsBase = Instructions;
+				bInstructionsDirty = true;
+			}
+			else
+			{
+				bInstructionsDraft = false;
+				InstructionsDraft.Empty();
+			}
+		}
+		++InstructionsRevision;
 	}
 	else if (Type == TEXT("usage"))
 	{

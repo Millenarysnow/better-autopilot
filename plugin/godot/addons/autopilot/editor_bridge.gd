@@ -37,6 +37,7 @@ signal run_started_elsewhere(run: Dictionary)
 signal run_kind_received(kind: String, tested: bool)
 signal policy_step(frame: Dictionary)  # a "jev" frame: one of the agent's policy steps (only from an agent server on this machine)
 signal memory_changed  # a memory_state came: memory_known / memory_runs / memory_notes / memory_lib / detectors_on changed
+signal instructions_received  # an instructions frame came: instructions changed (the Settings page's box)
 signal memory_cleared(ok: bool, message: String)  # a memory_cleared frame: Reset memory done, or not and why
 signal usage_received(models: Array, final: bool)  # a usage frame: the run's token counts so far, per model
 signal bill_received(frame: Dictionary)  # a bill frame: what Autopilot was billed for the run through Aura that just finished
@@ -74,6 +75,20 @@ var memory_serial := -1  # the connection (connection_serial) the last memory_st
 var detectors_on := true
 ## The welcome's features had "detectors": the agent service takes the Bug detectors switch's `detectors` frame.
 var brain_detectors := false
+## The welcome's features had "instructions": the agent service reads and saves the project's Instructions for Autopilot
+## (its workflows/all.md) through an `instructions` frame.
+var brain_instructions := false
+## The project's Instructions for Autopilot as the agent service last said them (an `instructions` frame: asked for when
+## connected, and the answer to each save): known once read; message: why the last save was refused ("" when it wasn't).
+var instructions := {"known": false, "text": "", "path": "", "limit": 8000, "message": ""}
+## What was typed in the box and not saved yet (null: nothing), the text it was typed over (sent as the save's "base": a
+## file changed since is not replaced), whether it changed since the last save or answer, and the answers awaited on this
+## connection in the order asked (true: a save's, false: a read's; the agent service answers in order). A refused save
+## keeps the draft; a read never replaces it.
+var instructions_draft = null
+var instructions_base := ""
+var instructions_dirty := false
+var instructions_awaited: Array = []
 ## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
 ## Aura); account, its last account frame ({} until one came; kept after the connection closes).
 var brain_account := false
@@ -150,6 +165,7 @@ func disconnect_from_brain() -> void:
 ## The connection closed: its memory_state isn't true any more (the agent service removed from this computer, say).
 ## The next connection's says again.
 func _forget_memory() -> void:
+	_forget_instruction_answers()  # (every way a connection ends comes here: its answers won't come)
 	if not memory_known:
 		return
 	memory_known = false
@@ -316,6 +332,69 @@ func set_detectors(on: bool) -> bool:
 	return true
 
 
+## The Settings page's Instructions for Autopilot box, left: when the user changed its words since the last read or
+## answer, `{"type": "instructions", "text", "base"}` to the agent service, which saves them as the project's
+## workflows/all.md ("" removes it) unless the file changed since the box read it, and answers with an `instructions`
+## frame saying what the file holds now. Whether it was sent (not without a change or a connection, nor to an agent
+## service older than this plugin: instructions_older()).
+func set_instructions(text: String) -> bool:
+	if not instructions_dirty or not can_set_instructions():
+		return false
+	instructions_dirty = false
+	if text == str(instructions["text"]):
+		instructions_draft = null
+		return false
+	if not link.send({"type": "instructions", "text": text, "base": instructions_base}):
+		return false
+	instructions_awaited.append(text)
+	return true
+
+
+## The box's words changed as the user typed: kept as a draft until a save is taken.
+func typed_instructions(text: String) -> void:
+	if instructions_draft == null:
+		instructions_base = str(instructions["text"])
+	instructions_draft = text
+	instructions_dirty = true
+
+
+## Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind it,
+## from Aura's box, a hand edit or the team's sync before a run).
+func read_instructions() -> void:
+	if can_set_instructions() and link.send({"type": "instructions"}):
+		instructions_awaited.append(null)
+
+
+## The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays in the
+## box and is sent again the next time the box is left.
+func _forget_instruction_answers() -> void:
+	instructions_awaited.clear()
+	if instructions_draft != null:
+		instructions_dirty = true
+
+
+## Whether the Instructions for Autopilot box can be saved: connected to an agent service that takes it.
+func can_set_instructions() -> bool:
+	return is_connected_to_brain() and brain_instructions
+
+
+## Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it would
+## ignore the box's frames, so the box can't be edited and the page says to update Autopilot.
+func instructions_older() -> bool:
+	return is_connected_to_brain() and not brain_instructions
+
+
+## What the Settings page's box shows: instructions, with "live" (it can be saved), "older" (instructions_older()),
+## "connected" and "draft" (typed and not saved yet, or null).
+func instructions_view() -> Dictionary:
+	var view := instructions.duplicate()
+	view["live"] = can_set_instructions()
+	view["older"] = instructions_older()
+	view["connected"] = is_connected_to_brain()
+	view["draft"] = instructions_draft
+	return view
+
+
 ## Whether the Bug detectors switch can be flipped: connected to an agent service that takes it (its welcome's features
 ## had "detectors").
 func can_set_detectors() -> bool:
@@ -408,6 +487,7 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			brain_steer_modes = false
 			brain_account = false
 			brain_detectors = false
+			brain_instructions = false
 			_record = null
 			var features = frame.get("features", [])
 			if typeof(features) == TYPE_ARRAY:
@@ -420,6 +500,8 @@ func _on_brain_frame(frame: Dictionary) -> void:
 						brain_account = true
 					elif typeof(feature) == TYPE_STRING and feature == "detectors":
 						brain_detectors = true
+					elif typeof(feature) == TYPE_STRING and feature == "instructions":
+						brain_instructions = true
 			if link.role == "cli":
 				run_active = true
 				run_changed.emit(true)
@@ -427,6 +509,8 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			connection_changed.emit(true)
 			if brain_account:
 				request_account()  # (every connection: what the dock shows of the account may be stale)
+			_forget_instruction_answers()
+			read_instructions()  # (the project's Instructions for Autopilot, for the Settings' box)
 			# AUTOPILOT_PLAYTEST_START (a run as JSON, e.g. {"kind": "verify", "claim": "..."}): start it once connected, as
 			# the dock's buttons would (an editor run without anyone at it: automation, a headless editor)
 			var auto := OS.get_environment("AUTOPILOT_PLAYTEST_START")
@@ -476,6 +560,28 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			memory_known = true
 			memory_serial = connection_serial
 			memory_changed.emit()
+		"instructions":
+			# The project's Instructions for Autopilot as the agent service has them now (read, or saved)
+			var limit = frame.get("limit", 8000)
+			var saved: bool = frame.get("ok", false) == true
+			instructions = {"known": true, "text": str(frame.get("text", "")), "path": str(frame.get("path", "")),
+				"limit": maxi(1, int(limit)) if typeof(limit) in [TYPE_INT, TYPE_FLOAT] else 8000,
+				"message": "" if saved else str(frame.get("message", ""))}
+			# (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it
+			# stays, unsaved, and goes next over the words just saved; refused, it stays in the box. A read's never
+			# touches it)
+			var sent_text = null if instructions_awaited.is_empty() else instructions_awaited.pop_front()
+			if sent_text is String:
+				if not saved:
+					instructions_base = str(instructions["text"])
+				elif instructions_draft != null and instructions_draft != sent_text:
+					instructions_base = str(instructions["text"])
+					instructions_dirty = true
+				else:
+					instructions_draft = null
+			if not saved:
+				status("Instructions for Autopilot not saved: %s" % instructions["message"])
+			instructions_received.emit()
 		"usage":
 			var models = frame.get("models", [])
 			if typeof(models) == TYPE_ARRAY:

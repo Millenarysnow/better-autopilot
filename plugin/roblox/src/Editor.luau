@@ -83,11 +83,23 @@ function Editor.new(plugin: Plugin)
 	self.brainAccount = false
 	self.brainSetup = false
 	self.brainDetectors = false -- ("detectors": the Bug detectors switch's frame is taken: detectorsFixedOn)
+	self.brainInstructions = false -- ("instructions": the Settings' Instructions for Autopilot box: instructionsOlder)
 	self.privacyReady = false
 	self.memory = { known = false, runs = 0, notes = false, lib = false }
 	-- the game's bug detectors for this project (memory_state's "detectors": the Settings' Bug detectors switch), on
 	-- until an agent service says otherwise; kept as last told while not connected
 	self.detectors = true
+	-- the project's Instructions for Autopilot (its workflows/all.md), as the agent service last said them (an
+	-- `instructions` frame): known once read; message: why the last save was refused
+	self.instructions = { known = false, text = "", path = "", limit = 8000, message = nil :: string? }
+	-- what was typed in the box and not saved yet (nil: nothing), the text it was typed over (sent as the save's
+	-- "base": a file changed since is not replaced), whether it changed since the last save or answer, and the answers
+	-- awaited on this connection in the order asked (a save's: the text it sent; false: a read's: the agent service
+	-- answers in order)
+	self.instructionsDraft = nil :: string?
+	self.instructionsBase = ""
+	self.instructionsDirty = false
+	self.instructionsAwaited = {} :: { string | false }
 	self.account = {}
 	self.sides = {} -- side -> {ready = bool, seen = os.clock()}
 	self.playing = false -- a play session runs (its client is attached)
@@ -160,6 +172,7 @@ function Editor:disconnect()
 	self.runActive = false
 	self:_endPipe()
 	self:status("Disconnected")
+	self:_forgetInstructionAnswers()
 	self:_fire("connection", false)
 	self:_fire("run", false)
 end
@@ -234,6 +247,7 @@ function Editor:_onClosed(was: boolean)
 	self:_endPipe()
 	self.memory.known = false
 	self:_fire("memory")
+	self:_forgetInstructionAnswers()
 	if was then
 		self:_fire("connection", false)
 	end
@@ -368,6 +382,63 @@ function Editor:detectorsFixedOn(): boolean
 	return self:connected() and not self.brainDetectors
 end
 
+-- The Settings' Instructions for Autopilot box, read again each time the Settings page opens (the file may have
+-- changed behind it: Aura's box, a hand edit, the team's sync before a run).
+function Editor:readInstructions()
+	if self:connected() and self.brainInstructions then
+		table.insert(self.instructionsAwaited, false)
+		self.link:send({ type = "instructions" })
+	end
+end
+
+-- The connection ended or a new one began: no answer of the old one will come. What was typed and not saved stays in
+-- the box and is sent again the next time the box is left (a read never replaces it).
+function Editor:_forgetInstructionAnswers()
+	self.instructionsAwaited = {}
+	if self.instructionsDraft ~= nil then
+		self.instructionsDirty = true
+	end
+end
+
+-- The box's words changed as the user typed: kept as a draft until a save is taken (a refused one keeps them in the box).
+function Editor:typedInstructions(text: string)
+	if self.instructionsDraft == nil then
+		self.instructionsBase = self.instructions.text
+	end
+	self.instructionsDraft = text
+	self.instructionsDirty = true
+end
+
+-- The Settings' Instructions for Autopilot box, left: when the user changed its words since the last read or answer,
+-- the agent service saves them as the project's workflows/all.md ("" removes it), unless the file changed since the
+-- box read it ("base"), and answers with an `instructions` frame saying what the file holds now. Not with an agent
+-- service older than this plugin (instructionsOlder: the Settings page says to update Autopilot).
+function Editor:setInstructions(text: string): boolean
+	if not self.instructionsDirty then
+		return false
+	end
+	if not self:connected() then
+		self:status("Not connected: connect first to save the Instructions for Autopilot")
+		return false
+	end
+	if self:instructionsOlder() then
+		return false
+	end
+	self.instructionsDirty = false
+	if text == self.instructions.text then
+		self.instructionsDraft = nil
+		return false
+	end
+	table.insert(self.instructionsAwaited, text)
+	return self.link:send({ type = "instructions", text = text, base = self.instructionsBase })
+end
+
+-- Connected to an agent service older than this plugin, whose welcome's features don't have "instructions": it would
+-- ignore the box's frames, so the box can't be edited and the page says to update Autopilot.
+function Editor:instructionsOlder(): boolean
+	return self:connected() and not self.brainInstructions
+end
+
 -- A dock setting the hello carries changed (Show Policy Log's `inspect`, Research agent's `research`): the hello again,
 -- as on a privacy change, without interrupting a run (`inspect` applies at once, `research` from the next run).
 function Editor:helloChanged()
@@ -387,6 +458,7 @@ function Editor:_onBrainFrame(frame: any)
 		self.connection += 1
 		self.brainSteers, self.brainAccount, self.brainSetup = false, false, false
 		self.brainSteerModes, self.brainDetectors = false, false
+		self.brainInstructions = false
 		for _, f in ipairs(frame.features or {}) do
 			if f == "steer" then
 				self.brainSteers = true
@@ -398,8 +470,12 @@ function Editor:_onBrainFrame(frame: any)
 				self.brainSetup = true
 			elseif f == "detectors" then
 				self.brainDetectors = true
+			elseif f == "instructions" then
+				self.brainInstructions = true
 			end
 		end
+		self:_forgetInstructionAnswers()
+		self:readInstructions() -- (read them: the Settings' box shows them)
 		if self.link.role == "cli" then
 			self.runActive = true
 			self:_fire("run", true)
@@ -446,6 +522,27 @@ function Editor:_onBrainFrame(frame: any)
 		self.memory = { known = true, runs = tonumber(frame.runs) or 0, notes = frame.notes == true, lib = frame.lib == true }
 		self.detectors = frame.detectors ~= false -- (an older agent service says nothing: on)
 		self:_fire("memory")
+	elseif kind == "instructions" then
+		self.instructions = { known = true, text = tostring(frame.text or ""), path = tostring(frame.path or ""),
+			limit = tonumber(frame.limit) or 8000, message = if frame.ok == false then tostring(frame.message or "")
+				else nil }
+		-- (the answer to a save: taken, the draft goes, unless it was typed on while the answer was out: then it stays,
+		-- unsaved, and goes next over the words just saved; refused, it stays in the box. A read's never touches it)
+		local sentText = table.remove(self.instructionsAwaited, 1)
+		if type(sentText) == "string" then
+			if frame.ok == false then
+				self.instructionsBase = self.instructions.text
+			elseif self.instructionsDraft ~= nil and self.instructionsDraft ~= sentText then
+				self.instructionsBase = self.instructions.text
+				self.instructionsDirty = true
+			else
+				self.instructionsDraft = nil
+			end
+		end
+		if frame.ok == false then
+			self:status("Instructions for Autopilot not saved: " .. tostring(frame.message or ""))
+		end
+		self:_fire("memory") -- (the dock builds its pages again: the Settings' box shows them)
 	elseif kind == "memory_cleared" then
 		if frame.ok == true then
 			self.memory = { known = true, runs = 0, notes = false, lib = false }
@@ -483,6 +580,7 @@ function Editor:_onBrainFrame(frame: any)
 		self.link.problem = tostring(frame.message or "")
 		self.link.refused = true
 		self:status(self.link.problem)
+		self:_forgetInstructionAnswers()
 		self:_fire("connection", false)
 	end
 end
