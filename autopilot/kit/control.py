@@ -456,6 +456,7 @@ SHORT_OF_FLOOR = 70.0  # cm under the goal's floor a way up's top may end and st
 WAY_PAST_FLOOR = 100.0  # cm over the goal's floor a way up may go on and still be climbed to its top
 MAX_FLIGHTS = 4  # ways up climbed one after another toward one goal (flights with a landing between)
 MIN_FLIGHT_GAIN = 50.0  # cm a flight must lift the player for the next one to be looked for
+PAST_TOP = 100.0  # cm past a way's top the walk up it goes on toward (the plugin finds level floor there)
 
 
 def _goal_floor(game, target, goal_z):
@@ -594,6 +595,11 @@ def _climb(game, target, floor, left, kw, look_around):
         r = yield from _walk_on(game, top, 80.0, left(), **up)
         if not r:
             return False
+        # (that walk lets go early and stops on the last steps, beside a wall the top's floor stands on: on a little,
+        # onto the top, at most a couple of seconds and whatever comes of it)
+        on = (top - foot).flat.unit
+        if on.length2d > 0.5:
+            yield from _walk_on(game, top + on * PAST_TOP, 20.0, min(left(), 2.0), **kw)
         if top.z >= floor - SHORT_OF_FLOOR:  # (up at the goal's floor)
             return True
         try:
