@@ -8,7 +8,8 @@ everything short of it is where the body's middle can be. A cell is:
 - hit (blocked): a sweep stopped in it (a wall, a floor too steep, a drop too deep), unless a sweep went through its
   middle since;
 - solid (blocked): behind a hit (an obstacle is a body wide at least, to the body's middle), or between two hits near
-  each other on one flat face (two neighbouring ways that met the same plane), unless a sweep ever went through it;
+  each other on one flat face (two neighbouring ways that met the same plane), unless a sweep went through it (after
+  the last that stopped in it, if one did);
 - guessed: between two hits farther apart on one face (the face likely goes on between them, but an opening the
   sweeps missed from afar may be there: a door in a long wall), unless a sweep ever went through it. A way may cross
   a guess, at a cost (GUESS_COST): it is tried when going round is much longer, and felt out on the way;
@@ -77,9 +78,14 @@ class NavMap:
         p = self.passes.get(key)
         if h is None:
             return p is None and key in self.solid
+        if key in self.solid:
+            # (found solid too, the inside of something, not only its edge: open once a sweep went through its middle
+            # after the last one that stopped in it, the thing gone (a door opened); one through it no later than that
+            # (in the same look, or before) only grazed it)
+            return p is None or p <= h
         # (a sweep through the cell's middle shows the middle open, whatever stopped a sweep at its edge; a hit a while
         # after it is something come in the way: a door closed)
-        return p is None or h > p + HIT_OUTLIVES or key in self.solid
+        return p is None or h > p + HIT_OUTLIVES
 
     def guessed_key(self, key):
         return key in self.guesses and key not in self.passes
