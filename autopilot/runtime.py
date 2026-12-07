@@ -186,6 +186,7 @@ class Running:
 
 STILL_GAP = 2.0  # seconds between two stills of findings, at least
 FROZEN_CM = 100.0  # play on through stalls: a player who moved less than this and sent no input is frozen
+PROGRESS_CM = 40.0  # an option that worked without an effect or a change in the facts is progress if it moved this far
 
 
 class Runtime:
@@ -237,9 +238,9 @@ class Runtime:
         self.plan, self.plan_done, self.plan_step, self.step_since = [], {}, None, None
         self.plan_seen = False  # (the first observation has placed the plan)
         self.done_failed, self.mismatched = set(), set()  # steps whose done() raised / whose options weren't legal
-        # The stall watch: game time of the last progress (a step achieved, an option that worked; the first
-        # observation to begin with), where the player stood then, what each option did since, and the stall the
-        # episode ended on
+        # The stall watch: game time of the last progress (a step achieved, an option that worked and changed
+        # something; the first observation to begin with), where the player stood then, what each option did since,
+        # and the stall the episode ended on
         self.progress_t, self.stall_at, self.stall_tried, self.stalled = None, None, defaultdict(Counter), None
         self.t_start = None
         self.pool = futures.ThreadPoolExecutor(max_workers=MAX_IN_FLIGHT + 1, thread_name_prefix="jev")
@@ -447,7 +448,11 @@ class Runtime:
         how = "worked" if worked else ("failed" if worked is False else "unknown")
         self.stats[option.name][how] += 1
         self.stall_tried[option.name][how] += 1
-        if worked:
+        if worked and not self.changed(before, after, effect):
+            # It "worked" but changed nothing (a rest, a wait, any option offered while the step's own isn't legal):
+            # not progress, or an option that always works would keep the stall watch from ever ending the episode
+            self.stall_tried[option.name]["changed nothing"] += 1
+        elif worked:
             self.progressed(after)
         elif worked is False and self.watcher is not None and t_end - t0 >= 0.5:
             self.watcher.event("fail", t=t_end, option=option.name, why=str(why)[:120])
@@ -615,9 +620,24 @@ class Runtime:
             self.inputs += 1
         return self.trace(*kind, **fields)
 
+    def changed(self, before, after, effect):
+        """Whether an option that worked is progress for the stall watch: its effect said it worked (the harness's own
+        check of what should change), the player moved PROGRESS_CM or more, or the facts Jev is told differ between
+        the observations before and after it. A facts() that raises can't tell: that counts as progress."""
+        if effect is not None:
+            return True
+        at, now = pose_at(before), pose_at(after)
+        if at is not None and now is not None and now.dist(at) >= PROGRESS_CM:
+            return True
+        try:
+            return jsonable(self.h.facts(before)) != jsonable(self.h.facts(after))
+        except Exception as e:
+            self.error("facts", e)
+            return True
+
     def progressed(self, obs):
-        """Progress (a step achieved, an option that worked): the stall watch starts over from now and from where
-        the player stands."""
+        """Progress (a step achieved, an option that worked and changed something, see changed): the stall watch
+        starts over from now and from where the player stands."""
         self.progress_t = self.game.t
         self.stall_at = pose_at(obs)
         self.stall_tried = defaultdict(Counter)
@@ -817,8 +837,8 @@ class Runtime:
                 step_long = (self.current_step() is not None and getattr(h, "step_seconds", 0) > 0
                              and self.step_since is not None and g.t - self.step_since >= h.step_seconds)
                 if (h.stall_seconds > 0 and g.t - self.progress_t >= h.stall_seconds) or step_long:
-                    # Nothing advanced the plan and no option worked for stall_seconds of play, or one step has
-                    # taken step_seconds though options kept working (a loop that gathers what is lost again, counts
+                    # Nothing advanced the plan and no option changed anything for stall_seconds of play, or one step
+                    # has taken step_seconds though options kept working (a loop that gathers what is lost again, counts
                     # the wrong thing): the episode ends here, with what was tried, so the agent revises the plan's
                     # continuation (status stays as the harness says: the goal isn't failed, it isn't reached either)
                     self.stalled = self.stall_info(obs)
@@ -1303,7 +1323,7 @@ def summarize(trace_path, error_log=False):
                "they achieve doesn't get the step done (what they gather is lost again, the wrong thing is counted, "
                "or the step's done() reads the wrong state)"
                if stalled.get("kind") == "step" else
-               f"nothing advanced the plan and no option worked (tried: {tried})")
+               f"nothing advanced the plan and no option that worked changed anything (tried: {tried})")
         out.append(f"STALLED{at} for {stalled.get('seconds')} s (from t={since:.1f}s): {why}; {moved}. "
                    + ("THE PLAYER DIDN'T ANSWER ITS INPUTS MEANWHILE: first find out whether it is dead (its health, "
                       "the screen's texts) or a menu holds the controls; a dead player can't be continued (make "

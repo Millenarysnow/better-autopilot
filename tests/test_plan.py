@@ -190,6 +190,71 @@ def test_an_option_that_works_is_progress_without_a_plan(game, tmp_path):
     assert res["reason"] == "stalled" and res["progress"]["stalled"]["step"] is None
 
 
+class RestHarness(LeverHarness):
+    """The lever step names an option that is never legal (find_lever), so every legal one is offered: here only a
+    rest, which always "works" and changes nothing (no effect, the player stays put, the facts stay the same)."""
+
+    stall_seconds = 1.0
+    plan = [Step("lever", "Pull the lever", lambda o: o["pulls"] >= 1, options=["find_lever"])]
+
+    def rest(self, game, obs):
+        for _ in range(3):
+            yield
+        return Result(True, "rested")
+
+    def options(self, obs):
+        return [Option("rest", "Stand still a moment", self.rest)]
+
+
+def test_an_option_that_works_but_changes_nothing_isnt_progress(game, tmp_path):
+    """A rest that always works kept the stall watch from ever ending the episode: it ran to the time limit."""
+    path = str(tmp_path / "t.jsonl")
+    res = runtime.Runtime(game, RestHarness(), path, client=None, max_seconds=6).run()
+    assert res["reason"] == "stalled", res
+    stalled = res["progress"]["stalled"]
+    assert stalled["step"] == "lever" and 1.0 <= stalled["seconds"] < 3.0
+    tried = stalled["tried"]["rest"]
+    assert tried["worked"] >= 2 and tried["changed nothing"] == tried["worked"]
+    text = runtime.summarize(path)
+    assert "no option that worked changed anything" in text and "rest started" in text and "changed nothing" in text
+
+
+def test_an_option_that_works_and_changes_something_is_progress(game, tmp_path):
+    """Without an effect, an option that worked is progress when the facts changed or the player moved."""
+
+    class Counting(RestHarness):
+        def setup(self, game):
+            super().setup(game)
+            self.counted = 0
+
+        def observe(self, game):
+            return {**super().observe(game), "counted": self.counted}
+
+        def count(self, game, obs):
+            for _ in range(3):
+                yield
+            self.counted += 1
+            return Result(True, "counted")
+
+        def options(self, obs):
+            return [Option("count", "Count one more", self.count)]
+
+    class Walking(RestHarness):
+        def walk(self, game, obs):
+            game.hold("W")
+            for _ in range(6):  # (at 30 Hz and 400/s: about 80 a walk)
+                yield
+            game.release("W")
+            return Result(True, "walked")
+
+        def options(self, obs):
+            return [Option("walk", "Walk ahead a little", self.walk)]
+
+    for harness in (Counting(), Walking()):
+        res = runtime.Runtime(game, harness, str(tmp_path / "t.jsonl"), client=None, max_seconds=3).run()
+        assert res["reason"] == "time limit" and res["progress"]["stalled"] is None, (type(harness).__name__, res)
+
+
 def test_the_next_episode_continues_from_the_progress(game, tmp_path):
     first = runtime.Runtime(game, StuckHarness(), str(tmp_path / "t1.jsonl"), client=None, max_seconds=10).run()
     progress = dict(first["progress"], episode=1, done=["lever"])  # (as if the lever had been pulled)
