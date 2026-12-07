@@ -631,6 +631,15 @@ class Game:
         if players is not None and int(players) != 1:
             self._need_players(f"restart(players={int(players)})")
         self.release_all()
+        # The walking maps (kit.nav.nav_of) go: the level starts over with its doors and moving things back where they
+        # began, so what the walks felt (a door closed, a crate pushed into the way, a pass through a gap shut now) may
+        # be wrong, and a map can't tell what can't move from what can. The next walk feels the level out again.
+        # Every player's: a Body holds player 1's maps or its own. (Before the request: a restart that fails part way
+        # may have started the level over all the same)
+        for game in (self._primary, *self._bodies.values()):
+            maps = game.__dict__.get("_navmaps")
+            if maps:
+                maps.clear()
         args = {"action": "restart"}
         if self.restart_in_place:
             args["in_place"] = True

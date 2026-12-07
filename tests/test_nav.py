@@ -100,10 +100,63 @@ def test_walk_to_remembers_the_level_for_the_next_walk():
     world = navsim.World(**kw)
     game = world.game()
     first, t1 = world.run(walk_to(game, target, within=within, timeout=40), limit=45)
-    world.pos, world.yaw = Vec(0, 0, Z), 0.0  # (back to the start, as after a level restart)
+    world.pos, world.yaw = Vec(0, 0, Z), 0.0  # (back to the start, the level not started over)
     second, t2 = world.run(walk_to(game, target, within=within, timeout=40), limit=45)
     assert first.ok and second.ok
     assert t2 < t1
+
+
+def restarts_like_a_level(world, reset):
+    """The simulated level starts over on a session request (game.restart()): reset() puts it back as it began, and the
+    player at the start."""
+    real = world.request
+
+    def request(op, args=None, timeout=None):
+        if op == "session":
+            reset()
+            world.pos, world.yaw = Vec(0, 0, Z), 0.0
+        return real(op, args, timeout)
+
+    world.request = request
+
+
+def test_a_restart_forgets_the_map_as_the_level_is_back_as_it_began():
+    # A crate pushed into a corridor (game.set) shuts the short way: the walk goes round by a far gap. The restart puts
+    # the crate back where it began, out of the corridor. Kept, the map still had the corridor shut where the sonar
+    # can't see from the start, and the next walk went the long way round again (5800 cm, 20 plans, not 3400)
+    walls = [(500, -3000, 560, -150), (500, 150, 560, 2000), (500, 2300, 560, 3000),  # a wall with gaps at y 0, 2150
+             (560, 150, 3000, 200), (560, -200, 3000, -150)]  # the corridor on from the first gap
+    crate = (2500.0, -150.0, 2560.0, 150.0)
+    world = navsim.World(walls=walls + [crate])
+    game = world.game()
+    target = Vec(3500, 0, Z)
+    first, _ = world.run(walk_to(game, target, within=100, timeout=80), limit=85)
+    assert first.ok and nav_of(game).hits
+    restarts_like_a_level(world, lambda: world.walls.remove(crate))
+    assert game.restart()
+    nav = nav_of(game)
+    assert not (nav.hits or nav.solid or nav.guesses or nav.passes or nav.lingered), "the map before the restart"
+    world.travelled = 0.0
+    second, _ = world.run(walk_to(game, target, within=100, timeout=60), limit=65)
+    assert second.ok and second.data["replans"] == 0, second
+    assert world.travelled < target.x, round(world.travelled)  # (straight down the corridor)
+
+
+def test_a_restart_forgets_every_players_map():
+    # Player 2 made before player 1 walked holds its own maps; made after, it shares player 1's
+    world = navsim.World(walls=[(500, -300, 560, 300)])
+    world.hello = {"project": "sim", "features": ["players"]}
+    game = world.game()
+    early = game.player(2)
+    for g in (game, early):
+        world.run(walk_to(g, Vec(1000, 0, Z), within=100, timeout=20), limit=25)
+        world.pos, world.yaw = Vec(0, 0, Z), 0.0
+    late = game.player(3)
+    assert nav_of(early) is not nav_of(game) and nav_of(late) is nav_of(game)
+    assert nav_of(game).hits and nav_of(early).hits
+    restarts_like_a_level(world, lambda: None)
+    assert game.restart()
+    assert not (nav_of(game).hits or nav_of(early).hits or nav_of(late).hits)
 
 
 def test_walk_to_through_random_clutter():
