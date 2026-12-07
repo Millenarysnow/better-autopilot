@@ -104,8 +104,8 @@ Each does one tick of control per step and returns a `Result` (truthy when it wo
   and walks the shortest way the map leaves open, planned again when what it feels blocks it (round rocks and walls,
   out of dead ends, through doorways). Jumps when stuck on something it can't feel; won't walk off a drop deeper than
   `max_drop` (300). No waypoints needed. A goal higher than a step up (a platform, an upper floor) it reaches by a way
-  up it sees (a ramp, stairs: the view's `ways_up`, which every engine's plugin tells; not a 2D game), else it looks round for one:
-  don't write routes of the level's ramps for it. `climb=False`: no ways up. It lets go of forward early by how far
+  up it sees (a ramp, stairs: the view's `ways_up`, which every engine's plugin tells; not a 2D game), flight after
+  flight by a landing, else it looks round for one: don't write routes of the level's ramps for it. `climb=False`: no ways up. It lets go of forward early by how far
   the body slides (measured in this game) and returns stopped, about `within` from the target. Fails with "stuck" or
   "walk timed out" (`.data`: distance left, the `way` it last planned) when it finds no way: the target likely needs
   a jump (jump_to) or isn't reachable. Fails within about 2 s with "the view doesn't turn" when the mouse has no

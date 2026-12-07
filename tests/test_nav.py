@@ -282,3 +282,83 @@ def test_walled_in_check_never_changes_the_way(monkeypatch):
     # (every kind of case was made, and the check had walled-in goals to decide, not only open ones)
     assert min(made.values()) >= 10, made
     assert sum(walled) >= 30, sum(walled)
+
+
+# -- a goal on a higher floor (navsim's blocks and ramps: the view's ways_up, the trace op) ------------------------
+
+def climb_to(world, goal, within=120, timeout=40):
+    res, seconds = world.run(walk_to(world.game(), goal, within=within, timeout=timeout), limit=timeout + 5)
+    return res, seconds
+
+
+def test_walk_to_climbs_one_ramp_all_the_way_up_as_before():
+    # (a platform 300 up, its ramp in view, off to the side of the straight way)
+    world = navsim.World(blocks=[(1200, -800, 2400, 800, 300)], ramps=[(600, 300, 1200, 600, "x", 0, 300)])
+    res, _ = climb_to(world, Vec(1800, 0, 300 + Z))
+    assert res is not None and res.ok, res
+    assert world.feet == 300
+    assert world.travelled < 2600, round(world.travelled)
+
+
+def test_walk_to_climbs_two_flights_by_their_landing():
+    # Stairs that turn back on themselves up to a platform 400 up: a flight up 200 to a landing, away from the
+    # platform, and the next back up beside it to the top. From the ground the view tells only the first (the second
+    # starts on the landing). The goal on the platform, straight ahead of the start.
+    world = navsim.World(start=(200, 0), blocks=[(1500, -3000, 3000, 3000, 400),  # the platform
+                                                 (400, 600, 700, 1200, 200),  # the landing
+                                                 (1300, 900, 1500, 1200, 400)],  # the top, beside the platform
+                         ramps=[(700, 600, 1300, 900, "x", 200, 0), (700, 900, 1300, 1200, "x", 200, 400)])
+    res, seconds = climb_to(world, Vec(2200, 0, 400 + Z))
+    assert res is not None and res.ok, res
+    assert world.feet == 400
+    # (to the first flight's foot ~1300, up both and across the landing ~1500, on to the goal ~1300)
+    assert world.travelled < 5000, round(world.travelled)
+    assert seconds < 15, seconds
+
+
+def test_walk_to_takes_the_next_flight_wherever_its_top_lies():
+    # Stairs up the front of a platform 400 up, turning aside at a landing 200 up: from the landing the second
+    # flight's top is farther from the goal than the landing is, the way on all the same.
+    world = navsim.World(start=(200, 0), blocks=[(1500, -1500, 3000, 1500, 400),  # the platform
+                                                 (1200, 0, 1500, 400, 200),  # the landing
+                                                 (1200, 1000, 1500, 1300, 400)],  # the top, beside the platform
+                         ramps=[(1200, -600, 1500, 0, "y", 0, 200), (1200, 400, 1500, 1000, "y", 200, 400)])
+    res, seconds = climb_to(world, Vec(2200, 0, 400 + Z))
+    assert res is not None and res.ok, res
+    assert world.feet == 400
+    assert world.travelled < 5000, round(world.travelled)
+
+
+def test_walk_to_a_goal_on_a_table_on_a_platform():
+    # A pickup lying on a table (100 high) on a platform 300 up: the line down from it meets the table's top, so the
+    # ramp up to the platform ends 100 short of that; up it all the same, then to the table.
+    world = navsim.World(trace=True,
+                         blocks=[(1200, -800, 2400, 800, 300), (1730, -70, 1870, 70, 400)],
+                         ramps=[(600, 300, 1200, 600, "x", 0, 300)])
+    res, _ = climb_to(world, Vec(1800, 0, 430), within=150)
+    assert res is not None and res.ok, res
+    assert world.feet == 300
+    assert world.travelled < 2800, round(world.travelled)
+
+
+def test_walk_to_leaves_a_ramp_that_goes_on_above_the_goals_floor():
+    # A long ramp up to a deck 600 up passes a platform 300 up beside it (level with it about halfway): the goal on
+    # the platform. Off the ramp where it is level with the platform, not up to the deck and down off its side.
+    world = navsim.World(trace=True, blocks=[(700, 150, 1500, 750, 300), (1600, -150, 2200, 150, 600)],
+                         ramps=[(400, -150, 1600, 150, "x", 0, 600)])
+    res, _ = climb_to(world, Vec(1100, 450, 300 + Z))
+    assert res is not None and res.ok, res
+    assert world.feet == 300
+    assert world.highest < 300 + 100, world.highest
+
+
+def test_goal_floor_by_a_line_down():
+    from autopilot.kit.control import _goal_floor
+
+    world = navsim.World(trace=True, blocks=[(0, 0, 100, 100, 250)])
+    game = world.game()
+    assert _goal_floor(game, Vec(50, 50, 400), 400) == 250  # (the top under it)
+    assert _goal_floor(game, Vec(500, 50, 150), 150) == 0  # (the ground)
+    assert _goal_floor(game, Vec(500, 50, 900), 900) == 860  # (nothing within reach under it: over a drop)
+    assert _goal_floor(game, Vec(50, 50, 200), 200) == 160  # (inside a block: the hit doesn't count)
+    assert _goal_floor(navsim.World().game(), Vec(50, 50, 400), 400) == 360  # (no trace in the plugin)

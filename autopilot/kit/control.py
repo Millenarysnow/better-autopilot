@@ -450,39 +450,80 @@ def _ways_up_seen(game):
     return out
 
 
-def find_way_up(game, goal, floor, look_around=True):
-    """A way up (a ramp, stairs) the player sees whose top reaches `floor` (the height of the floor the goal stands
-    on), the one that makes the walk to `goal` shortest: (foot, top), or None. With none in view it looks round, a
-    quarter turn at a time. None at once when the plugin can't tell ways up."""
+FLOOR_UNDER_GOAL = 40.0  # cm under a goal's location its floor is taken to be when no line down finds it
+FLOOR_TRACE_DEPTH = 300.0  # cm under a goal a line down looks for its floor (deeper: it hangs over a drop)
+SHORT_OF_FLOOR = 70.0  # cm under the goal's floor a way up's top may end and still count as going all the way
+WAY_PAST_FLOOR = 100.0  # cm over the goal's floor a way up may go on and still be climbed to its top
+MAX_FLIGHTS = 4  # ways up climbed one after another toward one goal (flights with a landing between)
+MIN_FLIGHT_GAIN = 50.0  # cm a flight must lift the player for the next one to be looked for
+
+
+def _goal_floor(game, target, goal_z):
+    """The height of the floor a goal stands on: what a line down from it meets first (the floor, the table or shelf
+    it lies on) within FLOOR_TRACE_DEPTH, where the plugin traces; else FLOOR_UNDER_GOAL under it (a prop's middle)."""
+    guess = goal_z - FLOOR_UNDER_GOAL
+    if "trace" not in game.features:
+        return guess
+    try:
+        g = game.loc(target) if isinstance(target, str) else point_of(game, target)
+        start = Vec(g.x, g.y, goal_z)
+        hit = game.trace(start, start - Vec(0.0, 0.0, FLOOR_TRACE_DEPTH))
+    except (GameError, TypeError, ValueError):
+        return guess
+    # (none: over a drop; inside: the line began in something, maybe the goal itself; the goal's own body)
+    if not hit or hit.get("inside") or hit.get("point") is None or (isinstance(target, str)
+                                                                     and hit.get("actor") == target):
+        return guess
+    return hit["point"].z
+
+
+def _way_end(foot, top, floor):
+    """Where a walk up a way (foot, top) toward a goal on `floor` ends: its top, or for one that goes on well above
+    that floor (a ramp past a landing or a floor beside it), the place on it at the floor's height."""
+    if top.z - floor <= WAY_PAST_FLOOR or top.z - foot.z < 1.0:
+        return top
+    return foot + (top - foot) * max(0.0, (floor - foot.z) / (top.z - foot.z))
+
+
+def find_way_up(game, goal, floor, look_around=True, onward=False):
+    """A way up (a ramp, stairs) the player sees toward `goal` on a floor `floor` high, the one that makes the walk
+    there shortest: (foot, end), its end the top (or, on one that goes on well above that floor, where it reaches it:
+    _way_end), or None. A way whose top is short of that floor (a flight up to a landing) counts too, at the cost of
+    a long way round: one that goes all the way wins unless it is much farther. With none in view (or only short
+    ones, when looking round) it looks round, a quarter turn at a time. onward: from a landing on the way up (the
+    ways seen from there start on it), the next flight wherever its top lies (a flight that turns back or aside ends
+    farther from the goal than the landing). None at once when the plugin can't tell ways up."""
     best = None
 
     def consider(ways):
         nonlocal best
         at = game.pose()["at"]
         for foot, top in ways:
-            if top.z < floor - 70:  # (it doesn't get up there)
+            end = _way_end(foot, top, floor)
+            if end.z - foot.z < 1.0:  # (the goal's floor is no higher than its foot: it doesn't help)
                 continue
             # (one that ends short of the floor costs as much as a long way round: a step part way up loses to the
             # ramp that goes all the way)
-            cost = foot.dist2d(at) + top.dist2d(goal) + 10.0 * max(0.0, floor - top.z)
+            cost = foot.dist2d(at) + end.dist2d(goal) + 10.0 * max(0.0, floor - end.z)
             if best is None or cost < best[0]:
-                best = (cost, foot, top)
+                best = (cost, foot, end)
 
     ways = _ways_up_seen(game)
     if ways is None:
         return None
     consider(ways)
     far = game.pose()["at"].dist2d(goal)
-    # A way up whose top is near the goal is the one (another raised place's ramp, in view first, isn't): look round
-    # until one is seen, then take the best of all seen; none that brings it nearer, none at all
-    near = lambda: best is not None and best[2].dist2d(goal) <= max(700.0, 0.75 * far)
+    # A way up whose top is near the goal (and up at its floor) is the one (another raised place's ramp, in view
+    # first, isn't): look round until one is seen, then take the best of all seen; none that brings it nearer, none
+    near = lambda: (best is not None and (onward or best[2].dist2d(goal) <= max(700.0, 0.75 * far))
+                    and best[2].z >= floor - SHORT_OF_FLOOR)
     turns = 0
     while not near() and look_around and turns < 3:
         game.turn(90, 0)
         turns += 1
         yield from wait(game, 0.3)
         consider(_ways_up_seen(game) or [])
-    if best is None or best[2].dist2d(goal) >= far:
+    if best is None or (not onward and best[2].dist2d(goal) >= far):
         return None
     return best[1], best[2]
 
@@ -494,8 +535,9 @@ def walk_to(game, target, within=120.0, timeout=20.0, avoid_drops=True, jump_whe
     sidesteps when stuck; won't walk off a drop deeper than max_drop (a ledge lower than that is stepped off) unless
     avoid_drops=False. run_key: a key held while walking (sprint).
     A goal standing higher than the player steps up (on a platform, an upper floor) is reached by a way up the player
-    sees (a ramp, stairs: find_way_up) whose top is near it: to its foot, up it, then on. With none in view it walks
-    straight, and if that fails, looks round for one and goes that way. climb=False: straight only."""
+    sees (a ramp, stairs: find_way_up) whose top is near it: to its foot, up it, then on; a flight up to a landing
+    short of the goal's floor, then the next from there. With none in view it walks straight, and if that fails, looks
+    round for one and goes that way. climb=False: straight only."""
     clock = Clock(game)
     left = lambda: max(2.0, timeout - clock.elapsed())
     kw = dict(avoid_drops=avoid_drops, jump_when_stuck=jump_when_stuck, run_key=run_key, look_level=look_level,
@@ -503,12 +545,9 @@ def walk_to(game, target, within=120.0, timeout=20.0, avoid_drops=True, jump_whe
     high, floor = False, None
     if climb:
         try:
-            m = movement(game)
-            at = game.pose()["at"]
-            goal_z = _goal_height(game, target)
-            # higher than a step up from where the player stands (with room for a prop's middle), a floor above
-            high = goal_z - at.z > float(m.get("step") or 45.0) + 40.0
-            floor = goal_z - 40.0  # (what a way up's top must reach: about the goal's floor)
+            high = _high(game, target, game.pose()["at"])
+            if high:  # (what a way up's top must reach: the goal's floor)
+                floor = _goal_floor(game, target, _goal_height(game, target))
         except (GameError, TypeError, ValueError):
             high = False
     climbed = False
@@ -522,27 +561,50 @@ def walk_to(game, target, within=120.0, timeout=20.0, avoid_drops=True, jump_whe
     return r
 
 
+def _high(game, target, at):
+    """Whether a goal stands higher than a step up from where the player is (with room for a prop's middle): on a
+    floor above."""
+    return _goal_height(game, target) - at.z > float(movement(game).get("step") or 45.0) + 40.0
+
+
 def _climb(game, target, floor, left, kw, look_around):
-    """Up a way up toward a goal on a higher floor: True when it got to the way's top."""
-    try:
-        goal = point_of(game, target)
-    except GameError:
-        return False
-    if not look_around:  # (facing the goal, as the walk will: the ways up near it come into view)
-        yield from look_at(game, goal, tolerance=10.0, timeout=0.8, level=True)
-    way = yield from find_way_up(game, goal, floor, look_around=look_around)
-    if not way:
-        return False
-    foot, top = way
-    at = game.pose()["at"]
-    # (already on it: on from where it is, not back down to its foot)
-    if not (at.z > foot.z + 30 and at.dist2d(top) < foot.dist2d(top)):
-        r = yield from _walk_on(game, foot, 80.0, left(), **kw)
+    """Up ways up toward a goal on a higher floor: a flight, and while its top was short of the goal's floor (a
+    landing), the next one seen from there (at most MAX_FLIGHTS, each lifting the player MIN_FLIGHT_GAIN at least).
+    True when it got to the top of one that reaches the goal's floor, or from where the goal is no longer higher than
+    a step up."""
+    up = dict(kw, avoid_drops=False)  # (a ramp's side is a drop, though the way up it is straight)
+    for flight in range(MAX_FLIGHTS):
+        try:
+            goal = point_of(game, target)
+        except GameError:
+            return False
+        if not look_around and flight == 0:  # (facing the goal, as the walk will: the ways up near it come into view)
+            yield from look_at(game, goal, tolerance=10.0, timeout=0.8, level=True)
+        # (from a landing the next flight often turns back or aside: looked round for)
+        way = yield from find_way_up(game, goal, floor, look_around=look_around or flight > 0, onward=flight > 0)
+        if not way:
+            return False
+        foot, top = way
+        at = start = game.pose()["at"]
+        # (already on it: on from where it is, not back down to its foot)
+        if not (at.z > foot.z + 30 and at.dist2d(top) < foot.dist2d(top)):
+            r = yield from _walk_on(game, foot, 80.0, left(), **kw)
+            if not r:
+                return False
+        r = yield from _walk_on(game, top, 80.0, left(), **up)
         if not r:
             return False
-    up = dict(kw, avoid_drops=False)  # (a ramp's side is a drop, though the way up it is straight)
-    r = yield from _walk_on(game, top, 80.0, left(), **up)
-    return bool(r)
+        if top.z >= floor - SHORT_OF_FLOOR:  # (up at the goal's floor)
+            return True
+        try:
+            at = game.pose()["at"]
+            if not _high(game, target, at):
+                return True
+        except (GameError, TypeError, ValueError):
+            return False
+        if at.z - start.z < MIN_FLIGHT_GAIN:  # (it didn't get up that way)
+            return False
+    return False
 
 
 def _coast(game):
