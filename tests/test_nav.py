@@ -42,6 +42,47 @@ def test_a_sweep_through_a_cell_opens_it_again():
     assert not nav.blocked(Vec(325, 0, Z), Z)
 
 
+def test_a_sweep_through_a_cell_opens_it_even_where_it_was_found_solid():
+    nav = NavMap()
+    at = Vec(0, 0, Z)
+    wall = {"turn": 0, "by": "wall", "normal": {"X": -1, "Y": 0}}
+    cell = Vec(337, 0, Z)
+    nav.observe(at, 0.0, [dict(wall, clear=300)], t=1.0)  # (solid behind the hit, in the cell)
+    nav.observe(at, 0.0, [dict(wall, clear=325)], t=1.5)  # (a sweep at another angle stopped in it: hit there too)
+    key = nav.key(cell)
+    assert key in nav.hits and key in nav.solid and nav.blocked(cell, Z)
+    nav.observe(at, 0.0, [{"turn": 0, "clear": 1000, "by": "reach"}], t=5.0)  # (a door opened)
+    assert not nav.blocked(cell, Z)
+    assert nav.line_free(at, Vec(900, 0, Z), Z)
+    nav.observe(at, 0.0, [dict(wall, clear=325)], t=8.0)  # (and closed again)
+    assert nav.blocked(cell, Z)
+    # (one look both through its middle and stopped in it, where it was found solid: it grazed the thing's edge, which
+    # is still there)
+    nav = NavMap()
+    nav.observe(at, 0.0, [dict(wall, clear=300)], t=1.0)
+    nav.observe(at, 0.0, [{"turn": 0, "clear": 1000, "by": "reach"}], t=2.0)
+    nav.observe(at, 0.0, [dict(wall, clear=325)], t=2.0)
+    assert nav.blocked(cell, Z)
+
+
+def test_walk_to_goes_through_a_door_it_felt_closed_once_it_opens():
+    # (a door 150 wide in a long wall, the other way round it 1500 off: walking along the closed door feels it from
+    # every side, hits in cells it found solid before; once it opens the next walk goes through it, not round)
+    door = (600, -75, 640, 75)
+    walls = [(600, -3000, 640, -75), (600, 75, 640, 1500), (600, 1700, 640, 3000)]
+    world = navsim.World(walls=walls + [door], start=(450, -500))
+    game = world.game()
+    felt, _ = world.run(walk_to(game, Vec(450, 500, Z), within=60, timeout=20), limit=25)
+    assert felt is not None and felt.ok, felt
+    world.walls = walls
+    world.pos, world.yaw, world.travelled = Vec(0, 0, Z), 0.0, 0.0
+    target = Vec(1200, 0, Z)
+    res, _ = world.run(walk_to(game, target, within=100, timeout=40), limit=45)
+    assert res is not None and res.ok, res
+    best = shortest(navsim.World(walls=walls), Vec(0, 0, Z), target, 100)
+    assert world.travelled < 1.35 * best + 300, (round(world.travelled), round(best))
+
+
 def test_marks_belong_to_their_floor():
     nav = NavMap()
     nav.observe(Vec(0, 0, Z), 0.0, [{"turn": 0, "clear": 300, "by": "wall"}], t=1.0, feet=0.0)
@@ -270,12 +311,13 @@ def ring(gi, gj, r, shape):
 
 def test_walled_in_check_never_changes_the_way(monkeypatch):
     # Random maps of every mark (hits, solid, guesses, passes over them), some with a ring round the goal: closed (by
-    # blocked marks only) or with one open gap (a guess, a hit a sweep went through since, a solid cell swept), square
-    # or diamond, the start outside it, inside it or on it. The plan with the check must be the search's own.
+    # blocked marks only) or with one open gap (a guess, a hit a sweep went through since, a solid cell swept, one hit
+    # too and swept later), square or diamond, the start outside it, inside it or on it. The plan with the check must
+    # be the search's own.
     rnd = random.Random(7)
     cases, made = [], {"diamond": 0, "gap": 0, "inside": 0, "on ring": 0}
     blocked_kinds = ["hit", "solid", "hit, older pass", "hit, solid, pass"]
-    open_kinds = ["guess", "hit, newer pass", "solid, pass"]
+    open_kinds = ["guess", "hit, newer pass", "solid, pass", "hit, solid, later pass"]
     for _ in range(400):
         nav = NavMap()
         k = nav._k(Z)
@@ -314,8 +356,10 @@ def test_walled_in_check_never_changes_the_way(monkeypatch):
                     nav.guesses[key] = 3.0
                 if "older pass" in kind:
                     nav.passes[key] = 0.0  # (blocked: the hit came after it)
+                elif "later pass" in kind:
+                    nav.passes[key] = 4.0  # (open: a sweep went through its middle after the hit, solid or not)
                 elif "pass" in kind:
-                    nav.passes[key] = 3.0  # (open: a sweep went through its middle)
+                    nav.passes[key] = 3.0  # (the same look as the hit: open, but not where it was found solid)
             made["diamond"] += shape == "diamond"
             where = rnd.random()
             if where < 0.25:  # (inside the ring)
