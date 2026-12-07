@@ -14,7 +14,8 @@ everything short of it is where the body's middle can be. A cell is:
   a guess, at a cost (GUESS_COST): it is tried when going round is much longer, and felt out on the way;
 - else open (felt or not).
 Each mark keeps the floor's height it was felt at: a map holds every floor of a level (one storey's walls don't block
-the next). It is kept on the Game per level (nav_of(game)), so later walks there know the layout already.
+the next). It is kept on the Game per level (nav_of(game)), so later walks there know the layout already, until the
+level starts over (game.restart() drops it: doors and moved things are back where they began).
 """
 
 import heapq
@@ -378,7 +379,8 @@ class NavMap:
 
 
 def nav_of(game):
-    """The game's map for the level now (made on first use, kept per level on the Game)."""
+    """The game's map for the level now (made on first use, kept per level on the Game until the level starts over:
+    game.restart() drops every map, since a restart puts doors and moving things back where they began)."""
     maps = getattr(game, "_navmaps", None)
     if maps is None:
         maps = game._navmaps = {}
