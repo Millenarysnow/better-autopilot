@@ -105,11 +105,12 @@ Each does one tick of control per step and returns a `Result` (truthy when it wo
   out of dead ends, through doorways). Jumps when stuck on something it can't feel; won't walk off a drop deeper than
   `max_drop` (300). No waypoints needed. A goal higher than a step up (a platform, an upper floor) it reaches by a way
   up it sees (a ramp, stairs: the view's `ways_up`, which every engine's plugin tells; not a 2D game), flight after
-  flight by a landing, else it looks round for one: don't write routes of the level's ramps for it. `climb=False`: no ways up. It lets go of forward early by how far
-  the body slides (measured in this game) and returns stopped, about `within` from the target. Fails with "stuck" or
-  "walk timed out" (`.data`: distance left, the `way` it last planned) when it finds no way: the target likely needs
-  a jump (jump_to) or isn't reachable. Fails within about 2 s with "the view doesn't turn" when the mouse has no
-  effect (a menu or an interaction holding the mouse): end that first.
+  flight, by way of the landings, else it looks round for one: don't write routes of the level's ramps for it.
+  `climb=False`: no ways up. It lets go of forward early by how far the body slides (measured in this game) and
+  returns stopped, about `within` from the target. Fails with "stuck" or "walk timed out" (`.data`: distance left, the
+  `way` it last planned) when it finds no way: the target likely needs a jump (jump_to) or isn't reachable. Fails
+  within about 2 s with "the view doesn't turn" when the mouse has no effect (a menu or an interaction holding the
+  mouse): end that first.
 - `look_at(game, target, tolerance=None, timeout=1.5)`: turn the view onto a target: by default until the crosshair is
   well inside an actor's box (2.5 degrees for a point), measuring each turn's effect (third-person cameras too). Pass
   a tolerance only to be looser on purpose (a big enemy). Fails fast when the thing is right below the player or past
