@@ -252,9 +252,9 @@ have, so it lines up with their times (the summary's t= counts from the episode'
 A goal that takes steps in order (gather, then make, then use; open, then cross, then reach) is a `plan`: ordered
 `Step`s, each done when the game's own state says so, each naming the options legal in it. The runtime offers Jev the
 current step's options (plus urgent ones), tells it the plan's standing (`plan.done`, `plan.now`, `plan.next`), ends
-an episode that stands still (for `stall_seconds` no step advancing and no option that worked changing anything: its
-`effect` held, the player moved or the facts changed; or one step taking `step_seconds` though options work) as
-STALLED, and on a continuation (run_harness restart=False) hands `resume()` the progress so the steps done stay done.
+an episode that stands still (no step advancing, no option working, for `stall_seconds`; or one step taking
+`step_seconds` though options work) as STALLED, and on a continuation (run_harness restart=False) hands `resume()`
+the progress so the steps done stay done.
 
 ```python
 class RepairHarness(Harness):

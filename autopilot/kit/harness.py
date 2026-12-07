@@ -125,10 +125,9 @@ class Harness:
     # is offered all the time). The class attribute, or set in setup(). The current step is the first not yet done;
     # Jev is offered the options it names and sees `plan` (done, now, next) with every decision
     plan: list = []
-    # Seconds of game time the plan may stand still (no step achieved, no option that worked and changed something:
-    # its effect held, the player moved, or the facts changed) before the runtime ends the episode as stalled,
-    # reporting what was tried and where the player stood. 0: never. Works without a plan too (then only options
-    # working count as progress)
+    # Seconds of game time the plan may stand still (no step achieved, no option that worked) before the runtime
+    # ends the episode as stalled, reporting what was tried and where the player stood. 0: never. Works without a
+    # plan too (then only options working count as progress)
     stall_seconds: float = 45.0
     # Seconds of game time one step of the plan may take, options working or not, before the runtime ends the episode
     # as stalled: options that keep working without the step getting done (what they gather is lost again, the wrong
