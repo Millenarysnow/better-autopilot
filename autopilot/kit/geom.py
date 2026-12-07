@@ -31,6 +31,16 @@ class Vec:
     def ue(self):
         return {"X": self.x, "Y": self.y, "Z": self.z}
 
+    # x, y, z = v and v[0] work as on a tuple (len 3, so a Vec stays truthy, Vec() too)
+    def __iter__(self):
+        return iter((self.x, self.y, self.z))
+
+    def __getitem__(self, i):
+        return (self.x, self.y, self.z)[i]
+
+    def __len__(self):
+        return 3
+
     def __add__(self, o):
         return Vec(self.x + o.x, self.y + o.y, self.z + o.z)
 

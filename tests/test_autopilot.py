@@ -186,6 +186,20 @@ def test_walk_to_reaches_target(game):
     assert time.monotonic() - t0 < 6
 
 
+def test_a_vec_unpacks_and_indexes_like_x_y_z(game):
+    x, y, z = game.loc(game.pawn)  # (as a harness writes it)
+    assert (x, y, z) == (0.0, 0.0, 100.0) and game.pose()["at"][2] == 100.0
+    v = Vec(1.5, -2, 3)
+    assert list(v) == [1.5, -2, 3] and (v[0], v[1], v[2], v[-1]) == (1.5, -2, 3, 3) and len(v) == 3
+    with pytest.raises(IndexError):
+        v[3]
+    # nothing that took a Vec takes it differently now
+    assert Vec.of(v) is v and Vec.of(list(v)) == v and bool(Vec()) is True
+    assert runtime.jsonable({"at": v, "path": [v]}) == {"at": [2.0, -2.0, 3.0], "path": [[2.0, -2.0, 3.0]]}
+    assert json.dumps({"at": v}, default=str) == '{"at": "Vec(2, -2, 3)"}'
+    assert hash(v) == hash(Vec(1.5, -2, 3)) and v != (1.5, -2, 3)
+
+
 def test_runtime_plays_harness_to_done(game, tmp_path):
     jev = FakeJev("open_crate")
     rt = runtime.Runtime(game, CrateHarness(), str(tmp_path / "t.jsonl"), client=jev, max_seconds=20)
