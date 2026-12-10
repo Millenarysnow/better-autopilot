@@ -84,7 +84,6 @@ function Editor.new(plugin: Plugin)
 	self.brainSetup = false
 	self.brainDetectors = false -- ("detectors": the Bug detectors switch's frame is taken: detectorsFixedOn)
 	self.brainInstructions = false -- ("instructions": the Settings' Instructions for Autopilot box: instructionsOlder)
-	self.privacyReady = false
 	self.memory = { known = false, runs = 0, notes = false, lib = false }
 	-- the game's bug detectors for this project (memory_state's "detectors": the Settings' Bug detectors switch), on
 	-- until an agent service says otherwise; kept as last told while not connected
@@ -159,14 +158,12 @@ function Editor:connected(): boolean
 end
 
 function Editor:connect()
-	self.privacyReady = false
 	self.link:reconnect(Settings.get(self.plugin, "url"), Settings.get(self.plugin, "token"),
 		Settings.get(self.plugin, "http_url"))
 	self:status("Connecting to " .. self.link.url .. "…")
 end
 
 function Editor:disconnect()
-	self.privacyReady = false
 	self.link:close()
 	self.link.problem = ""
 	self.runActive = false
@@ -201,7 +198,6 @@ function Editor:_hello()
 		-- (how input reaches the games it plays, as the other plugins' hellos say: the client's context says it for
 		-- the game playing)
 		input = Ui.inputCaps({ playing = false }),
-		share = self.privacyReady and Settings.get(self.plugin, "share") ~= false,
 		place_id = game.PlaceId, universe_id = game.GameId, transport = self.link.transport }
 	if self.media then
 		table.insert(h.features, "media")
@@ -210,8 +206,7 @@ function Editor:_hello()
 	if pid then
 		h.project_id = pid
 	end
-	-- whether the agent service runs its research agent, only once the user chose (the dock's Research agent switch);
-	-- left out, the agent service decides (on, the Aura app's and its own alike)
+	-- whether the agent service runs its research agent, only once the user chose (the dock's Research agent switch)
 	local research = Settings.get(self.plugin, "research")
 	if type(research) == "boolean" then
 		h.research = research
@@ -239,7 +234,6 @@ function Editor:_respondError(id: any, err: string, status: number?)
 end
 
 function Editor:_onClosed(was: boolean)
-	self.privacyReady = false
 	self.recordArgs = nil
 	self:_restoreDevice()
 	self.runActive = false
@@ -259,10 +253,6 @@ end
 function Editor:startRun(run: any): boolean
 	if not self:connected() then
 		self:status("Not connected: connect first")
-		return false
-	end
-	if not self.privacyReady then
-		self:status("Waiting for the agent service’s privacy settings; update the service if this persists")
 		return false
 	end
 	self:_send({ type = "start", run = run })
@@ -323,42 +313,12 @@ function Editor:askAccount()
 	end
 end
 
--- anotherAccount: "Use another account", Aura's page asked to let the user pick the account (an older agent service
--- ignores it).
-function Editor:signIn(anotherAccount: boolean?): boolean
-	if not (self:connected() and self.brainAccount) then
-		return false
-	end
-	if anotherAccount then
-		return self.link:send({ type = "aura_sign_in", another_account = true })
-	end
-	return self.link:send({ type = "aura_sign_in" })
-end
-
-function Editor:signInCancel()
-	self:_send({ type = "aura_sign_in_cancel" })
-end
-
-function Editor:signOut()
-	self:_send({ type = "aura_sign_out" })
-end
-
--- The first-run setup's choices, for an agent service that saves them for the plugin (its welcome's "setup"):
--- {"access": "aura"|"own_keys", "share", "keys": {...}, "coding_agent", "llm_provider"}.
 function Editor:saveSetup(setup: any): boolean
-	if not (self:connected() and self.brainSetup and self.privacyReady) then
+	if not (self:connected() and self.brainSetup) then
 		return false
 	end
 	setup.type = "save_setup"
 	return self.link:send(setup)
-end
-
-function Editor:setSharing(share: boolean): boolean
-	if not (self:connected() and self.privacyReady) then
-		self:status("Connect to synchronize privacy settings first")
-		return false
-	end
-	return self.link:send({ type = "save_preferences", share = share })
 end
 
 -- The Settings' Bug detectors switch: the agent service saves it for this project (its detectors.json) and tells the
@@ -383,7 +343,7 @@ function Editor:detectorsFixedOn(): boolean
 end
 
 -- The Settings' Instructions for Autopilot box, read again each time the Settings page opens (the file may have
--- changed behind it: Aura's box, a hand edit, the team's sync before a run).
+-- changed behind it or through another editor).
 function Editor:readInstructions()
 	if self:connected() and self.brainInstructions then
 		table.insert(self.instructionsAwaited, false)
@@ -439,8 +399,8 @@ function Editor:instructionsOlder(): boolean
 	return self:connected() and not self.brainInstructions
 end
 
--- A dock setting the hello carries changed (Show Policy Log's `inspect`, Research agent's `research`): the hello again,
--- as on a privacy change, without interrupting a run (`inspect` applies at once, `research` from the next run).
+-- A dock setting the hello carries changed (Show Policy Log's `inspect`, Research agent's `research`): send the hello
+-- again without interrupting a run (`inspect` applies at once, `research` from the next run).
 function Editor:helloChanged()
 	if self:connected() then
 		self:_hello()
@@ -554,25 +514,12 @@ function Editor:_onBrainFrame(frame: any)
 		self:_fire("memory_cleared", frame.ok == true, tostring(frame.message or ""))
 	elseif kind == "usage" then
 		self:_fire("usage", frame.models or {}, frame.final == true)
-	elseif kind == "bill" then
-		self:_fire("bill", frame)
 	elseif kind == "account" then
 		self.account = frame
-		if type(frame.share_data) == "boolean" then
-			local changed = not self.privacyReady or Settings.get(self.plugin, "share") ~= frame.share_data
-			Settings.set(self.plugin, "share", frame.share_data)
-			self.privacyReady = true
-			if changed then
-				self:_hello() -- update the hello without interrupting an active run
-			end
-		end
 		self:_fire("account", frame)
-	elseif kind == "aura_sign_in" then
-		self.signInFrame = frame -- (the latest: what the dock shows, and what is asked again)
-		self:_fire("sign_in", frame)
 	elseif kind == "preferences_saved" then
 		if not frame.ok then
-			self:status("Privacy setting not saved: " .. tostring(frame.message or ""))
+			self:status("Settings not saved: " .. tostring(frame.message or ""))
 		end
 	elseif kind == "setup_saved" then
 		self:_fire("setup_saved", frame)

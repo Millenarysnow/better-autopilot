@@ -40,36 +40,33 @@ return function(t)
 		assert(ok, err)
 	end)
 
-	-- No cached Studio default can enable sharing before the service preference arrives.
-	t.test("synchronizes privacy before allowing runs", function()
-		local values, sent = {}, {}
-		local plugin = { GetSetting = function(_, k) return values[k] end,
-			SetSetting = function(_, k, v) values[k] = v end }
-		t.expect.equal(Settings.get(plugin, "share"), false)
-		local editor = setmetatable({ plugin = plugin, privacyReady = false, listeners = {}, account = {},
+	-- The local protocol sends Jev and coding-agent keys to save_setup without a fixed provider.
+	t.test("sends local setup using the save_setup protocol", function()
+		local sent = {}
+		local editor = setmetatable({ brainSetup = true, account = {},
 			link = { connected = true, role = "service", transport = "test", send = function(_, f)
 				table.insert(sent, f)
 				return true
 			end } }, Editor)
-		Settings.set(plugin, "share", true) -- an old Studio cache must not opt in before synchronization
-		editor:_hello()
-		t.expect.equal(sent[1].share, false)
-		table.clear(sent)
-		t.expect.equal(editor:startRun({ goal = "test" }), false)
-		t.expect.equal(#sent, 0)
-		editor:_onBrainFrame({ type = "account", share_data = false })
-		t.expect.equal(sent[#sent].share, false)
-		t.expect.truthy(editor.privacyReady)
+		t.expect.truthy(editor:saveSetup({ coding_agent = "opencode", llm_provider = "openrouter",
+			jev = { provider = "custom", base_url = "https://jev.example.com", api_key = "", model = "jev-test" },
+			keys = { llm = "llm-key" } }))
+		t.expect.equal(sent[1].type, "save_setup")
+		t.expect.equal(sent[1].jev.base_url, "https://jev.example.com")
+		t.expect.equal(sent[1].jev.api_key, "")
+		t.expect.equal(sent[1].keys.llm, "llm-key")
+	end)
+
+	-- Runs are available as soon as the local service connects.
+	t.test("starts runs when the local service connects", function()
+		local sent = {}
+		local editor = setmetatable({ plugin = {}, listeners = {}, runActive = false, account = {},
+			link = { connected = true, role = "service", transport = "test", send = function(_, f)
+				table.insert(sent, f)
+				return true
+			end } }, Editor)
 		t.expect.truthy(editor:startRun({ goal = "test" }))
-		editor:setSharing(true)
-		t.expect.equal(sent[#sent].type, "save_preferences")
-		t.expect.equal(Settings.get(plugin, "share"), false) -- wait for durable confirmation
-		editor:_onBrainFrame({ type = "account", share_data = true })
-		t.expect.equal(Settings.get(plugin, "share"), true)
-		t.expect.truthy(editor.runActive) -- settings synchronization must not interrupt the run
-		local count = #sent
-		editor:_onBrainFrame({ type = "account", share_data = true })
-		t.expect.equal(#sent, count) -- no hello/account response loop
+		t.expect.equal(sent[1].type, "start")
 	end)
 
 	-- Detach releases held input state and clears queued events even when repeated.

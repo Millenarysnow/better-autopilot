@@ -1,5 +1,5 @@
 --!strict
--- Autopilot's look in Roblox Studio, as the other plugins' (Aura's "Flatness, dark"): flat surfaces, 1 px rules, an
+-- Autopilot's look in Roblox Studio: flat surfaces, 1 px rules, an
 -- 8 px radius on plates and square controls, mono upper-case micro-labels, one amber accent for what is interactive or
 -- current. The palette and the type scale follow Godot's ui/autopilot_theme.gd; the pieces the dock is built of
 -- (labels, buttons, fields, plates, tags, switches, spinners) are made here.

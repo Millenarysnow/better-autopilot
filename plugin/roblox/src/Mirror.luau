@@ -18,7 +18,7 @@
 --    "events": [{n, a}], "ed": the editor's state}).
 --  - What the mirror's dock asks of its editor (Run, Run again, Stop, Steer, Not a bug) goes back to the edit side
 --    ({"to": "edit", "type": "dock_action", "action": ...}), whose editor and dock do it; what follows comes back as
---    events. What makes no sense mid-play (signing in or out, the setup, Reset memory, Connect or Disconnect, the
+--    events. What makes no sense mid-play (the setup, Reset memory, Connect or Disconnect, the
 --    settings) is disabled in the mirror's dock (Dock.mirror).
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -35,7 +35,7 @@ Mirror.FLUSH = 0.1 -- seconds between the batches of events to the mirror
 Mirror.STEPS = 60 -- the run's latest policy steps in the pipe's snapshot
 -- The editor's events the dock hears (Dock:_listen), forwarded to the mirror
 Mirror.EVENTS = { "status", "server_status", "connection", "run", "run_started", "run_kind", "activity", "finding",
-	"result", "memory", "memory_cleared", "account", "sign_in", "setup_saved", "bill", "playing", "policy", "usage" }
+	"result", "memory", "memory_cleared", "account", "setup_saved", "playing", "policy", "usage" }
 
 local function nowMs(): number
 	return DateTime.now().UnixTimestampMillis
@@ -316,15 +316,7 @@ function MirrorEditor:disconnect() end
 function MirrorEditor:clearMemory() end
 function MirrorEditor:askAccount() end
 function MirrorEditor:helloChanged() end
-function MirrorEditor:signInCancel() end
-function MirrorEditor:signOut() end
-function MirrorEditor:signIn(_anotherAccount: boolean?): boolean
-	return false
-end
 function MirrorEditor:saveSetup(): boolean
-	return false
-end
-function MirrorEditor:setSharing(): boolean
 	return false
 end
 function MirrorEditor:setDetectors(_on: boolean): boolean
