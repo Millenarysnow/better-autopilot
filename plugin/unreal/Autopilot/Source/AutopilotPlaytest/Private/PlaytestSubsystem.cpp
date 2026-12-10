@@ -1152,6 +1152,7 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 	{
 		PlaytestAccount::ParseAccount(Message, Account);  // (the tab's setup and Settings page show it)
 		++AccountRevision;
+	}
 	else if (PlaytestInspect::IsInspectType(Type))
 	{
 		QueueInspect(Text);  // (a message whose type didn't come first)

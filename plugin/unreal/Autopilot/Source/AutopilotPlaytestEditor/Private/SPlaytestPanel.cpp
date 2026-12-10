@@ -1633,6 +1633,7 @@ void SPlaytestPanel::RebuildConnect()
 			+ SWrapBox::Slot().VAlign(VAlign_Center)
 			[
 				AutopilotUI::Mono(Str(TEXT("autopilot serve")), 11.5f, FSlateColor(AutopilotColor::Accent()))
+			]
 	];
 	// The state: an alert saying it (info with the spinner while it goes, amber to act on, red when it failed)
 	EAutopilotTone Tone = EAutopilotTone::Info;
