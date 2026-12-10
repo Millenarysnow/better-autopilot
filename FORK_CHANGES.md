@@ -13,5 +13,5 @@
 
 - 2026-12-10 | 修复 Python 核心配置、沙箱超时与 Benchmark 设置隔离 | 移除 Jev 模型环境变量回退，account 帧返回不含密钥的配置错误并明确无效配置未就绪，沙箱代理继承配置超时，Benchmark 使用结果目录外临时 Jev 配置并拒绝无效宿主配置。关联提交为本次提交。
 
-- 2026-12-10 | 修复四端插件剩余阻塞与高优先级缺陷 | 恢复 Unreal Windows 进程测试辅助函数并补齐三步 setup stepper，修复 Unity setup 与布局测试的失效符号，四端展示 Jev 配置错误并修正 Roblox 就绪判断；本地偏好文件写入采用私有权限，Godot 停止通过 WebSocket 转发本地密钥，Roblox 拒绝向非 loopback 服务发送密钥。关联提交待提交后补录。
+- 2026-12-10 | 修复四端插件剩余阻塞与高优先级缺陷 | 恢复 Unreal Windows 进程测试辅助函数并补齐三步 setup stepper，修复 Unity setup 与布局测试的失效符号，四端展示 Jev 配置错误并修正 Roblox 就绪判断；本地偏好文件写入采用私有权限，Godot 停止通过 WebSocket 转发本地密钥，Roblox 拒绝向非 loopback 服务发送密钥。关联提交 `46d26ba`。
 
