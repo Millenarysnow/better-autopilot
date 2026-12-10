@@ -71,7 +71,7 @@ static func read_json(path: String) -> Dictionary:
 
 
 ## Write text to path atomically (a temporary file beside it, then renamed over it), making the folder when needed.
-## private: readable by the user only (where the system has Unix permissions). OK or an error.
+## private: readable and writable only by the user. OK or an error.
 static func write_atomic(path: String, text: String, private := false) -> Error:
 	var dir := path.get_base_dir()
 	if not DirAccess.dir_exists_absolute(dir):
@@ -82,10 +82,15 @@ static func write_atomic(path: String, text: String, private := false) -> Error:
 	var f := FileAccess.open(tmp, FileAccess.WRITE)
 	if f == null:
 		return FileAccess.get_open_error()
+	if private and OS.get_name() != "Windows":
+		var permissions := FileAccess.set_unix_permissions(tmp, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
+		if permissions != OK:
+			f.close()
+			f = null
+			DirAccess.remove_absolute(tmp)
+			return permissions
 	f.store_string(text)
 	f.close()
-	if private and OS.get_name() != "Windows":
-		FileAccess.set_unix_permissions(tmp, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER)
 	var err := DirAccess.rename_absolute(tmp, path)
 	if err != OK:
 		DirAccess.remove_absolute(tmp)
@@ -159,7 +164,7 @@ static func save_jev(values: Dictionary, path := "") -> Error:
 	merged_jev.base_url = str(merged_jev.get("base_url", "")).strip_edges().rstrip("/")
 	prefs["jev"] = merged_jev
 	prefs["version"] = 1
-	return write_atomic(p, JSON.stringify(prefs, "  ") + "\n")
+	return write_atomic(p, JSON.stringify(prefs, "  ") + "\n", true)
 
 
 ## The user's choice of the research agent (the agent service reading the game's code while harnesses play): true or
@@ -184,7 +189,7 @@ static func merged(prefs: Dictionary, changes: Dictionary) -> Dictionary:
 ## Merge changes into preferences.json (read again just before, so other plugins' keys are kept). OK or an error.
 static func save_preferences(changes: Dictionary, path := "") -> Error:
 	var p := path if path != "" else file(PREFERENCES)
-	return write_atomic(p, JSON.stringify(merged(read_json(p), changes), "  ") + "\n")
+	return write_atomic(p, JSON.stringify(merged(read_json(p), changes), "  ") + "\n", true)
 
 
 ## This run's research agent choice: the command line's (-PlaytestResearch=0|1, given: "" when it doesn't say), else

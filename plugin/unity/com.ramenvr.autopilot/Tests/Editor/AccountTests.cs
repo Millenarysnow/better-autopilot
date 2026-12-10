@@ -32,5 +32,16 @@ namespace Autopilot.Playtest.Tests
             Assert.IsNull(account.JevApiKey);
             Assert.IsNull(account.DecisionKey);
         }
+
+        [Test]
+        public void ReadsNonSecretJevConfigurationError()
+        {
+            const string detail = "C:\\Users\\me\\Autopilot\\preferences.json: jev.model must be a non-empty string";
+            var account = AccountInfo.From(Frame("{\"mode\":\"none\",\"jev\":{\"configured\":false,\"error\":\"" +
+                detail.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"}}"));
+            Assert.IsFalse(account.JevConfigured);
+            Assert.AreEqual(detail, account.JevError);
+            Assert.IsNull(account.JevApiKey);
+        }
     }
 }

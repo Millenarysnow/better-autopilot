@@ -110,6 +110,8 @@ func _account_card() -> Control:
 	var configured: bool = jev.get("configured", false) == true
 	body.add_child(_label("Jev configured" if configured else "Jev needs configuration", "AutopilotBody",
 		HT.SUCCESS if configured else HT.AMBER))
+	if not configured and str(jev.get("error", "")) != "":
+		body.add_child(_label(str(jev.error), "AutopilotMonoDim", HT.RED))
 	var provider := _text_field(body, "Jev Provider", str(_jevs.get("provider", "")), false)
 	var base_url := _text_field(body, "Jev Base URL", str(_jevs.get("base_url", "")), false)
 	var model := _text_field(body, "Jev Model", str(_jevs.get("model", "")), false)

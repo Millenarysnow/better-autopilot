@@ -3311,6 +3311,8 @@ func _save_setting(changes: Dictionary) -> void:
 func _open_setup() -> void:
 	onboarding = true
 	_setup.open()
+	var jev: Dictionary = bridge.account.get("jev", {})
+	_setup.set_jev_error(str(jev.get("error", "")))
 	ask_account()
 
 
@@ -3320,7 +3322,6 @@ func _on_setup_finished(jev: Dictionary, agent: String, provider: String, llm_ke
 	if error != "":
 		_setup.set_error(error)
 		return
-	var frame := {"coding_agent": agent, "llm_provider": provider, "jev": jev, "keys": {"llm": llm_key}}
 	var env_error := Prefs.save_byok(agent, provider, llm_key)
 	if env_error != OK:
 		_set_status("Couldn’t save coding-agent settings to %s" % Prefs.file(Prefs.ENV_FILE))
@@ -3330,8 +3331,6 @@ func _on_setup_finished(jev: Dictionary, agent: String, provider: String, llm_ke
 	if jev_error != OK or setup_error != OK:
 		_set_status("Couldn’t save local setup to %s" % Prefs.file(Prefs.PREFERENCES))
 		return
-	if bridge.is_connected_to_brain():
-		bridge.save_setup(frame)
 	if memory_now() == "some":
 		onboarding = false
 	else:
@@ -3466,6 +3465,9 @@ func _tick_service() -> void:
 
 func _on_account() -> void:
 	_run_choices = Model.run_choices_of(bridge.account)
+	if onboarding:
+		var jev: Dictionary = bridge.account.get("jev", {})
+		_setup.set_jev_error(str(jev.get("error", "")))
 	_fill_run_models()
 	_render_footer()
 	_render_composer()
@@ -3503,9 +3505,7 @@ func _on_setup_saved(frame: Dictionary) -> void:
 	if jev_error != OK:
 		_set_status("Couldn’t save local settings to %s" % Prefs.file(Prefs.PREFERENCES))
 		return
-	if bridge.is_connected_to_brain():
-		bridge.save_setup(frame)
-		ask_account()
+	ask_account()
 	_render_usage()
 
 

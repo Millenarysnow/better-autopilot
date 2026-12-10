@@ -49,8 +49,8 @@ local function accountCard(d: any, parent: Instance)
 	local card = T.plate(parent, { name = "LocalConfiguration" })
 	local heading = T.row(card, 8, true)
 	T.label(heading, "Local configuration", "caps", { wrap = false, fill = true })
-	T.tag(heading, if account.mode == "own_keys" then "Configured" else "Not set up",
-		if account.mode == "own_keys" then "mut" else "warn")
+	T.tag(heading, if jev.configured == true then "Configured" else "Not set up",
+		if jev.configured == true then "mut" else "warn")
 	if jev.configured == true then
 		T.label(card, "Jev provider", "small")
 		T.label(card, tostring(jev.provider or ""), "mono")
@@ -62,6 +62,9 @@ local function accountCard(d: any, parent: Instance)
 		T.label(card, tostring(jev.api_key or "Not configured"), "mono")
 	else
 		T.label(card, "Jev is not configured on the local agent service.", "small")
+		if type(jev.error) == "string" and jev.error ~= "" then
+			T.label(card, jev.error, "mono")
+		end
 	end
 	T.label(card, "Coding agent", "small")
 	T.label(card, AGENT_NAMES[tostring(account.coding_agent or "")] or tostring(account.coding_agent or ""), "mono")

@@ -5,6 +5,7 @@
 #include "HAL/FileManager.h"
 #include "HAL/PlatformMisc.h"
 #include "HAL/PlatformProcess.h"
+#include "HAL/PlatformTime.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Guid.h"
@@ -564,6 +565,51 @@ bool FPlaytestAgentServiceLogsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("other logs left alone"), FPaths::FileExists(FPaths::Combine(Dir.Path, TEXT("install-20261001-120000.log"))));
 	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAccountJevErrorTest, "AutopilotPlaytest.Account.JevError",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FPlaytestAccountJevErrorTest::RunTest(const FString& Parameters)
+{
+	FPlaytestAccount Account;
+	const FString Detail = TEXT("C:/Users/me/Autopilot/preferences.json: jev.model must be a non-empty string");
+	const FString Frame = FString::Printf(TEXT("{\"type\":\"account\",\"mode\":\"none\",\"jev\":{\"configured\":false,\"error\":\"%s\"}}"), *Detail);
+	TestTrue(TEXT("account parsed"), PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), Account));
+	TestFalse(TEXT("not configured"), Account.bJevConfigured);
+	TestEqual(TEXT("non-secret error detail"), Account.JevError, Detail);
+	return true;
+}
+
+#if PLATFORM_WINDOWS
+
+namespace
+{
+	FString PowerShellExe()
+	{
+		const FString Path = FPaths::Combine(FPlatformMisc::GetEnvironmentVariable(TEXT("SystemRoot")), TEXT("System32"), TEXT("WindowsPowerShell"),
+			TEXT("v1.0"), TEXT("powershell.exe"));
+		return FPaths::FileExists(Path) ? Path : FString();
+	}
+
+	/** Waits (the watchers run on threads of their own) until Done, or Seconds pass. */
+	bool WaitFor(TFunctionRef<bool()> Done, double Seconds)
+	{
+		const double Until = FPlatformTime::Seconds() + Seconds;
+		while (!Done())
+		{
+			if (FPlatformTime::Seconds() > Until) return false;
+			FPlatformProcess::Sleep(0.1f);
+		}
+		return true;
+	}
+
+	FString ReadText(const FString& Path)
+	{
+		FString Text;
+		FFileHelper::LoadFileToString(Text, *Path, FFileHelper::EHashOptions::None, FILEREAD_AllowWrite);
+		return Text;
+	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAgentServiceProcessTest, "AutopilotPlaytest.AgentService.Process",

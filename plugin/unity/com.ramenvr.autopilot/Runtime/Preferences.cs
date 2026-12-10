@@ -13,6 +13,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.AccessControl;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -138,7 +139,7 @@ namespace Autopilot.Playtest
             o["version"] = 1L;
             try
             {
-                Files.WriteAtomic(path, Json.Pretty(o) + "\n");
+                Files.WriteAtomic(path, Json.Pretty(o) + "\n", true);
                 cached = null;
                 UnsavedResearch = null;
                 return true;
@@ -180,7 +181,7 @@ namespace Autopilot.Playtest
             raw["version"] = 1L;
             try
             {
-                Files.WriteAtomic(path, Json.Pretty(raw) + "\n");
+                Files.WriteAtomic(path, Json.Pretty(raw) + "\n", true);
                 error = null;
                 return true;
             }
@@ -408,17 +409,20 @@ namespace Autopilot.Playtest
     public static class Files
     {
         /// <summary>Write a text file whole or not at all: a temporary file beside it, then renamed over it.
-        /// private: readable by the user only (macOS, Linux; on Windows the user settings folder is the user's
-        /// own).</summary>
+        /// private: readable and writable only by the user.</summary>
         public static void WriteAtomic(string path, string text, bool @private = false)
         {
             var dir = Path.GetDirectoryName(Path.GetFullPath(path));
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var tmp = path + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp";
+            var tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
             try
             {
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (@private) OwnerOnly(tmp);
+                using (var stream = new FileStream(tmp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    if (@private) OwnerOnly(tmp);
+                    var bytes = new UTF8Encoding(false).GetBytes(text);
+                    stream.Write(bytes, 0, bytes.Length);
+                }
                 if (File.Exists(path)) File.Replace(tmp, path, null);
                 else File.Move(tmp, path);
             }
@@ -440,14 +444,17 @@ namespace Autopilot.Playtest
 
         internal static void OwnerOnly(string path)
         {
-            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
-            try
+            if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
             {
-                chmod(path, 0x180);  // 0600
+                var security = new FileSecurity();
+                var identity = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+                security.SetAccessRuleProtection(true, false);
+                security.SetAccessRule(new FileSystemAccessRule(identity, FileSystemRights.FullControl, AccessControlType.Allow));
+                File.SetAccessControl(path, security);
             }
-            catch (Exception)
+            else if (chmod(path, 0x180) != 0)
             {
-                // (no libc here: left as the system made it)
+                throw new IOException($"Couldn't set private file permissions on {path}: {Marshal.GetLastWin32Error()}");
             }
         }
     }

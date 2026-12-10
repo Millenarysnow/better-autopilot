@@ -24,6 +24,7 @@ var _agent_id := "opencode"
 var _llm_provider_id := "anthropic"
 var _coding_key := ""
 var _message_text := ""
+var _jev_error := ""
 var _last_service_state := ""
 var _refresh_elapsed := 0.0
 
@@ -52,6 +53,12 @@ func open() -> void:
 	_llm_key = null
 	step = 1
 	refresh()
+
+
+func set_jev_error(error: String) -> void:
+	_jev_error = error
+	if is_instance_valid(_column):
+		refresh()
 
 
 func set_error(message: String) -> void:
@@ -134,6 +141,8 @@ func _build_configuration() -> void:
 	_base_url = _text_field("Jev Base URL", str(_jev.get("base_url", "")), false)
 	_model = _text_field("Jev Model", str(_jev.get("model", "")), false)
 	_jev_key = _text_field("Jev API Key · blank keeps the saved key", str(_jev.get("api_key", "")), true)
+	if _jev_error != "":
+		_column.add_child(_label(_jev_error, "AutopilotMonoDim", HT.RED))
 	_agent = _picker("Coding Agent", Prefs.AGENTS, Prefs.AGENT_NAMES, _agent_id)
 	_llm_provider = _picker("LLM Provider", Prefs.LLM_PROVIDERS, Prefs.LLM_NAMES, _llm_provider_id)
 	_llm_key = _text_field("LLM API Key · blank keeps the saved key", _coding_key, true)

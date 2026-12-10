@@ -50,7 +50,7 @@ namespace Autopilot.Playtest.Editor
             var c = EditorHost.Client;
             var s = PlaytestSettings.Get();
             var jev = JevConfig.Read();
-            return $"setup|{SetupStep}|{Wide}|{setupProblem}|{jev.Provider}|{jev.BaseUrl}|{jev.Model}|{AgentService.Current}|{AgentService.Version}|{s.ServiceCommand.Length > 0}|{c != null && c.Connected}|{c != null && c.RunActive}|{MemoryHasSomething(c)}|{MemoryEmpty(c)}|{c?.Problem}";
+            return $"setup|{SetupStep}|{Wide}|{setupProblem}|{jev.Provider}|{jev.BaseUrl}|{jev.Model}|{AgentService.Current}|{AgentService.Version}|{s.ServiceCommand.Length > 0}|{c != null && c.Connected}|{c != null && c.RunActive}|{MemoryHasSomething(c)}|{MemoryEmpty(c)}|{c?.AccountVersion}|{c?.Account?.JevError}|{c?.Problem}";
         }
 
         void BuildSetup()
@@ -88,6 +88,8 @@ namespace Autopilot.Playtest.Editor
             var config = JevConfig.Read();
             var configured = config.Validate(out _);
             card.Add(Para(configured ? $"Provider {config.Provider} · {config.Model}" : "Set the Jev provider, base URL, model, and API key in Unity Preferences.", "setup-text"));
+            var accountError = EditorHost.Client?.Account?.JevError;
+            if (!configured && !string.IsNullOrEmpty(accountError)) card.Add(Problem("red", accountError));
             card.Add(Btn("Open Jev settings", () => SettingsService.OpenUserPreferences("Preferences/Autopilot"), "small"));
             page.Add(card);
             StepNav(page, Btn("Continue", () => GoToStep(2), "primary wide-btn"));
@@ -352,6 +354,19 @@ namespace Autopilot.Playtest.Editor
         /// <summary>Whether the agent service said it remembers nothing about this game (the Memory line's "empty").</summary>
         internal static bool MemoryEmpty(PlaytestClient client) =>
             client != null && client.MemoryKnown && client.MemoryRuns == 0 && !client.MemoryNotes && !client.MemoryLib;
+
+        /// <summary>A setup card's heading and optional status tag.</summary>
+        static VisualElement CardHead(string label, VisualElement tag = null)
+        {
+            var head = Row("wrap");
+            head.Add(Lbl(label));
+            if (tag != null)
+            {
+                tag.style.marginLeft = 8;
+                head.Add(tag);
+            }
+            return head;
+        }
 
         public const string FirstRunTitle = "Let Autopilot learn your game";
         public const string FirstRunLine = "You’ve never used Autopilot with this game before. To help Autopilot understand your game, use this first exploration run and watch it improve. Autopilot still works if you skip this step.";

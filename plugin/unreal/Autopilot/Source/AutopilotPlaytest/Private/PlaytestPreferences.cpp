@@ -17,6 +17,12 @@
 #if PLATFORM_MAC || PLATFORM_LINUX
 #include <sys/stat.h>
 #endif
+#if PLATFORM_WINDOWS
+#include "Windows/AllowWindowsPlatformTypes.h"
+#include <Windows.h>
+#include <Aclapi.h>
+#include "Windows/HideWindowsPlatformTypes.h"
+#endif
 
 namespace
 {
@@ -57,6 +63,34 @@ namespace
 		return Out.TrimStartAndEnd();
 	}
 
+#if PLATFORM_WINDOWS
+	bool RestrictToCurrentUser(const FString& Path)
+	{
+		HANDLE Token = nullptr;
+		if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &Token)) return false;
+		DWORD Size = 0;
+		GetTokenInformation(Token, TokenUser, nullptr, 0, &Size);
+		TArray<uint8> Buffer;
+		Buffer.SetNumUninitialized(Size);
+		const bool bReadToken = GetTokenInformation(Token, TokenUser, Buffer.GetData(), Size, &Size) != 0;
+		CloseHandle(Token);
+		if (!bReadToken) return false;
+
+		const TOKEN_USER* User = reinterpret_cast<const TOKEN_USER*>(Buffer.GetData());
+		PACL Acl = static_cast<PACL>(LocalAlloc(LPTR, 1024));
+		if (!Acl) return false;
+		bool bOk = InitializeAcl(Acl, 1024, ACL_REVISION) != 0
+			&& AddAccessAllowedAce(Acl, ACL_REVISION, FILE_ALL_ACCESS, User->User.Sid) != 0;
+		if (bOk)
+		{
+			bOk = SetNamedSecurityInfoW(const_cast<wchar_t*>(*Path), SE_FILE_OBJECT,
+				DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, nullptr, nullptr, Acl, nullptr) == ERROR_SUCCESS;
+		}
+		LocalFree(Acl);
+		return bOk;
+	}
+#endif
+
 	int64 Count(const TSharedPtr<FJsonObject>& Json, const TCHAR* Field)
 	{
 		double Value = 0.0;
@@ -74,16 +108,35 @@ namespace PlaytestPreferences
 	{
 		IFileManager::Get().MakeDirectory(*FPaths::GetPath(Path), true);
 		const FString Temp = Path + TEXT(".tmp");
-		if (!FFileHelper::SaveStringToFile(Text, *Temp, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM))
-		{
-			return false;
-		}
+		FArchive* Writer = IFileManager::Get().CreateFileWriter(*Temp);
+		if (!Writer) return false;
+		bool bPrivateOk = true;
 #if PLATFORM_MAC || PLATFORM_LINUX
 		if (bPrivate)
 		{
-			chmod(TCHAR_TO_UTF8(*Temp), S_IRUSR | S_IWUSR);  // (readable by the user only)
+			bPrivateOk = chmod(TCHAR_TO_UTF8(*Temp), S_IRUSR | S_IWUSR) == 0;
 		}
 #endif
+#if PLATFORM_WINDOWS
+		if (bPrivate) bPrivateOk = RestrictToCurrentUser(Temp);
+#endif
+		if (!bPrivateOk)
+		{
+			Writer->Close();
+			delete Writer;
+			IFileManager::Get().Delete(*Temp, false, true, true);
+			return false;
+		}
+		FTCHARToUTF8 Utf8(*Text);
+		Writer->Serialize((void*)Utf8.Get(), Utf8.Length());
+		Writer->Close();
+		const bool bWriteOk = !Writer->IsError();
+		delete Writer;
+		if (!bWriteOk)
+		{
+			IFileManager::Get().Delete(*Temp, false, true, true);
+			return false;
+		}
 		if (!IFileManager::Get().Move(*Path, *Temp, true, true))
 		{
 			IFileManager::Get().Delete(*Temp, false, true, true);
@@ -158,7 +211,7 @@ namespace PlaytestPreferences
 		{
 			return false;
 		}
-		const bool bOk = WriteFileAtomic(FPaths::Combine(DirOr(Dir), PreferencesFile), Text + TEXT("\n"));
+		const bool bOk = WriteFileAtomic(FPaths::Combine(DirOr(Dir), PreferencesFile), Text + TEXT("\n"), true);
 		if (!bOk)
 		{
 			UE_LOG(LogPlaytest, Warning, TEXT("[Autopilot] Couldn't write %s"), *FPaths::Combine(DirOr(Dir), PreferencesFile));

@@ -394,16 +394,6 @@ namespace Autopilot.Playtest.Tests
 
         // -- Autopilot in Claude Code & Codex: a run started there, and how to set them up ---------------------------
 
-        static UsageEntry Entry(string id, double started, string kind, string prompt, Dictionary<string, object> bill)
-        {
-            return new UsageEntry
-            {
-                Id = id, Started = started, Kind = kind, Prompt = prompt, Bill = bill,
-                Usage = Json.ParseObject("{\"final\": true, \"models\": [{\"kind\": \"llm\", \"model\": \"claude-opus-5-5\", \"calls\": 1234, \"input\": 123456789, \"output\": 9876543, " +
-                                         "\"cache_read\": 987654321, \"cache_write\": 12345678}, {\"kind\": \"decision\", \"model\": \"a-decision-model-with-a-long-name-v12\", \"calls\": 456789, \"input\": 98765432, \"output\": 456789}]}"),
-            };
-        }
-
         [Test]
         public void TheEditorConnectsByItself()
         {
@@ -1166,7 +1156,7 @@ namespace Autopilot.Playtest.Tests
                 }
                 // Never on the setup's pages
                 AutopilotStatus.Say(AutopilotStatus.Copied);
-                var setup = Show(new Vector2Int(1400, 900), v => Setup(v, 1));
+                var setup = Show(new Vector2Int(1400, 900), v => { v.SetupOpen = true; v.SetupStep = 1; });
                 setup.UpdateStatus();
                 Layout();
                 Assert.AreEqual(DisplayStyle.None, StatusBar().resolvedStyle.display, "not on the setup");

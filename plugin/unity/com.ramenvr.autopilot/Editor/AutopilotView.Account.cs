@@ -71,6 +71,7 @@ namespace Autopilot.Playtest.Editor
             else
             {
                 card.Add(Para("Set the provider, base URL, model, and API key in Unity Preferences.", "t-sec2 breaks"));
+                if (!string.IsNullOrEmpty(account?.JevError)) card.Add(Problem("red", account.JevError));
             }
             card.Add(ServiceLine());
             var buttons = Box("buttons ruled");

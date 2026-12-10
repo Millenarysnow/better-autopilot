@@ -44,7 +44,7 @@ return function(t)
 	t.test("sends local setup using the save_setup protocol", function()
 		local sent = {}
 		local editor = setmetatable({ brainSetup = true, account = {},
-			link = { connected = true, role = "service", transport = "test", send = function(_, f)
+			link = { url = "ws://127.0.0.1:8765/v1/bridge", httpUrl = "", connected = true, role = "service", transport = "test", send = function(_, f)
 				table.insert(sent, f)
 				return true
 			end } }, Editor)
@@ -55,6 +55,16 @@ return function(t)
 		t.expect.equal(sent[1].jev.base_url, "https://jev.example.com")
 		t.expect.equal(sent[1].jev.api_key, "")
 		t.expect.equal(sent[1].keys.llm, "llm-key")
+		local remote = setmetatable({ brainSetup = true, account = {}, lastStatus = "", status = function(self, text)
+			self.lastStatus = text
+		end,
+			link = { url = "wss://brain.example.com/v1/bridge", httpUrl = "", connected = true, role = "service", send = function(_, f)
+				table.insert(sent, f)
+				return true
+			end } }, Editor)
+		t.expect.falsy(remote:saveSetup({ jev = { api_key = "secret" }, keys = { llm = "secret" } }))
+		t.expect.equal(#sent, 1)
+		t.expect.truthy(string.find(remote.lastStatus, "non-loopback", 1, true) ~= nil)
 	end)
 
 	-- Runs are available as soon as the local service connects.

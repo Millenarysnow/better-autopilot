@@ -22,6 +22,7 @@ namespace Autopilot.Playtest
         public string JevBaseUrl = "";
         public string JevModel = "";
         public string JevApiKey;
+        public string JevError = "";
         /// <summary>The frame's `coding_agent` as it said it ("opencode", "claude", "codex"), or null: an agent service
         /// from before it says none.</summary>
         public string CodingAgentSaid;
@@ -51,6 +52,7 @@ namespace Autopilot.Playtest
             a.JevBaseUrl = Json.Str(jev, "base_url");
             a.JevModel = Json.Str(jev, "model");
             a.JevApiKey = Masked(Json.Str(jev, "api_key", null));
+            a.JevError = Json.Str(jev, "error");
             var agent = Json.Str(m, "coding_agent", null)?.Trim();
             a.CodingAgentSaid = string.IsNullOrEmpty(agent) ? null : agent;
             var provider = Json.Str(m, "llm_provider", null)?.Trim();

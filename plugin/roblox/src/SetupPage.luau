@@ -84,6 +84,9 @@ function SetupPage.render(d: any, frame: Frame)
 	T.label(v, "Jev and coding-agent settings are saved by the local Autopilot service.", "dim")
 	local jev = T.plate(v, { gap = 10, name = "Jev" })
 	T.label(jev, "Jev decision provider", "caps", { wrap = false })
+	if type(((d.editor.account or {}).jev or {}).error) == "string" and ((d.editor.account or {}).jev or {}).error ~= "" then
+		T.label(jev, ((d.editor.account or {}).jev or {}).error, "mono")
+	end
 	field(jev, "Provider", s.provider, "custom-jev", function(value) s.provider = value end)
 	field(jev, "Base URL", s.baseUrl, "https://your-endpoint.example.com", function(value) s.baseUrl = value end)
 	field(jev, "Model", s.model, "jev-1.13.0", function(value) s.model = value end)

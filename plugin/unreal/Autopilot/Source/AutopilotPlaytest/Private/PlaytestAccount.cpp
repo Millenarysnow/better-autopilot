@@ -70,6 +70,7 @@ namespace PlaytestAccount
 			Account.JevBaseUrl = StringOf(*Jev, TEXT("base_url"));
 			Account.JevModel = StringOf(*Jev, TEXT("model"));
 			Account.JevKey = StringOf(*Jev, TEXT("api_key"));
+			Account.JevError = StringOf(*Jev, TEXT("error"));
 		}
 		const TSharedPtr<FJsonObject>* Keys = nullptr;
 		if (Message->TryGetObjectField(TEXT("keys"), Keys) && Keys)

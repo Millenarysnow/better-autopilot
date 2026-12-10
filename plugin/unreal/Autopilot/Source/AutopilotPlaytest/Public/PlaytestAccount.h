@@ -37,6 +37,7 @@ struct AUTOPILOTPLAYTEST_API FPlaytestAccount
 	FString JevBaseUrl;
 	FString JevModel;
 	FString JevKey;
+	FString JevError;
 	FString DecisionKey;
 	FString LlmKey;
 	FString CodingAgent = TEXT("opencode");

@@ -3903,6 +3903,15 @@ TSharedRef<SWidget> SPlaytestPanel::MakeKeysCard()
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)
 		[Labelled(LOCTEXT("JevApiKey", "Jev API key"),
 			TextField(JevApiKeyBox, FText::GetEmpty(), LOCTEXT("JevApiKeyHint", "Required once, leave empty to keep saved key"), true))]
+		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)
+		[
+			SNew(STextBlock)
+			.Font(FAutopilotStyle::Font(EAutopilotFont::Body, 12.f))
+			.ColorAndOpacity(FSlateColor(AutopilotColor::Red()))
+			.AutoWrapText(true)
+			.Visibility_Lambda([this]() { return ShownAccount().JevError.IsEmpty() ? EVisibility::Collapsed : EVisibility::Visible; })
+			.Text_Lambda([this]() { return Str(ShownAccount().JevError); })
+		]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 14.f, 0.f, 0.f)[AgentField]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 10.f, 0.f, 0.f)[LlmField]
 		+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 12.f, 0.f, 0.f)
@@ -4265,6 +4274,45 @@ TSharedRef<SWidget> SPlaytestPanel::MakeSetup()
 	RebuildSetup();
 	return Setup;
 }
+
+TSharedRef<SWidget> SPlaytestPanel::MakeStepper()
+{
+	TSharedRef<SHorizontalBox> Row = SNew(SHorizontalBox);
+	for (int32 Step = StepAccount; Step <= StepFirstRun; ++Step)
+	{
+		Row->AddSlot().FillWidth(1.f).Padding(Step ? 8.f : 0.f, 0.f, 0.f, 0.f)
+		[
+			SNew(SVerticalBox)
+			+ SVerticalBox::Slot().AutoHeight()
+			[
+				SNew(SBox).HeightOverride(2.f)
+				[
+					AutopilotUI::Fill(TAttribute<FSlateColor>::CreateLambda([this, Step]()
+					{
+						return FSlateColor(Step < SetupStep ? AutopilotColor::StepDone() : Step == SetupStep ? AutopilotColor::Accent() : AutopilotColor::Rule());
+					}))
+				]
+			]
+			+ SVerticalBox::Slot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)
+			[
+				SNew(STextBlock)
+				.Font(FAutopilotStyle::Label())
+				.AutoWrapText(true)
+				.ColorAndOpacity_Lambda([this, Step]()
+				{
+					return FSlateColor(Step < SetupStep ? AutopilotColor::Text3() : Step == SetupStep ? AutopilotColor::Accent() : AutopilotColor::Muted());
+				})
+				.Text_Lambda([Step]()
+				{
+					if (Step == StepAccount) return LOCTEXT("SetupStepAccount", "1 CONFIGURATION");
+					return Step == StepService ? LOCTEXT("SetupStepService", "2 AGENT SERVICE") : LOCTEXT("SetupStepFirstRun", "3 FIRST RUN");
+				})
+			]
+		];
+	}
+	return Row;
+}
+
 void SPlaytestPanel::OpenSetup()
 {
 	bSetupOpen = true;
@@ -4626,6 +4674,7 @@ FString SPlaytestPanel::AccountKey() const
 	{
 		const FPlaytestAccount A = ShownAccount();
 		Key += TEXT("|") + A.CodingAgent + TEXT("|") + A.LlmProvider;
+		Key += TEXT("|") + A.JevError;
 	}
 	if (S)
 	{
@@ -4644,6 +4693,7 @@ void SPlaytestPanel::RebuildAccount()
 		Prefs.Jev.IsConfigured() ? FText::Format(LOCTEXT("A_JevConfigured", "Jev · {0} · {1}"), Str(Prefs.Jev.BaseUrl), Str(Prefs.Jev.Model)) : LOCTEXT("A_NotConfigured", "Configure Jev and your LLM key to start"),
 		13.f, Prefs.Jev.IsConfigured() ? AutopilotColor::Text2() : AutopilotColor::Amber())];
 	if (Account.bJevConfigured || !Account.LlmKey.IsEmpty()) Body->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[AutopilotUI::Mono(Str(PlaytestAccount::SavedKeysLine(Account)), 11.f, FSlateColor(AutopilotColor::Text3()))];
+	if (!Account.bJevConfigured && !Account.JevError.IsEmpty()) Body->AddSlot().AutoHeight().Padding(0.f, 6.f, 0.f, 0.f)[AutopilotUI::Body(Str(Account.JevError), 12.f, AutopilotColor::Red())];
 	TSharedRef<SButton> Rerun = MakeRerunSetup("Autopilot.Button");
 	AccountBox->SetContent(Card(SNew(SVerticalBox)
 		+ SVerticalBox::Slot().AutoHeight()[CardHead(LOCTEXT("A_Account", "Configuration"), Prefs.Jev.IsConfigured() ? LOCTEXT("A_Configured", "Configured") : LOCTEXT("A_NotSetUp", "Not set up"), Prefs.Jev.IsConfigured() ? EAutopilotTone::Success : EAutopilotTone::Amber)]

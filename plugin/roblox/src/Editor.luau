@@ -313,8 +313,21 @@ function Editor:askAccount()
 	end
 end
 
+local function loopbackUrl(url: string): boolean
+	local authority = string.match(string.lower(url), "^%w+://([^/?#]+)")
+	if authority == nil or string.find(authority, "@", 1, true) then
+		return false
+	end
+	local host = string.match(authority, "^%[([^%]]+)%]") or string.match(authority, "^([^:]+)")
+	return host == "127.0.0.1" or host == "localhost" or host == "::1"
+end
+
 function Editor:saveSetup(setup: any): boolean
 	if not (self:connected() and self.brainSetup) then
+		return false
+	end
+	if not loopbackUrl(self.link.url) or (self.link.httpUrl ~= "" and not loopbackUrl(self.link.httpUrl)) then
+		self:status("Refusing to send API keys to a non-loopback agent service. Connect to localhost to save setup.")
 		return false
 	end
 	setup.type = "save_setup"
