@@ -31,14 +31,12 @@ namespace AutopilotUI { class SSettle; }
  *   - a run done: its result (the verdict, its recording, the readouts, the evidence, the findings with Show in level and
  *     Not a bug);
  *   - its policy log (SPlaytestPolicyLog), when the agent service sent its policy steps;
- *   - Settings: the account, this project's runs (what Aura billed for each), the time limit, and whether runs' data is
- *     shared.
- * Until the first-run setup is done (preferences.json: onboarded), the setup takes the tab's place: 1 the account (Aura
- * through the browser sign-in the agent service does, the Aura app, or the user's own keys), 2 the agent service (the
- * editor installs and starts it: FPlaytestAgentService), 3 privacy settings (whether to share runs' data), and 4 a first
+ *   - Settings: the local Jev and LLM configuration, this project's runs, the time limit, and agent service options.
+ * Until the first-run setup is done (preferences.json: onboarded), the setup takes the tab's place: 1 local Jev, coding
+ * agent and LLM configuration, 2 the agent service (the editor installs and starts it: FPlaytestAgentService), and 3 a first
  * run when the game's memory is empty (an Explore run, recommended and skippable; skipped by itself when the memory holds
  * something). The Settings
- * page (the gear beside New run) starts with the account: how runs go, the agent service, Rerun setup, Sign out. It ends
+ * page (the gear beside New run) starts with the local configuration: how runs go, the agent service, and Rerun setup. It ends
  * with Remove Autopilot (from this computer): while that runs and once it has, what it did takes the tab's place, the
  * setup's too, until Set up again. Once set up, the tab connects by itself (not after Disconnect, until Reconnect).
  * What it shows is kept by FAutopilotSession and saved to disk, so closing the tab or the editor loses nothing.
@@ -50,11 +48,11 @@ class SPlaytestPanel : public SCompoundWidget
 	friend class FAutopilotCodingAgentTest;  // (the setup's Coding Agent dropdown: AutopilotPanelTests.cpp)
 	friend class FAutopilotRerunSetupTest;   // (Rerun setup on the Settings page, the gear: AutopilotPanelTests.cpp)
 	friend class FAutopilotConnectTest;      // (the connect card: connecting by itself, Disconnect and Reconnect: AutopilotPanelTests.cpp)
-	friend class FAutopilotFirstRunTest;     // (the setup's Aura card and its step 4, First run: AutopilotPanelTests.cpp)
+	friend class FAutopilotFirstRunTest;     // (the setup and its step 3, First run: AutopilotPanelTests.cpp)
 	friend class FAutopilotStatusLineTest;   // (the status line, the steer boxes, Back to the last run: AutopilotPanelTests.cpp)
 	friend class FAutopilotRemoveTest;       // (Remove Autopilot on the Settings page, and what the tab shows after: AutopilotPanelTests.cpp)
 	friend class FAutopilotRunStartedTest;   // (a run the user's coding agent started; the Claude Code and Codex card: AutopilotPanelTests.cpp)
-	friend class FAutopilotSettingCardsTest; // (the Settings page's Time limit, sharing and Claude Code & Codex plates: AutopilotPanelTests.cpp)
+	friend class FAutopilotSettingCardsTest; // (the Settings page's Time limit and Claude Code & Codex plates: AutopilotPanelTests.cpp)
 	friend class FAutopilotActivityTest;     // (the activity feed: the Feed tab's stage groups, folds; the Live page's lines: AutopilotPanelTests.cpp)
 	friend class FAutopilotDetectorsSwitchTest;  // (the Settings page's Bug detectors switch and what it sends: AutopilotPanelTests.cpp)
 	friend class FAutopilotRunModelTest;     // (the composer's Model dropdown: AutopilotPanelTests.cpp)
@@ -81,8 +79,6 @@ private:
 	TSharedRef<SWidget> MakeSaveData(bool bPopup = false);
 	/** The banner over a run shown while there is no connection: Reconnecting… (Details), or Not connected (Reconnect). */
 	TSharedRef<SWidget> MakeNotice();
-	/** Over the composer while Aura says the team is out of credits: Aura's words, and Add credits when it names where. */
-	TSharedRef<SWidget> MakeOutOfCredits();
 	/** The status line: the main column's last row, what just happened (FAutopilotSession::Say), hidden when nothing. */
 	TSharedRef<SWidget> MakeStatusLine();
 	/** "Couldn't save the setup to <path> (error <n>)" on the status line. */
@@ -105,7 +101,7 @@ private:
 	TSharedRef<SWidget> MakeAdvanced();
 	bool bAdvancedOpen = false;
 	/** The connect card's state: what it says and offers. */
-	enum class EConnectView : uint8 { NoBridge, Connecting, Disconnected, Starting, Installing, NotInstalled, NoInstaller, Unreachable, Failed, Refused, Aura };
+	enum class EConnectView : uint8 { NoBridge, Connecting, Disconnected, Starting, Installing, NotInstalled, NoInstaller, Unreachable, Failed, Refused };
 	EConnectView ConnectView() const;
 	TOptional<EConnectView> TestConnectView;  // (the tests': the connect card's state, in place of the subsystem's)
 	/** The connect card again (when what it shows changes: ConnectKey). */
@@ -121,8 +117,8 @@ private:
 	 * bOutProjectMissing: this project's pick isn't offered now (Run says so in one status line).
 	 */
 	bool ShownRunModel(FPlaytestRunModel& Out, bool& bOutProjectMissing) const;
-	/** This project's pick for the way runs go (bAura: through Aura, else your own keys). */
-	FPlaytestRunPick ProjectRunPick(bool bAura) const;
+	/** This project's local run-model pick. */
+	FPlaytestRunPick ProjectRunPick() const;
 	/** A Model picked: kept for this project only (nothing is sent to the agent service). */
 	void PickRunModel(const FPlaytestRunModel& Item);
 	/**
@@ -162,12 +158,11 @@ private:
 	TSharedRef<SWidget> MakeSettings();
 	void RebuildSettings();
 	TSharedRef<SWidget> MakeUsageRunRow(const TSharedPtr<FAutopilotRun>& Run);
-	TSharedRef<SWidget> MakeDataSharing();
 	/** The card "Research agent": whether runs have the brain's background reader of the game's code (preferences.json
 	 *  research_agent, said in every hello). */
 	TSharedRef<SWidget> MakeResearchAgent();
 	/** What the research agent's switch shows: the user's choice, else what the agent service does without one (on, in
-	 *  the Aura app's, which Use with Aura reaches, and in the user's own, signed in to Aura or on their own keys). */
+	 *  when the user has not made a choice). */
 	bool ResearchShown() const;
 	/** The card "Bug detectors": whether the game's detectors run for this project (the agent service keeps it, in the
 	 *  project's detectors.json; its memory_state says it, the `detectors` message changes it). Not connected: greyed,
@@ -204,11 +199,10 @@ private:
 	/** Set up before, but no agent service is on this computer now (removed by hand): the setup at its Agent service
 	 *  step, in place of the connect card. Once an editor session, when the tab opens. */
 	void CheckServiceMissing();
-	void SetShareData(bool bShare);
 	void SetResearchAgent(bool bOn);
 
 	// The first-run setup
-	enum ESetupStep : int32 { StepAccount = 0, StepService = 1, StepPrivacy = 2, StepFirstRun = 3 };
+	enum ESetupStep : int32 { StepAccount = 0, StepService = 1, StepFirstRun = 2 };
 	TSharedRef<SWidget> MakeSetup();
 	/** What the agent service remembers about this game (its memory_state): not said yet, nothing (no runs, notes or lib), or something. */
 	enum class EMemoryView : uint8 { Unknown, Empty, Something };
@@ -231,35 +225,18 @@ private:
 	 * OpenCode the one picked for it, else PlaytestAccount::PickProvider's.
 	 */
 	FString SetupLlmProvider() const;
-	/** The parts of the setup rebuilt when what they show changes (SetupKey): step 1's Aura card, step 2. */
+	/** The parts of the setup rebuilt when what they show changes (SetupKey): step 1's local configuration, step 2. */
 	void RebuildSetup();
 	FString SetupKey() const;
-	TSharedRef<SWidget> MakeAuraCard();
 	TSharedRef<SWidget> MakeServiceStep();
 	FText SetupRecapAccount() const;
 	FText SetupRecapService() const;
 	bool IsSetupShown() const { return bSetupOpen || !Prefs.bOnboarded; }
 	void OpenSetup();
 	void GoToServiceStep();
-	FReply OnSetupAuraApp();
-	FReply OnSetupSignIn();
-	FReply OnSetupCreateAccount();
 	FReply OnSetupKeys();
 	FReply OnSetupSkip();
 	FReply OnSetupFinish();
-
-	// Sign in with Aura: done by the agent service, asked for by the setup's step 1 and the Settings page
-	enum class ESignInView : uint8 { None, Preparing, Waiting, SignedIn, Error };
-	ESignInView SignInView() const;
-	/** Sent and not answered for good, the agent service lost since: it's asked again once back (UPlaytestSubsystem). */
-	bool IsSignInAway() const;
-	/** The progress line (Preparing) or the error line (Error). */
-	FString SignInLine() const;
-	/** The sign-in's state in widgets (Preparing, Waiting, Error): for the Aura card and the Settings page. */
-	TSharedRef<SWidget> MakeSignInBody(bool bCompact);
-	void BeginSignIn(bool bAnotherAccount);
-	void CancelSignIn();
-	void TickSignIn();
 
 	// The agent service as the tab shows it
 	enum class EServiceView : uint8 { Ready, Installing, Starting, NotInstalled, NoInstaller, Problem, Manual, Off };
@@ -327,7 +304,7 @@ private:
 	int32 TimeLimit = 30;   // the composer's Time limit
 	TArray<TSharedPtr<FPlaytestRunModel>> RunModelItems;  // the Model dropdown's entries, filled when it opens
 	TSharedPtr<SComboBox<TSharedPtr<FPlaytestRunModel>>> RunModelCombo;
-	bool bRunModelPicked[2] = { false, false };  // a Model picked in this run box since the tab opened: own keys, Aura
+	bool bRunModelPicked = false;  // a Model picked in this run box since the tab opened
 	int32 SelectedId = INDEX_NONE;  // INDEX_NONE: New run (the composer)
 	int32 Tab = TabMain;
 	bool bNarrow = false;
@@ -381,12 +358,12 @@ private:
 	FPlaytestPreferences Prefs;  // preferences.json as last read or written
 	bool bSetupOpen = false;     // the setup, opened again from the Settings page
 	int32 SetupStep = StepAccount;
-	FString SetupAccess;         // "aura", "own_keys", or "" (decided later)
-	FString SetupAccountWord;    // what the stepper says step 1 chose: "AURA", "AURA APP", "BYOK" ("": nothing)
 	bool bSetupServiceShown = false;  // step 2 was shown (Back from step 3 goes there)
-	bool bSetupShare = true;
 	FString SetupError;
-	TSharedPtr<SEditableTextBox> TypeSafeKeyBox;
+	TSharedPtr<SEditableTextBox> JevProviderBox;
+	TSharedPtr<SEditableTextBox> JevBaseUrlBox;
+	TSharedPtr<SEditableTextBox> JevModelBox;
+	TSharedPtr<SEditableTextBox> JevApiKeyBox;
 	TSharedPtr<SEditableTextBox> LlmKeyBox;
 	TSharedPtr<SEditableTextBox> CommandBox;  // step 2's Agent service command (no agent service found)
 	TArray<TSharedPtr<FString>> CodingAgentItems;  // the Coding Agent dropdown's options (PlaytestAccount::CodingAgents)
@@ -401,28 +378,18 @@ private:
 	/** A key typed for one LLM provider is never saved as another's: the box empties when the provider changes. */
 	void FollowLlmProvider();
 	FString KeysDir;             // autopilot.env's folder ("": the user settings folder)
-	TSharedPtr<AutopilotUI::SSettle> AuraCardBox;
+	TSharedPtr<AutopilotUI::SSettle> KeysCardBox;
 	TSharedPtr<AutopilotUI::SSettle> ServiceStepBox;
 	FString SetupShownKey;
 
-	bool bSignInWanted = false;        // asked for, not yet sent (the agent service is being installed, started or connected)
-	bool bAnotherAccount = false;        // "Use another account"
-	bool bCreatingAccount = false;     // Create Account opened Aura's account creation page: the Aura card says Sign in next
-	bool bSignInSent = false;          // sent: the subsystem's sign-in state shows
-	bool bSignInConnectTried = false;
-	bool bSignInInstallTried = false;
-	FString SignInProblem;             // why it couldn't be asked for
-
 	TSharedPtr<AutopilotUI::SSettle> AccountBox;
 	FString AccountShownKey;
-	bool bConfirmSignOut = false;
 	TOptional<FPlaytestAccount> TestAccount;  // (the layout test's account, in place of the agent service's)
 	TOptional<bool> TestRunning;              // (the tests' run going, in place of the session's)
 	TOptional<bool> TestConnected;            // (the tests' connection, in place of the subsystem's)
 	TWeakObjectPtr<UPlaytestSubsystem> TestBridge;  // (the tests' subsystem for the Bug detectors switch, in place of the engine's)
 	TOptional<EMemoryView> TestMemory;        // (the tests' memory_state, in place of the subsystem's)
 	TOptional<FString> TestMemoryLine;        // (the tests' words after Memory, in place of the subsystem's)
-	TOptional<bool> TestAuraApp;              // (the tests': the Aura app installed or not)
 	bool bTestStarts = false;                 // (the tests': a run started keeps its frame in TestStartedFrame, sends nothing)
 	TFunction<void(const FString&)> TestCopied;  // (the tests': what Copy would put on the clipboard, which it then leaves alone)
 	TSharedPtr<FJsonObject> TestStartedFrame;
@@ -438,7 +405,6 @@ private:
 	TSharedPtr<AutopilotUI::SSettle> RemovedBox;
 	int32 RemovedShown = -1;          // the uninstall state RemovedBox was built for (-1: none yet)
 	TOptional<EPlaytestUninstallState> TestUninstall;  // (the tests': the uninstall state, in place of the agent service's)
-	bool bKeysShown = false;  // the keys card shown again after signing in (Show)
 
 	int32 SeenRevision = -1;
 	int32 SeenRunCount = 0;
