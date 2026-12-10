@@ -18,7 +18,12 @@ const Prefs = preload("../lib/prefs.gd")
 const Usage = preload("usage.gd")
 
 const DETECTORS_OLDER := "Update Autopilot to control bug detectors."
-const INSTRUCTIONS_OLDER := "Update Autopilot to edit these instructions in the editor."
+const INSTRUCTIONS_TEXT := ("How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's "
+	+ "agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept "
+	+ "for this project by the agent service (its workflows/all.md); saved when you leave the box.")
+const INSTRUCTIONS_AWAY := "Connect to the agent service to edit these instructions."
+const INSTRUCTIONS_UNSAVED := "Not saved yet: leave the box to save."
+const INSTRUCTIONS_OLDER := "Update Autopilot to edit these instructions here: the agent service in use is older than this plugin."
 var instructions_box: TextEdit
 var _root: VBoxContainer
 var _jevs := {}
@@ -229,6 +234,7 @@ func _instructions_card() -> Control:
 	var card := _card()
 	var body := _card_body(card)
 	body.add_child(_label("Instructions for Autopilot", "AutopilotTitle", HT.TEXT))
+	body.add_child(_label(INSTRUCTIONS_TEXT, "AutopilotSmall", HT.MUTED))
 	instructions_box = TextEdit.new()
 	instructions_box.text = str(_instructions.get("text", ""))
 	instructions_box.custom_minimum_size.y = HT.px(120)
@@ -238,8 +244,14 @@ func _instructions_card() -> Control:
 	var save := _button("Save instructions", "Button", func(): instructions_changed.emit(instructions_box.text))
 	save.disabled = not instructions_box.editable
 	body.add_child(save)
-	if str(_instructions.get("message", "")) != "":
+	if _instructions.get("older", false) == true:
+		body.add_child(_label(INSTRUCTIONS_OLDER, "AutopilotSmall", HT.AMBER))
+	elif _instructions.get("connected", false) != true:
+		body.add_child(_label(INSTRUCTIONS_AWAY, "AutopilotSmall", HT.AMBER))
+	elif str(_instructions.get("message", "")) != "":
 		body.add_child(_label(str(_instructions.message), "AutopilotSmall", HT.AMBER))
+	elif _instructions.get("draft", null) != null:
+		body.add_child(_label(INSTRUCTIONS_UNSAVED, "AutopilotSmall", HT.AMBER))
 	return card
 
 

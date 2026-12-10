@@ -108,6 +108,8 @@ namespace PlaytestAccount
 				Item.Model = StringOf(Model, TEXT("id"));
 				const FString ModelLabel = StringOf(Model, TEXT("label"));
 				Item.Label = ModelLabel.IsEmpty() ? Item.Model : ModelLabel;
+				Item.bPlayable = BoolOf(Model, TEXT("playable"), true) && !Item.Agents.IsEmpty();
+				Item.Reason = StringOf(Model, TEXT("reason"));
 				if (Agents.Num() > 1) Item.Label += TEXT(" · ") + (AgentLabel.IsEmpty() ? Id : AgentLabel);
 				if (!Id.IsEmpty() && !Item.Model.IsEmpty() && Choices.Items.Num() < MaxRunModels) Choices.Items.Add(MoveTemp(Item));
 			}

@@ -217,7 +217,7 @@ def test_the_plugins_hello_is_what_the_brain_reads():
     hello = editor[editor.index('local h: any = { type = "hello"'):]
     hello = hello[:hello.index("}\n")]
     for field in ('engine = "roblox"', 'host = "editor"', "protocol = Link.PROTOCOL", '"levels"', '"timed_hold"',
-                  '"touch"', '"gamepad"', '"device"', '"players"', "share ="):
+                  '"touch"', '"gamepad"', '"device"', '"players"'):
         assert field in hello, field
     # (pictures: "media" only when Studio gives the plugin its own, StudioCaptureService; else the agent service takes
     # them from Studio's MCP server and adds it: tests/test_studio_mcp.py)
@@ -612,13 +612,14 @@ def test_the_dock_is_laid_out_as_the_other_plugins_panels():
                   'Color3.fromHex("f0873a")', "Theme.R_PLATE = 8"):
         assert color in theme, color
     setup = sources["SetupPage"]
-    for step in ('"1 ACCOUNT"', '"2 AGENT SERVICE"', '"3 PRIVACY SETTINGS"', '"4 FIRST RUN"'):
+    for step in ('"Set up local keys"', '"Jev decision provider"', '"Coding agent"', '"API Key"'):
         assert step in setup, step
-    assert "ed:saveSetup(setup)" in setup
+    assert "d.editor:saveSetup({ coding_agent = agent" in setup
     # (the dock tells the person to run the agent service themselves, and waits for it quietly: a Roblox plugin can't
     # start it, and its not running yet isn't an error to show)
     assert 'local SERVE_COMMAND = "autopilot serve"' in dock and '"Start the agent service"' in dock
-    for m in ("Dock", "SetupPage", "SettingsPage"):
+    assert "local agent service" in sources["SetupPage"]
+    for m in ("Dock", "SettingsPage"):
         assert "SERVE_COMMAND" in sources[m], m
         assert "Waiting for the agent service…" in sources[m] or m == "SettingsPage", m
         # (the link's own "Can't reach …" line stays in the dock's QUIET list: the status line never shows it)
@@ -629,7 +630,7 @@ def test_the_dock_is_laid_out_as_the_other_plugins_panels():
     # (M.scrub's own patterns, the words it takes out of the agent service's lines, aside)
     texts = {m: re.sub(r"function M\.scrub\(.*?\nend\n", "", sources[m], flags=re.S) for m in DOCK_MODULES}
     shown = " ".join(s for m in DOCK_MODULES for s in re.findall(r'"([^"\n]*)"', texts[m]) if " " in s.strip())
-    for word in ("episode", "Episode", "Jev", "brain", "policy network", " RL "):
+    for word in ("episode", "Episode", "brain", "policy network", " RL "):
         assert word not in shown, word
 
 
@@ -680,8 +681,8 @@ def test_the_dock_is_mirrored_in_the_playtests_client():
                   "disconnect.Visible = not self.mirror", "T.disable(cb, self.mirror)"):
         assert guard in dock, guard
     settings = sources["SettingsPage"]
-    assert settings.count("{ disabled = d.mirror }") == 3 and "brief.TextEditable = not d.mirror" in settings
-    for method in ("connect", "disconnect", "clearMemory", "signOut", "saveSetup", "setSharing"):
+    assert settings.count("{ disabled = d.mirror }") == 2 and "brief.TextEditable = not d.mirror" in settings
+    for method in ("connect", "disconnect", "clearMemory", "saveSetup"):
         body = mirror[mirror.index(f"function MirrorEditor:{method}("):]
         assert "_act(" not in body[:body.index("end")], method
 

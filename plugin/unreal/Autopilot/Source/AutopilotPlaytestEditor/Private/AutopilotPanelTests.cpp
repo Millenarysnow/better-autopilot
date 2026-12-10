@@ -2563,6 +2563,9 @@ bool FAutopilotRunModelTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("unavailable run choice is not saved"), Settings->RunPickOwnKeys.Model, FString(TEXT("claude-opus-5-5")));
 	Panel->OnRunModelSelected(Item(1), ESelectInfo::OnMouseClick);
 	TestTrue(TEXT("picked here: over --model"), Panel->ShownRunModel(Model, bMissing) && Model.Agent == TEXT("opencode") && Model.Model == TEXT("claude-opus-5-5"));
+	const FString DirectSaid = Panel->OnRunModelSelected(Item(1), ESelectInfo::Direct);
+	TestTrue(TEXT("direct selection does not change the project pick"), DirectSaid.IsEmpty()
+		&& Settings->RunPickOwnKeys.Agent == TEXT("opencode") && Settings->RunPickOwnKeys.Model == TEXT("claude-opus-5-5"));
 	{
 		// (own keys: kept for this project's own keys, and the run has no own field)
 		TestTrue(TEXT("own keys: kept"), Settings->RunPickOwnKeys.Agent == TEXT("opencode") && Settings->RunPickOwnKeys.Model == TEXT("claude-opus-5-5"));

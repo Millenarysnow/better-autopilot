@@ -33,11 +33,11 @@ def test_the_account_frame_s_run_choices_are_read():
     source = _read(PLAYTEST, "Private", "PlaytestAccount.cpp")
     parse = _body(source, "bool ParseAccount(")
     assert 'TEXT("run_choices")' in parse and "ParseRunChoices(" in parse
-    # (through Aura with no list, the one item is Autopilot's own: its pair asks Aura for no model)
-    assert 'Account.Mode == TEXT("aura")' in parse
     choices = _body(source, "bool ParseRunChoices(")
-    for field in ("agents", "models", "chosen", "command_line", "id", "label", "own", "playable", "reason"):
+    for field in ("agents", "models", "chosen", "command_line", "id", "label", "playable", "reason"):
         assert f'TEXT("{field}")' in choices, field
+    assert 'Item.bPlayable = BoolOf(Model, TEXT("playable"), true)' in choices
+    assert 'Item.Reason = StringOf(Model, TEXT("reason"))' in choices
     assert "MaxRunModels" in choices  # (a list is cut, never read whole)
 
 
@@ -56,7 +56,7 @@ def test_the_pick_goes_with_the_run_and_is_never_saved_for_the_computer():
     source = _read(PLAYTEST, "Private", "PlaytestAccount.cpp")
     add = _body(source, "void AddRunPick(")
     assert 'SetStringField(TEXT("agent"), Item.Agent)' in add and 'SetStringField(TEXT("model"), Item.Model)' in add
-    assert 'SetBoolField(TEXT("own"), Item.bOwn)' in add and "Choices.bAuraList || Item.bOwn" in add
+    assert 'SetBoolField(TEXT("own")' not in add
     for folder, _dirs, files in os.walk(SOURCE):
         for name in files:
             text = _read(folder, name)
@@ -68,8 +68,8 @@ def test_the_pick_goes_with_the_run_and_is_never_saved_for_the_computer():
 def test_this_project_s_pick_is_kept_with_the_time_limit():
     settings = _read(PLAYTEST, "Public", "PlaytestSettings.h")
     assert "UCLASS(config = EditorPerProjectUserSettings" in settings
-    for name in ("RunPickAura", "RunPickOwnKeys"):
-        assert re.search(r"UPROPERTY\(config\)\s+FPlaytestRunPickSetting " + name + ";", settings), name
+    assert re.search(r"UPROPERTY\(config\)\s+FPlaytestRunPickSetting RunPickOwnKeys;", settings)
+    assert "RunPickAura" not in settings
 
 
 def test_the_composer_has_the_model_dropdown_and_run_sends_its_pick():
@@ -104,13 +104,10 @@ def test_a_kept_autopilot_s_own_pick_is_the_own_entry_whatever_its_id_now():
     """The agent service reads a kept own pair as Autopilot's own whatever its model id (run_choice.is_own): the
     plugin matches it the same way, so a changed AUTOPILOT_MODEL doesn't make the kept pick read as not offered."""
     find = _folded(_body(_read(PLAYTEST, "Private", "PlaytestAccount.cpp"), "int32 FindRunModel("))
-    assert "const bool bOwnBoth = Item.bOwn && Pick.bOwn;" in find
-    # (one of Aura's entries kept is never read as Autopilot's own, also with no list: the run then says it isn't
-    # offered, as the agent service does, instead of playing Autopilot's own model without a word)
-    assert "bOwnBoth || (Item.Model == Pick.Model && Item.bOwn == Pick.bOwn)" in find
+    assert "Item.bPlayable && Item.Model == Pick.Model && Item.Agents.Contains(Pick.Agent)" in find
+    assert "bOwn" not in find
     tests = _read(PLAYTEST, "Private", "PlaytestRunChoicesTests.cpp")
-    assert 'Pick(TEXT("claude"), TEXT("an-older-own-id"), true)' in tests
-    assert 'TEXT("an Aura key with own\'s id kept, no list: missing")' in tests
+    assert 'TestFalse(TEXT("no legacy choice flag"), Start->HasField(TEXT("own")))' in tests
 
 
 def test_picking_the_entry_shown_counts_as_a_pick():
@@ -133,9 +130,11 @@ def test_the_shown_account_is_not_copied_per_paint():
 def test_the_editor_test_checks_what_a_pick_sends_and_what_run_starts_with():
     """That a pick sends nothing, and Run's frame, as the editor test drives them (it can't press Run: that starts a
     run on the agent service the editor is connected to)."""
-    body = _folded(_body(_read(EDITOR, "AutopilotPanelTests.cpp"), "bool FAutopilotRunModelTest::RunTest(", "\n}\n"))
+    source = _read(EDITOR, "AutopilotPanelTests.cpp")
+    start = source.index("bool FAutopilotRunModelTest::RunTest(")
+    body = _folded(source[start:source.index("// The activity feed", start)])
     assert "OnRunModelSelected(" in body and "ESelectInfo::OnMouseClick" in body and "ESelectInfo::Direct" in body
-    assert 'TestEqual(TEXT("kept for this project"), Settings->RunPickAura.Model' in body
+    assert 'Settings->RunPickOwnKeys.Model' in body
     assert "RunStartFrame(" in body
     # (no subsystem is needed: a pick sends nothing, which the whole-source check above proves)
     assert "TestSent" not in body and "FAutopilotRunModelTest" not in _read(PLAYTEST, "Public", "PlaytestSubsystem.h")

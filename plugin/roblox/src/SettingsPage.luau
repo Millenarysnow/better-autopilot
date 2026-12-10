@@ -9,11 +9,18 @@ local MAX_WIDTH = 640
 local AGENT_NAMES = { claude = "Claude Code", codex = "Codex", opencode = "OpenCode" }
 local LLM_NAMES = { anthropic = "Anthropic", openai = "OpenAI", opencode = "OpenCode Zen", openrouter = "OpenRouter",
 	deepseek = "DeepSeek", google = "Gemini" }
-local DETECTORS = "During gameplay, Autopilot watches for potential bugs and reports them. You can enable/disable this per-project."
+local DETECTORS = "During gameplay, Autopilot watches for potential bugs and reports them. You can enable/disable this "
+	.. "per-project."
 local DETECTORS_OLDER = "The agent service in use is older than this plugin and can't turn them off."
 local RESEARCH = "Enabling the research agent allows Autopilot to achieve more difficult goals with fewer attempts, but at a higher cost."
 local BRIEF_TEXT = "How the game is meant to work, including its design and rules. Explorations report what differs from it as a bug. Sent with every run."
-local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid and steps needed for basic tasks. Kept for this project by the agent service."
+local INSTRUCTIONS_TEXT = "How to play this game: pitfalls to avoid, the steps needed to do basic things. Autopilot's "
+	.. "agent runs (verify, goal, explore) follow them; play, run and regress don't. Autopilot never edits them. Kept "
+	.. "for this project by the agent service (its workflows/all.md); saved when you leave the box."
+local INSTRUCTIONS_AWAY = "Connect to the agent service to edit these instructions."
+local INSTRUCTIONS_UNSAVED = "Not saved yet: leave the box to save."
+local INSTRUCTIONS_OLDER = "Update Autopilot to edit these instructions here: the agent service in use is older than "
+	.. "this plugin."
 local POLICY_TEXT = "Show each step the agent took in the game, including its action and what changed."
 
 local function settingCard(parent: Instance, title: string, subtitle: string): Frame
@@ -90,54 +97,65 @@ function SettingsPage.render(d: any, frame: Frame)
 	scroll.Size = UDim2.new(1, 0, 0, 0)
 	T.fill(scroll)
 	T.list(scroll, 0)
-	local content = T.column(scroll, MAX_WIDTH, { 20, 18, 20, 18 }, 12)
-	accountCard(d, content)
+	local v = T.column(scroll, MAX_WIDTH, { 20, 18, 20, 18 }, 12)
+	accountCard(d, v)
 	local chosen = Settings.get(d.plugin, "research")
 	local research = if type(chosen) == "boolean" then chosen else true
-	local researchCard = settingCard(content, "Research agent", RESEARCH .. " Applies from the next run.")
-	T.switch(researchCard, research, "Research agent on", "Research agent off", function()
+	local rc = settingCard(v, "Research agent", RESEARCH .. " Applies from the next run.")
+	T.switch(rc, research, "Research agent on", "Research agent off", function()
 		Settings.set(d.plugin, "research", not research)
 		d.editor:helloChanged()
 		research = not research
 	end, { disabled = d.mirror })
-	local detectorCard = settingCard(content, "Bug detectors", DETECTORS)
+	local dc = settingCard(v, "Bug detectors", DETECTORS)
 	local fixedOn = d.editor:detectorsFixedOn()
-	T.switch(detectorCard, fixedOn or d.editor.detectors ~= false, "Bug detectors on", "Bug detectors off", function(on)
-		if d.editor:detectorsFixedOn() then d.editor:status(DETECTORS_OLDER)
-		elseif d.editor:setDetectors(on) then return end
-		SettingsPage.render(d, frame)
+	T.switch(dc, fixedOn or d.editor.detectors ~= false, "Bug detectors on", "Bug detectors off", function(on)
+		if d.editor:detectorsFixedOn() then
+			d.editor:status(DETECTORS_OLDER)
+		elseif d.editor:setDetectors(on) then
+			return
+		end
+		SettingsPage.render(d, frame) -- (not sent: the switch shows the setting as it is)
 	end, { disabled = d.mirror or not d.editor:connected() or fixedOn })
-	if fixedOn then T.label(detectorCard, DETECTORS_OLDER, "small") end
-	local briefCard = settingCard(content, "Design brief", BRIEF_TEXT)
-	local brief = T.input(briefCard, { multiline = true, height = 84, name = "DesignBrief", placeholder = "Optional",
+	if fixedOn then
+		T.label(dc, DETECTORS_OLDER, "small")
+	end
+	local bc = settingCard(v, "Design brief", BRIEF_TEXT)
+	local brief = T.input(bc, { multiline = true, height = 84, name = "DesignBrief", placeholder = "Optional",
 		text = Settings.get(d.plugin, "design_brief") or "" })
 	brief.TextEditable = not d.mirror
 	brief:GetPropertyChangedSignal("Text"):Connect(function() Settings.set(d.plugin, "design_brief", brief.Text) end)
 	local ed = d.editor
 	local instructions = ed.instructions
-	local instructionCard = settingCard(content, "Instructions for Autopilot", INSTRUCTIONS_TEXT)
-	local box = T.input(instructionCard, { multiline = true, height = 120, name = "AutopilotInstructions",
+	local ic = settingCard(v, "Instructions for Autopilot", INSTRUCTIONS_TEXT)
+	local box = T.input(ic, { multiline = true, height = 120, name = "AutopilotInstructions",
 		placeholder = "Optional", text = ed.instructionsDraft or instructions.text })
 	local older = ed:instructionsOlder()
 	box.TextEditable = not d.mirror and ed:connected() and not older and instructions.known
 	box:GetPropertyChangedSignal("Text"):Connect(function() if box.TextEditable then ed:typedInstructions(box.Text) end end)
 	box.FocusLost:Connect(function() if box.TextEditable then ed:setInstructions(box.Text) end end)
-	if older then T.label(instructionCard, "Update Autopilot to edit these instructions.", "small")
-	elseif not ed:connected() then T.label(instructionCard, "Connect to the agent service to edit these instructions.", "small")
-	elseif instructions.message then T.label(instructionCard, "Not saved: " .. instructions.message, "small")
-	elseif ed.instructionsDraft ~= nil then T.label(instructionCard, "Not saved yet: leave the box to save.", "small")
-	elseif instructions.path ~= "" then T.label(instructionCard, "Saved in " .. instructions.path, "small") end
+	if older then
+		T.label(ic, INSTRUCTIONS_OLDER, "small")
+	elseif not ed:connected() then
+		T.label(ic, INSTRUCTIONS_AWAY, "small")
+	elseif instructions.message then
+		T.label(ic, "Not saved: " .. instructions.message, "small")
+	elseif ed.instructionsDraft ~= nil then
+		T.label(ic, INSTRUCTIONS_UNSAVED, "small")
+	elseif instructions.path ~= "" then
+		T.label(ic, "Saved in " .. instructions.path, "small")
+	end
 	local policy = Settings.get(d.plugin, "show_policy_log") ~= false
-	local policyCard = settingCard(content, "Show Policy Log", POLICY_TEXT)
-	T.switch(policyCard, policy, "Policy log shown", "Policy log hidden", function()
+	local pc = settingCard(v, "Show Policy Log", POLICY_TEXT)
+	T.switch(pc, policy, "Policy log shown", "Policy log hidden", function()
 		Settings.set(d.plugin, "show_policy_log", not policy)
 		d.editor:helloChanged()
 		policy = not policy
 	end, { disabled = d.mirror })
-	local assistants = settingCard(content, "Autopilot in Claude Code & Codex",
+	local ac = settingCard(v, "Autopilot in Claude Code & Codex",
 		"One-time CLI setup through your Claude or ChatGPT subscription.")
 	for _, command in ipairs({ "autopilot connect claude", "autopilot connect codex" }) do
-		T.selectable(assistants, command, { height = 28, color = C.text })
+		T.selectable(ac, command, { height = 28, color = C.text })
 	end
 	if keep then task.defer(function() scroll.CanvasPosition = keep end) end
 end
