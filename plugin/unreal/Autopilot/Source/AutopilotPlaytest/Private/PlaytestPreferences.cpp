@@ -9,7 +9,7 @@
 #include "Misc/Parse.h"
 #include "Misc/Paths.h"
 #include "PlaytestAccount.h"
-#include "PlaytestAura.h"
+#include "PlaytestLocalPaths.h"
 #include "PlaytestInternal.h"
 #include "PlaytestJson.h"
 #include "Serialization/JsonSerializer.h"
@@ -25,7 +25,7 @@ namespace
 
 	FString DirOr(const FString& Dir)
 	{
-		return Dir.IsEmpty() ? PlaytestAura::SettingsDir() : Dir;
+		return Dir.IsEmpty() ? PlaytestLocalPaths::SettingsDir() : Dir;
 	}
 
 	/** The key an autopilot.env line sets ("" for a comment, a blank line or anything else). */
@@ -107,13 +107,19 @@ namespace PlaytestPreferences
 		}
 		Prefs.Raw = Json;
 		Json->TryGetBoolField(TEXT("onboarded"), Prefs.bOnboarded);
-		Json->TryGetBoolField(TEXT("share_data"), Prefs.bShareData);
 		bool bResearch = false;
 		if (Json->TryGetBoolField(TEXT("research_agent"), bResearch))
 		{
 			Prefs.ResearchChoice = bResearch;
 		}
-		Json->TryGetStringField(TEXT("access"), Prefs.Access);
+		const TSharedPtr<FJsonObject>* Jev = nullptr;
+		if (Json->TryGetObjectField(TEXT("jev"), Jev) && Jev && Jev->IsValid())
+		{
+			(*Jev)->TryGetStringField(TEXT("provider"), Prefs.Jev.Provider);
+			(*Jev)->TryGetStringField(TEXT("base_url"), Prefs.Jev.BaseUrl);
+			(*Jev)->TryGetStringField(TEXT("api_key"), Prefs.Jev.ApiKey);
+			(*Jev)->TryGetStringField(TEXT("model"), Prefs.Jev.Model);
+		}
 		return Prefs;
 	}
 
@@ -133,15 +139,19 @@ namespace PlaytestPreferences
 		}
 		Json->SetNumberField(TEXT("version"), 1);
 		Json->SetBoolField(TEXT("onboarded"), Prefs.bOnboarded);
-		Json->SetBoolField(TEXT("share_data"), Prefs.bShareData);
 		if (Prefs.ResearchChoice.IsSet())
 		{
 			Json->SetBoolField(TEXT("research_agent"), Prefs.ResearchChoice.GetValue());
 		}
-		if (!Prefs.Access.IsEmpty())
-		{
-			Json->SetStringField(TEXT("access"), Prefs.Access);
-		}
+		TSharedPtr<FJsonObject> ExistingJev = Json->Values.FindRef(TEXT("jev")).IsValid()
+			? Json->Values.FindRef(TEXT("jev"))->AsObject() : nullptr;
+		TSharedRef<FJsonObject> Jev = MakeShared<FJsonObject>();
+		if (ExistingJev.IsValid()) Jev->Values = ExistingJev->Values;
+		Jev->SetStringField(TEXT("provider"), Prefs.Jev.Provider);
+		Jev->SetStringField(TEXT("base_url"), Prefs.Jev.BaseUrl);
+		Jev->SetStringField(TEXT("api_key"), Prefs.Jev.ApiKey);
+		Jev->SetStringField(TEXT("model"), Prefs.Jev.Model);
+		Json->SetObjectField(TEXT("jev"), Jev);
 		FString Text;
 		const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Text);
 		if (!FJsonSerializer::Serialize(Json, Writer))
@@ -154,6 +164,52 @@ namespace PlaytestPreferences
 			UE_LOG(LogPlaytest, Warning, TEXT("[Autopilot] Couldn't write %s"), *FPaths::Combine(DirOr(Dir), PreferencesFile));
 		}
 		return bOk;
+	}
+
+	bool SaveJev(const FPlaytestJevConfig& JevConfig, const FString& Dir)
+	{
+		FPlaytestPreferences Prefs = Load(Dir);
+		FPlaytestJevConfig Updated = JevConfig;
+		if (Updated.ApiKey.IsEmpty())
+		{
+			Updated.ApiKey = Prefs.Jev.ApiKey;
+		}
+		Prefs.Jev = MoveTemp(Updated);
+		return Save(Prefs, Dir);
+	}
+
+	bool ValidateJev(const FPlaytestJevConfig& JevConfig, bool bHasExistingKey, FString& OutError)
+	{
+		OutError.Reset();
+		const FString BaseUrl = JevConfig.BaseUrl.TrimStartAndEnd();
+		if (BaseUrl.IsEmpty() || (!BaseUrl.StartsWith(TEXT("http://")) && !BaseUrl.StartsWith(TEXT("https://"))))
+		{
+			OutError = TEXT("Jev base_url must start with http:// or https://");
+			return false;
+		}
+		if (JevConfig.Model.TrimStartAndEnd().IsEmpty())
+		{
+			OutError = TEXT("Jev model is required");
+			return false;
+		}
+		if (JevConfig.ApiKey.IsEmpty() && bHasExistingKey)
+		{
+			return true;
+		}
+		if (JevConfig.ApiKey.IsEmpty())
+		{
+			OutError = TEXT("Jev api_key is required");
+			return false;
+		}
+		for (TCHAR Character : JevConfig.ApiKey)
+		{
+			if (FChar::IsWhitespace(Character) || Character == TEXT('"') || Character == TEXT('\'') || Character == TEXT('#'))
+			{
+				OutError = TEXT("Jev api_key must not contain whitespace, quotes, or #");
+				return false;
+			}
+		}
+		return true;
 	}
 
 	namespace
@@ -176,12 +232,6 @@ namespace PlaytestPreferences
 			}
 			return -1;
 		}
-	}
-
-	bool ShareData()
-	{
-		const int32 Given = CommandLineSwitch(TEXT("PlaytestShare="));
-		return Given >= 0 ? Given == 1 : Load().bShareData;
 	}
 
 	TOptional<bool> ResearchAgent()
@@ -272,7 +322,7 @@ namespace PlaytestPreferences
 		return Name ? *Name : FString(TEXT("ANTHROPIC_API_KEY"));
 	}
 
-	TArray<TPair<FString, FString>> SetupKeys(const FString& DecisionKey, const FString& Agent, const FString& Provider, const FString& LlmKey)
+	TArray<TPair<FString, FString>> SetupKeys(const FString& Agent, const FString& Provider, const FString& LlmKey)
 	{
 		FString AgentId = Agent.TrimStartAndEnd().ToLower();
 		if (!PlaytestAccount::CodingAgents().Contains(AgentId))
@@ -291,7 +341,6 @@ namespace PlaytestPreferences
 			}
 		}
 		TArray<TPair<FString, FString>> Keys;
-		Keys.Emplace(TEXT("TYPESAFE_API_KEY"), DecisionKey);
 		Keys.Emplace(TEXT("AUTOPILOT_AGENT"), AgentId);
 		if (bOpenCode)
 		{

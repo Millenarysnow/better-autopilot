@@ -246,9 +246,8 @@ namespace PlaytestAgentService
 		bool bWindows, const FString& Shell, FString& OutExe, FString& OutParams);
 
 	/**
-	 * What the plugin removes itself when the agent service isn't installed (its `uninstall` can't run): what is in
-	 * Autopilot's settings folder (SettingsDir), but memory/ (the shared runs in it not sent
-	 * yet are sent only by the agent service: shared run data is never removed) and aura-brain.json (the Aura app's).
+	 * What the plugin removes itself when the agent service isn't installed (its `uninstall` can't run): files in the
+	 * settings folder, with memory/ retained according to bKeepMemory.
 	 * Returns the exit code `autopilot uninstall` would: 0, or 3 when something stays that wasn't asked to (memory/ with
 	 * bKeepMemory false, files in use). OutLog: what was removed and kept, a line each.
 	 */
@@ -271,7 +270,7 @@ class AUTOPILOTPLAYTEST_API FPlaytestAgentService
 public:
 	struct FOptions
 	{
-		/** Autopilot's folder (brain.json, logs/): PlaytestAura::SettingsDir() but in tests. */
+		/** Autopilot's folder (brain.json, logs/): PlaytestLocalPaths::SettingsDir() but in tests. */
 		FString SettingsDir;
 		/** The plugin's AgentService folder (the installer), "" when the plugin has none. */
 		FString AgentServiceDir;

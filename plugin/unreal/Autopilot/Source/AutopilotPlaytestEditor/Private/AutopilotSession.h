@@ -180,8 +180,6 @@ struct FAutopilotRun
 	/** The tokens its models used: the agent service's latest `usage` (cumulative for the run), saved with it. */
 	TArray<FPlaytestModelUsage> Usage;
 	bool bUsageFinal = false;
-	/** What Autopilot was billed for it through Aura (the agent service's `bill`), saved with it; none for BYOK runs. */
-	FPlaytestRunBill Bill;
 
 	TArray<TSharedPtr<FAutopilotStep>> Steps;  // kept (the session keeps a bounded number over all runs)
 	int32 StepCount = 0;                   // received, kept or not
@@ -241,7 +239,6 @@ struct FAutopilotRun
 class FAutopilotSession
 {
 	friend class FAutopilotPanelLayoutTest;  // (lays the Settings page out with runs of its own: AutopilotPanelTests.cpp)
-	friend class FAutopilotRunBillTest;
 	friend class FAutopilotRunEndTest;
 	friend class FAutopilotSteerTest;
 	friend class FAutopilotBackgroundTest;
@@ -301,8 +298,6 @@ public:
 	TArray<TSharedPtr<FAutopilotRun>> GetUsageRuns() const;
 	/** The usage of every run kept (summed model by model), and how many runs have some. */
 	TArray<FPlaytestModelUsage> ProjectUsage(int32& OutRuns) const;
-	/** The bills of every run kept that shows one, summed ("Billed by Aura $X.XX"), and how many runs have one. */
-	double ProjectBill(int32& OutRuns) const;
 	/** The latest line that belongs to no run (the connection, the memory). */
 	const FString& GetNotice() const { return Notice; }
 	/** Says Text on the tab's status line, until the next message or 8 s. */
@@ -363,7 +358,6 @@ private:
 	void OnJevCall(const TSharedPtr<FPlaytestJevCall>& Call);
 	void OnConnection(bool bConnected, const FString& Info);
 	void OnUsage(const TSharedPtr<FJsonObject>& Usage);
-	void OnBill(const TSharedPtr<FJsonObject>& Bill);
 	/** A run the user's own Claude Code or Codex started (`run_started`): a run of the tab's from now on, unless one is
 	 *  going already (then nothing). */
 	void OnRunStarted(const TSharedPtr<FJsonObject>& Frame);
@@ -402,14 +396,14 @@ private:
 	/** Where Reset memory puts the files of the runs it takes off the tab: HistoryDir()/.reset-backup/<time>/ (as the
 	 *  agent service keeps the memory it resets: autopilot/memory.py); Forget deletes it with the rest of Saved/Autopilot. */
 	static const TCHAR* const ResetBackup;
-	/** The usage ledger: the usage and bill of each run whose history file went past MaxSavedRuns (up to
+	/** The usage ledger: the usage of each run whose history file went past MaxSavedRuns (up to
 	 *  MaxUsageRuns, oldest first), HistoryDir()/.usage/ledger.json; Forget deletes it with the rest of Saved/Autopilot. */
 	static FString UsageLedgerPath();
 	void LoadUsageLedger();
 	void SaveUsageLedger() const;
-	/** A run whose history file is deleted (past MaxSavedRuns): its usage and bill kept in the ledger, when it has any. */
+	/** A run whose history file is deleted (past MaxSavedRuns): its usage kept in the ledger, when it has any. */
 	void Retire(const TSharedPtr<FAutopilotRun>& Run);
-	/** A run as the usage ledger keeps it: when, its kind, words, id, usage and bill. */
+	/** A run as the usage ledger keeps it: when, its kind, words, id and usage. */
 	static TSharedRef<FJsonObject> UsageToJson(const FAutopilotRun& Run);
 	/** The same run in Runs, SetAside and Retired: its id and start. */
 	static FString UsageKey(const FAutopilotRun& Run);
@@ -443,7 +437,6 @@ private:
 	FDelegateHandle JevHandle;
 	FDelegateHandle ConnectionHandle;
 	FDelegateHandle UsageHandle;
-	FDelegateHandle BillHandle;
 	FDelegateHandle RunStartedHandle;
 	FDelegateHandle RunKindHandle;
 	FDelegateHandle ActivityHandle;

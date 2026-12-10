@@ -11,7 +11,7 @@
 #include "Misc/Paths.h"
 #include "PlaytestAccount.h"
 #include "PlaytestAgentService.h"
-#include "PlaytestAura.h"
+#include "PlaytestLocalPaths.h"
 #include "PlaytestJson.h"
 #include "PlaytestSubsystem.h"
 
@@ -114,7 +114,7 @@ bool FPlaytestSettingsDirTest::RunTest(const FString& Parameters)
 	// The folder the agent service uses (autopilot/bridge.py brain_file), not Unreal's UserSettingsDir: on macOS that is
 	// under Epic/, and the plugin then never found the service's brain.json, so started one more every time
 #if PLATFORM_MAC
-	const FString Settings = PlaytestAura::SettingsDir();
+	const FString Settings = PlaytestLocalPaths::SettingsDir();
 	TestTrue(TEXT("macOS: in Application Support"), Settings.EndsWith(TEXT("/Library/Application Support/Autopilot")));
 	TestFalse(TEXT("macOS: not under Epic/"), Settings.Contains(TEXT("/Epic/")));
 #endif
@@ -382,7 +382,7 @@ bool FPlaytestAgentServiceCommandLineTest::RunTest(const FString& Parameters)
 }
 
 // Removing Autopilot from this computer: `autopilot uninstall`'s command lines, and what the plugin removes itself when
-// the agent service isn't installed (never memory/: shared run data is never removed; never the Aura app's file)
+// the agent service isn't installed (never memory/: shared run data is never removed; never the unrelated file)
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAgentServiceUninstallTest, "AutopilotPlaytest.AgentService.Uninstall",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -411,8 +411,8 @@ bool FPlaytestAgentServiceUninstallTest::RunTest(const FString& Parameters)
 	const FString Settings = FPaths::Combine(Dir.Path, TEXT("Autopilot"));
 	auto Fill = [&Settings]()
 	{
-		for (const TCHAR* Name : { TEXT("preferences.json"), TEXT("autopilot.env"), TEXT("aura-session.json"), TEXT("install.json"),
-			TEXT("aura-brain.json"), TEXT("logs/agent-service-1.log"), TEXT("memory/Orchard/notes.md") })
+		for (const TCHAR* Name : { TEXT("preferences.json"), TEXT("autopilot.env"), TEXT("session.json"), TEXT("install.json"),
+			TEXT("unrelated.json"), TEXT("logs/agent-service-1.log"), TEXT("memory/Orchard/notes.md") })
 		{
 			FFileHelper::SaveStringToFile(TEXT("x"), *FPaths::Combine(Settings, Name));
 		}
@@ -427,16 +427,16 @@ bool FPlaytestAgentServiceUninstallTest::RunTest(const FString& Parameters)
 	Fill();
 	FString Log;
 	TestEqual(TEXT("not asked to keep the memory: all of it removed (0)"), PlaytestAgentService::RemoveSettingsFolder(Settings, false, Log), 0);
-	TestEqual(TEXT("what is left: the Aura app's file"), Left(Settings), FString(TEXT("aura-brain.json")));
+	TestEqual(TEXT("what is left: the unrelated file"), Left(Settings), FString(TEXT("unrelated.json")));
 	TestTrue(TEXT("the log says what went"), Log.Contains(TEXT("Removed ")) && Log.Contains(TEXT("autopilot.env")) && Log.Contains(TEXT("memory")));
 	Fill();
 	Log.Empty();
 	TestEqual(TEXT("asked to keep the memory: 0"), PlaytestAgentService::RemoveSettingsFolder(Settings, true, Log), 0);
-	TestEqual(TEXT("kept: the Aura app's file and the memory"), Left(Settings), FString(TEXT("aura-brain.json,memory")));
+	TestEqual(TEXT("kept: the unrelated file and the memory"), Left(Settings), FString(TEXT("unrelated.json,memory")));
 	TestTrue(TEXT("the memory whole"), FPaths::FileExists(FPaths::Combine(Settings, TEXT("memory/Orchard/notes.md"))));
 	TestTrue(TEXT("the log says the memory is kept"), Log.Contains(TEXT("Kept what Autopilot learned about your games in")));
 	IFileManager::Get().DeleteDirectory(*FPaths::Combine(Settings, TEXT("memory")), false, true);
-	IFileManager::Get().Delete(*FPaths::Combine(Settings, TEXT("aura-brain.json")), false, true, true);
+	IFileManager::Get().Delete(*FPaths::Combine(Settings, TEXT("unrelated.json")), false, true, true);
 	FFileHelper::SaveStringToFile(TEXT("x"), *FPaths::Combine(Settings, TEXT("preferences.json")));
 	Log.Empty();
 	TestEqual(TEXT("no memory: 0"), PlaytestAgentService::RemoveSettingsFolder(Settings, false, Log), 0);
@@ -467,7 +467,7 @@ bool FPlaytestAgentServiceUninstallTest::RunTest(const FString& Parameters)
 		}
 		TestEqual(TEXT("keeping the memory: removed"), (int32)Service.GetUninstallState(), (int32)EPlaytestUninstallState::Removed);
 		TestTrue(TEXT("keeps the choice"), Service.GetUninstallKeepsMemory());
-		TestEqual(TEXT("what is left"), Left(Settings), FString(TEXT("aura-brain.json,memory")));
+		TestEqual(TEXT("what is left"), Left(Settings), FString(TEXT("unrelated.json,memory")));
 		FString Said;
 		FFileHelper::LoadFileToString(Said, *Service.GetUninstallLog());
 		TestTrue(TEXT("its log, in the temporary folder"), Service.GetUninstallLog().Contains(TEXT("autopilot-uninstall-"))
@@ -564,457 +564,6 @@ bool FPlaytestAgentServiceLogsTest::RunTest(const FString& Parameters)
 	}
 	TestTrue(TEXT("other logs left alone"), FPaths::FileExists(FPaths::Combine(Dir.Path, TEXT("install-20261001-120000.log"))));
 	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAccountFramesTest, "AutopilotPlaytest.Account.Frames",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FPlaytestAccountFramesTest::RunTest(const FString& Parameters)
-{
-	FPlaytestAccount Account;
-	TestFalse(TEXT("not an account frame"), PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"usage\"}")), Account));
-	TestFalse(TEXT("nothing read"), Account.bKnown);
-	TestTrue(TEXT("aura"), PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"email\": \"dev@studio.test\", \"signed_in\": true, \"keys\": {\"decision\": null, \"llm\": \"\\u2022\\u2022\\u2022\\u20223c2e\"}}")), Account));
-	TestTrue(TEXT("known"), Account.bKnown);
-	TestEqual(TEXT("mode"), Account.Mode, FString(TEXT("aura")));
-	TestEqual(TEXT("email"), Account.Email, FString(TEXT("dev@studio.test")));
-	TestTrue(TEXT("signed in"), Account.bSignedIn);
-	TestTrue(TEXT("no decision key"), Account.DecisionKey.IsEmpty());
-	TestEqual(TEXT("llm key ending"), Account.LlmKey, FString(TEXT("\u2022\u2022\u2022\u20223c2e")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": false}")), Account);
-	TestFalse(TEXT("aura, session ended"), Account.bSignedIn);
-	TestTrue(TEXT("no email"), Account.Email.IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"something new\"}")), Account);
-	TestEqual(TEXT("unknown mode: none"), Account.Mode, FString(TEXT("none")));
-
-	// Whose LLM key it is: llm_provider (none: an older agent service, Anthropic's); one the setup doesn't offer is kept as sent
-	TestEqual(TEXT("no llm_provider: anthropic"), Account.LlmProvider, FString(TEXT("anthropic")));
-	TestFalse(TEXT("no llm_provider: not sent"), Account.bLlmProviderSent);
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": null, \"llm\": \"••••9d1b\"}, \"llm_provider\": \"OpenAI\"}")), Account);
-	TestEqual(TEXT("llm_provider openai"), Account.LlmProvider, FString(TEXT("openai")));
-	TestTrue(TEXT("llm_provider sent"), Account.bLlmProviderSent);
-	TestEqual(TEXT("openai's key"), Account.LlmKey, FString(TEXT("••••9d1b")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"llm_provider\": \"anthropic\"}")), Account);
-	TestEqual(TEXT("llm_provider anthropic"), Account.LlmProvider, FString(TEXT("anthropic")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"llm_provider\": \"mistral\"}")), Account);
-	TestEqual(TEXT("unknown llm_provider: as sent"), Account.LlmProvider, FString(TEXT("mistral")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"llm_provider\": null}")), Account);
-	TestEqual(TEXT("null llm_provider: anthropic"), Account.LlmProvider, FString(TEXT("anthropic")));
-	TestFalse(TEXT("null llm_provider: not sent"), Account.bLlmProviderSent);
-
-	// The Coding Agent: coding_agent (none, or one the setup doesn't offer: OpenCode)
-	TestEqual(TEXT("no coding_agent: opencode"), Account.CodingAgent, FString(TEXT("opencode")));
-	TestFalse(TEXT("no coding_agent: not sent"), Account.bCodingAgentSent);
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"Claude\", \"llm_provider\": \"anthropic\"}")), Account);
-	TestEqual(TEXT("coding_agent claude"), Account.CodingAgent, FString(TEXT("claude")));
-	TestTrue(TEXT("coding_agent sent"), Account.bCodingAgentSent);
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"codex\", \"llm_provider\": \"openai\"}")), Account);
-	TestEqual(TEXT("coding_agent codex"), Account.CodingAgent, FString(TEXT("codex")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"aider\"}")), Account);
-	TestEqual(TEXT("unknown coding_agent: opencode"), Account.CodingAgent, FString(TEXT("opencode")));
-	TestTrue(TEXT("unknown coding_agent: sent"), Account.bCodingAgentSent);
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"opencode\", \"llm_provider\": \"OpenRouter\"}")), Account);
-	TestEqual(TEXT("coding_agent opencode"), Account.CodingAgent, FString(TEXT("opencode")));
-	TestEqual(TEXT("llm_provider openrouter"), Account.LlmProvider, FString(TEXT("openrouter")));
-
-	// Out of credits: Aura's words and where to add some (null, none from an older agent service, or no message: none;
-	// a url that isn't a web page: not opened)
-	TestTrue(TEXT("no out_of_credits: none"), Account.OutOfCredits.IsEmpty() && Account.AddCreditsUrl.IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"out_of_credits\": {\"message\": \"Your team is out of Aura credits.\", \"url\": \"https://aura.test/account/pricing\"}}")), Account);
-	TestEqual(TEXT("out_of_credits: Aura's words"), Account.OutOfCredits, FString(TEXT("Your team is out of Aura credits.")));
-	TestEqual(TEXT("out_of_credits: where"), Account.AddCreditsUrl, FString(TEXT("https://aura.test/account/pricing")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"out_of_credits\": {\"message\": \"Out.\", \"url\": null}}")), Account);
-	TestTrue(TEXT("out_of_credits, nowhere named"), Account.OutOfCredits == TEXT("Out.") && Account.AddCreditsUrl.IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"out_of_credits\": {\"message\": \"Out.\", \"url\": \"file:///C:/x.exe\"}}")), Account);
-	TestTrue(TEXT("out_of_credits, not a web page"), Account.OutOfCredits == TEXT("Out.") && Account.AddCreditsUrl.IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"out_of_credits\": null}")), Account);
-	TestTrue(TEXT("null out_of_credits: none"), Account.OutOfCredits.IsEmpty() && Account.AddCreditsUrl.IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"out_of_credits\": {\"url\": \"https://aura.test/account/pricing\"}}")), Account);
-	TestTrue(TEXT("out_of_credits without words: none"), Account.OutOfCredits.IsEmpty() && Account.AddCreditsUrl.IsEmpty());
-
-	// How the tab names them
-	TestTrue(TEXT("three agents, Claude Code first"), PlaytestAccount::CodingAgents() == TArray<FString>{ TEXT("claude"), TEXT("codex"), TEXT("opencode") });
-	TestEqual(TEXT("name claude"), PlaytestAccount::AgentName(TEXT("claude")), FString(TEXT("Claude Code")));
-	TestEqual(TEXT("name codex"), PlaytestAccount::AgentName(TEXT("codex")), FString(TEXT("Codex")));
-	TestEqual(TEXT("name opencode"), PlaytestAccount::AgentName(TEXT("opencode")), FString(TEXT("OpenCode")));
-	TestEqual(TEXT("name of another agent: OpenCode"), PlaytestAccount::AgentName(TEXT("aider")), FString(TEXT("OpenCode")));
-	TestEqual(TEXT("claude takes anthropic"), PlaytestAccount::AgentProvider(TEXT("claude")), FString(TEXT("anthropic")));
-	TestEqual(TEXT("codex takes openai"), PlaytestAccount::AgentProvider(TEXT("codex")), FString(TEXT("openai")));
-	TestTrue(TEXT("opencode takes any"), PlaytestAccount::AgentProvider(TEXT("opencode")).IsEmpty());
-	TestTrue(TEXT("six providers, anthropic first"), PlaytestAccount::LlmProviders()
-		== TArray<FString>{ TEXT("anthropic"), TEXT("openai"), TEXT("opencode"), TEXT("openrouter"), TEXT("deepseek"), TEXT("google") });
-	TestEqual(TEXT("name anthropic"), PlaytestAccount::ProviderName(TEXT("anthropic")), FString(TEXT("Anthropic")));
-	TestEqual(TEXT("name openai"), PlaytestAccount::ProviderName(TEXT("openai")), FString(TEXT("OpenAI")));
-	TestEqual(TEXT("name opencode"), PlaytestAccount::ProviderName(TEXT("opencode")), FString(TEXT("OpenCode Zen")));
-	TestEqual(TEXT("name openrouter"), PlaytestAccount::ProviderName(TEXT("openrouter")), FString(TEXT("OpenRouter")));
-	TestEqual(TEXT("name deepseek"), PlaytestAccount::ProviderName(TEXT("deepseek")), FString(TEXT("DeepSeek")));
-	TestEqual(TEXT("name google"), PlaytestAccount::ProviderName(TEXT("google")), FString(TEXT("Gemini")));
-	TestEqual(TEXT("name of another: as sent"), PlaytestAccount::ProviderName(TEXT("mistral")), FString(TEXT("mistral")));
-	TestEqual(TEXT("name of none: Anthropic"), PlaytestAccount::ProviderName(TEXT("")), FString(TEXT("Anthropic")));
-
-	// The setup's dropdowns: the frame's agent, else autopilot.env's, else OpenCode; OpenCode's provider: the frame's (when
-	// it is OpenCode's), else autopilot.env's, else Anthropic
-	auto PickAgent = [](const TCHAR* Frame, const TCHAR* Saved)
-	{
-		FPlaytestAccount A;
-		if (Frame)
-		{
-			PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), A);
-		}
-		return PlaytestAccount::PickAgent(A, Saved);
-	};
-	TestEqual(TEXT("agent: nothing known"), PickAgent(nullptr, TEXT("")), FString(TEXT("opencode")));
-	TestEqual(TEXT("agent: autopilot.env"), PickAgent(nullptr, TEXT(" Codex ")), FString(TEXT("codex")));
-	TestEqual(TEXT("agent: the frame's over autopilot.env's"), PickAgent(TEXT("{\"type\": \"account\", \"coding_agent\": \"claude\"}"), TEXT("codex")), FString(TEXT("claude")));
-	TestEqual(TEXT("agent: an older frame, autopilot.env's"), PickAgent(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\"}"), TEXT("claude")), FString(TEXT("claude")));
-	TestEqual(TEXT("agent: an unknown frame agent"), PickAgent(TEXT("{\"type\": \"account\", \"coding_agent\": \"aider\"}"), TEXT("codex")), FString(TEXT("opencode")));
-	TestEqual(TEXT("agent: an unknown saved agent"), PickAgent(nullptr, TEXT("aider")), FString(TEXT("opencode")));
-	auto Pick = [](const TCHAR* Frame, const TCHAR* Saved)
-	{
-		FPlaytestAccount A;
-		if (Frame)
-		{
-			PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), A);
-		}
-		return PlaytestAccount::PickProvider(A, Saved);
-	};
-	TestEqual(TEXT("pick: nothing known"), Pick(nullptr, TEXT("")), FString(TEXT("anthropic")));
-	TestEqual(TEXT("pick: autopilot.env"), Pick(nullptr, TEXT(" OpenAI ")), FString(TEXT("openai")));
-	TestEqual(TEXT("pick: the frame's over autopilot.env's"), Pick(TEXT("{\"type\": \"account\", \"llm_provider\": \"anthropic\"}"), TEXT("openai")), FString(TEXT("anthropic")));
-	TestEqual(TEXT("pick: the frame's"), Pick(TEXT("{\"type\": \"account\", \"llm_provider\": \"openai\"}"), TEXT("")), FString(TEXT("openai")));
-	TestEqual(TEXT("pick: an older frame, autopilot.env's"), Pick(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\"}"), TEXT("openai")), FString(TEXT("openai")));
-	TestEqual(TEXT("pick: an unknown frame provider"), Pick(TEXT("{\"type\": \"account\", \"llm_provider\": \"mistral\"}"), TEXT("openai")), FString(TEXT("anthropic")));
-	TestEqual(TEXT("pick: an unknown saved provider"), Pick(nullptr, TEXT("mistral")), FString(TEXT("anthropic")));
-	TestEqual(TEXT("pick: a six-provider frame"), Pick(TEXT("{\"type\": \"account\", \"coding_agent\": \"opencode\", \"llm_provider\": \"google\"}"), TEXT("openai")), FString(TEXT("google")));
-	TestEqual(TEXT("pick: autopilot.env's deepseek"), Pick(nullptr, TEXT("deepseek")), FString(TEXT("deepseek")));
-	TestEqual(TEXT("pick: Claude Code's frame, OpenCode's from autopilot.env"),
-		Pick(TEXT("{\"type\": \"account\", \"coding_agent\": \"claude\", \"llm_provider\": \"anthropic\"}"), TEXT("openrouter")), FString(TEXT("openrouter")));
-	TestEqual(TEXT("pick: Codex's frame, nothing saved"), Pick(TEXT("{\"type\": \"account\", \"coding_agent\": \"codex\", \"llm_provider\": \"openai\"}"), TEXT("")), FString(TEXT("anthropic")));
-
-	// The account corner's keys, by agent and provider
-	auto Saved = [](const TCHAR* Frame)
-	{
-		FPlaytestAccount A;
-		PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), A);
-		return PlaytestAccount::SavedKeysLine(A);
-	};
-	TestEqual(TEXT("keys: anthropic"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": \"••••a91f\", \"llm\": \"••••3c2e\"}, \"coding_agent\": \"opencode\", \"llm_provider\": \"anthropic\"}")),
-		FString(TEXT("Saved on this computer: Decision provider ••••a91f · OpenCode (Anthropic) ••••3c2e")));
-	TestEqual(TEXT("keys: openai"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": \"••••a91f\", \"llm\": \"••••3c2e\"}, \"llm_provider\": \"openai\"}")),
-		FString(TEXT("Saved on this computer: Decision provider ••••a91f · OpenCode (OpenAI) ••••3c2e")));
-	TestEqual(TEXT("keys: claude code"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"llm\": \"••••3c2e\"}, \"coding_agent\": \"claude\", \"llm_provider\": \"anthropic\"}")),
-		FString(TEXT("Saved on this computer: Claude Code (Anthropic) ••••3c2e")));
-	TestEqual(TEXT("keys: codex"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"llm\": \"••••3c2e\"}, \"coding_agent\": \"codex\", \"llm_provider\": \"openai\"}")),
-		FString(TEXT("Saved on this computer: Codex (OpenAI) ••••3c2e")));
-	TestEqual(TEXT("keys: openrouter"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"llm\": \"••••3c2e\"}, \"coding_agent\": \"opencode\", \"llm_provider\": \"openrouter\"}")),
-		FString(TEXT("Saved on this computer: OpenCode (OpenRouter) ••••3c2e")));
-	TestEqual(TEXT("keys: another provider"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"llm\": \"••••3c2e\"}, \"llm_provider\": \"mistral\"}")),
-		FString(TEXT("Saved on this computer: OpenCode (mistral) ••••3c2e")));
-	TestEqual(TEXT("keys: an older agent service"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": null, \"llm\": \"••••3c2e\"}}")),
-		FString(TEXT("Saved on this computer: OpenCode (Anthropic) ••••3c2e")));
-	TestEqual(TEXT("keys: decision only"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": \"••••a91f\", \"llm\": null}, \"llm_provider\": \"openai\"}")),
-		FString(TEXT("Saved on this computer: Decision provider ••••a91f")));
-	TestTrue(TEXT("keys: none"), Saved(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"keys\": {\"decision\": null, \"llm\": null}, \"llm_provider\": \"openai\"}")).IsEmpty());
-
-	FPlaytestSignIn SignIn;
-	TestEqual(TEXT("nothing asked: idle"), (int32)PlaytestAccount::Phase(SignIn), (int32)EPlaytestSignInPhase::Idle);
-	SignIn.State = TEXT("asked");
-	TestEqual(TEXT("asked"), (int32)PlaytestAccount::Phase(SignIn), (int32)EPlaytestSignInPhase::Asked);
-	TestTrue(TEXT("waiting"), PlaytestAccount::ParseSignIn(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"aura_sign_in\", \"state\": \"waiting\", \"url\": \"https://app.tryaura.dev/auth/cli?code=1\"}")), SignIn));
-	TestEqual(TEXT("waiting phase"), (int32)PlaytestAccount::Phase(SignIn), (int32)EPlaytestSignInPhase::Waiting);
-	TestEqual(TEXT("waiting url"), SignIn.Url, FString(TEXT("https://app.tryaura.dev/auth/cli?code=1")));
-	PlaytestAccount::ParseSignIn(PlaytestJson::Parse(TEXT("{\"type\": \"aura_sign_in\", \"state\": \"waiting\"}")), SignIn);
-	TestEqual(TEXT("waiting without a url: still asked"), (int32)PlaytestAccount::Phase(SignIn), (int32)EPlaytestSignInPhase::Asked);
-	PlaytestAccount::ParseSignIn(PlaytestJson::Parse(TEXT("{\"type\": \"aura_sign_in\", \"state\": \"signed_in\", \"email\": \"dev@studio.test\"}")), SignIn);
-	TestEqual(TEXT("signed in phase"), (int32)PlaytestAccount::Phase(SignIn), (int32)EPlaytestSignInPhase::SignedIn);
-	TestEqual(TEXT("signed in email"), SignIn.Email, FString(TEXT("dev@studio.test")));
-
-	// Errors: one plain line each, by reason; a cancel the user made shows nothing
-	struct FCase { const TCHAR* Reason; const TCHAR* Message; EPlaytestSignInPhase Phase; const TCHAR* Line; };
-	const FCase Cases[] = {
-		{ TEXT("denied"), TEXT("x"), EPlaytestSignInPhase::Error, TEXT("Sign-in was cancelled in the browser.") },
-		{ TEXT("timeout"), TEXT("x"), EPlaytestSignInPhase::Error, TEXT("Nothing came back from the browser in 5 minutes.") },
-		{ TEXT("unreachable"), TEXT("x"), EPlaytestSignInPhase::Error, TEXT("Couldn’t reach Aura. Check your connection and try again.") },
-		{ TEXT("refused"), TEXT("Your Aura plan doesn't include Autopilot."), EPlaytestSignInPhase::Error, TEXT("Your Aura plan doesn't include Autopilot.") },
-		{ TEXT("cancelled"), TEXT("x"), EPlaytestSignInPhase::Idle, TEXT("x") },
-	};
-	for (const FCase& Case : Cases)
-	{
-		TSharedRef<FJsonObject> Frame = MakeShared<FJsonObject>();
-		Frame->SetStringField(TEXT("type"), TEXT("aura_sign_in"));
-		Frame->SetStringField(TEXT("state"), TEXT("error"));
-		Frame->SetStringField(TEXT("reason"), Case.Reason);
-		Frame->SetStringField(TEXT("message"), Case.Message);
-		TestTrue(Case.Reason, PlaytestAccount::ParseSignIn(Frame, SignIn));
-		TestEqual(*(FString(Case.Reason) + TEXT(" phase")), (int32)PlaytestAccount::Phase(SignIn), (int32)Case.Phase);
-		TestEqual(*(FString(Case.Reason) + TEXT(" line")), PlaytestAccount::ErrorLine(SignIn), FString(Case.Line));
-	}
-	TestFalse(TEXT("not a sign-in frame"), PlaytestAccount::ParseSignIn(PlaytestJson::Parse(TEXT("{\"type\": \"account\"}")), SignIn));
-
-	// A sign-in going on, an account frame on a new connection: finished meanwhile when it has the session, else
-	// asked again (the Aura app running alone is no session)
-	auto Away = [](const TCHAR* State, const TCHAR* Frame, FPlaytestSignIn& Out)
-	{
-		FPlaytestSignIn Going;
-		Going.State = State;
-		FPlaytestAccount A;
-		PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), A);
-		return PlaytestAccount::SignInFinishedAway(Going, A, Out);
-	};
-	const TCHAR* Kept = TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"email\": \"dev@studio.test\"}");
-	FPlaytestSignIn Finished;
-	TestTrue(TEXT("waiting, then a kept session: finished"), Away(TEXT("waiting"), Kept, Finished));
-	TestEqual(TEXT("finished: signed in"), (int32)PlaytestAccount::Phase(Finished), (int32)EPlaytestSignInPhase::SignedIn);
-	TestEqual(TEXT("finished: its email"), Finished.Email, FString(TEXT("dev@studio.test")));
-	TestTrue(TEXT("asked, then a kept session: finished"), Away(TEXT("asked"), Kept, Finished));
-	TestFalse(TEXT("not signed in: asked again"), Away(TEXT("waiting"), TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": false}"), Finished));
-	TestFalse(TEXT("the Aura app only: asked again"), Away(TEXT("waiting"), TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true}"), Finished));
-	TestFalse(TEXT("none going: nothing"), Away(TEXT(""), Kept, Finished));
-	TestFalse(TEXT("answered already: nothing"), Away(TEXT("error"), Kept, Finished));
-	FPlaytestSignIn Going;
-	Going.State = TEXT("waiting");
-	TestTrue(TEXT("waiting: going"), PlaytestAccount::IsSignInGoing(Going));
-	Going.State = TEXT("signed_in");
-	TestFalse(TEXT("signed in: not going"), PlaytestAccount::IsSignInGoing(Going));
-
-	// What the Settings page's account corner shows
-	auto Kind = [](const TCHAR* Frame, const TCHAR* Access, bool bApp)
-	{
-		FPlaytestAccount A;
-		if (Frame)
-		{
-			PlaytestAccount::ParseAccount(PlaytestJson::Parse(Frame), A);
-		}
-		return (int32)PlaytestAccount::UsageKind(A, Access, bApp);
-	};
-	const TCHAR* AuraIn = TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"email\": \"dev@studio.test\"}");
-	const TCHAR* AuraOut = TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": false}");
-	const TCHAR* Keys = TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"signed_in\": false}");
-	const TCHAR* NoneSignedIn = TEXT("{\"type\": \"account\", \"mode\": \"none\", \"signed_in\": true, \"email\": \"dev@studio.test\"}");
-	TestEqual(TEXT("nothing known, nothing chosen"), Kind(nullptr, TEXT(""), false), (int32)EPlaytestAccountKind::NotSetUp);
-	TestEqual(TEXT("nothing known, aura chosen"), Kind(nullptr, TEXT("aura"), false), (int32)EPlaytestAccountKind::Aura);
-	TestEqual(TEXT("nothing known, keys chosen"), Kind(nullptr, TEXT("own_keys"), false), (int32)EPlaytestAccountKind::OwnKeys);
-	TestEqual(TEXT("aura signed in"), Kind(AuraIn, TEXT("aura"), false), (int32)EPlaytestAccountKind::Aura);
-	TestEqual(TEXT("aura signed out"), Kind(AuraOut, TEXT("aura"), false), (int32)EPlaytestAccountKind::SignedOut);
-	TestEqual(TEXT("own keys"), Kind(Keys, TEXT(""), false), (int32)EPlaytestAccountKind::OwnKeys);
-	TestEqual(TEXT("Use with Aura first"), Kind(Keys, TEXT("own_keys"), true), (int32)EPlaytestAccountKind::AuraApp);
-	TestEqual(TEXT("a stale none, nothing chosen yet"), Kind(NoneSignedIn, TEXT(""), false), (int32)EPlaytestAccountKind::NotSetUp);
-	TestEqual(TEXT("a stale none after Finish chose aura"), Kind(NoneSignedIn, TEXT("aura"), false), (int32)EPlaytestAccountKind::Aura);
-	return true;
-}
-
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAccountBillTest, "AutopilotPlaytest.Account.Bill",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FPlaytestAccountBillTest::RunTest(const FString& Parameters)
-{
-	// The `bill` frame: what Autopilot was billed for a run through Aura
-	FPlaytestRunBill Bill;
-	TestFalse(TEXT("not a bill frame"), PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"usage\", \"usd\": 1}")), Bill));
-	TestFalse(TEXT("nothing read"), Bill.bKnown);
-	TestTrue(TEXT("billed"), PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": 0.593177, \"billed\": true}")), Bill));
-	TestTrue(TEXT("billed: known"), Bill.bKnown);
-	TestTrue(TEXT("billed: shows"), Bill.Shows());
-	TestEqual(TEXT("billed: usd"), Bill.Usd, 0.593177, 1e-9);
-	TestEqual(TEXT("billed: line"), PlaytestAccount::BilledLine(Bill.Usd), FString(TEXT("Billed $0.59")));
-	TestTrue(TEXT("later"), PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": 0.41, \"billed\": false, \"reason\": \"pending\"}")), Bill));
-	TestTrue(TEXT("later: known"), Bill.bKnown);
-	TestFalse(TEXT("later: shows nothing"), Bill.Shows());
-	TestEqual(TEXT("later: reason"), Bill.Reason, FString(TEXT("pending")));
-	PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"billed\": true}")), Bill);
-	TestFalse(TEXT("no sum: shows nothing"), Bill.Shows());
-	PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": -2, \"billed\": true}")), Bill);
-	TestFalse(TEXT("a sum below 0: shows nothing"), Bill.Shows());
-	PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": null, \"billed\": true}")), Bill);
-	TestFalse(TEXT("a null sum: shows nothing"), Bill.Shows());
-
-	// Saved with the run and read back; a run saved before bills has none
-	PlaytestAccount::ParseBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": 12.3456, \"billed\": true}")), Bill);
-	const FPlaytestRunBill Back = PlaytestAccount::BillFromJson(PlaytestJson::Parse(PlaytestJson::Write(PlaytestAccount::BillToJson(Bill))));
-	TestTrue(TEXT("saved: shows"), Back.Shows());
-	TestEqual(TEXT("saved: usd"), Back.Usd, 12.3456, 1e-9);
-	TestFalse(TEXT("none saved"), PlaytestAccount::BillFromJson(nullptr).bKnown);
-
-	// Money: 2 decimals, "< $0.01" below a cent
-	struct FMoney { double Usd; const TCHAR* Shown; };
-	const FMoney Sums[] = {
-		{ 0.593177, TEXT("$0.59") }, { 0.0, TEXT("$0.00") }, { 0.004, TEXT("< $0.01") }, { 0.0099, TEXT("< $0.01") },
-		{ 0.01, TEXT("$0.01") }, { 0.005, TEXT("< $0.01") }, { 0.995, TEXT("$1.00") }, { 12.34, TEXT("$12.34") }, { 7.5, TEXT("$7.50") },
-		{ 999.999, TEXT("$1,000.00") }, { 1234567.891, TEXT("$1,234,567.89") }, { -3.0, TEXT("$0.00") },
-	};
-	for (const FMoney& Sum : Sums)
-	{
-		TestEqual(*FString::Printf(TEXT("money %f"), Sum.Usd), PlaytestAccount::Money(Sum.Usd), FString(Sum.Shown));
-	}
-
-	// The account frame's bill: the period (null: nothing)
-	FPlaytestAccount Account;
-	TestTrue(TEXT("account with a bill"), PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT(
-		"{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"email\": \"dev@studio.test\","
-		" \"bill\": {\"usd\": 12.34, \"runs\": 38, \"from\": \"2026-10-01\", \"to\": \"2026-10-31\"}}")), Account));
-	TestTrue(TEXT("period known"), Account.Bill.bKnown);
-	TestEqual(TEXT("period runs"), Account.Bill.Runs, 38);
-	TestEqual(TEXT("period line"), PlaytestAccount::PeriodLine(Account.Bill), FString(TEXT("Billing period (Oct 1 – Oct 31): $12.34 USD")));
-	TestEqual(TEXT("period dates"), PlaytestAccount::PeriodDates(Account.Bill), FString(TEXT("Oct 1 – Oct 31")));
-	FPlaytestPeriodBill One;
-	One.bKnown = true;
-	One.Usd = 0.002;
-	One.Runs = 1;
-	One.From = TEXT("2026-12-15");
-	One.To = TEXT("2027-01-14");
-	TestEqual(TEXT("one run, below a cent"), PlaytestAccount::PeriodLine(One), FString(TEXT("Billing period (Dec 15, 2026 – Jan 14, 2027): < $0.01 USD")));
-	TestEqual(TEXT("across years"), PlaytestAccount::PeriodDates(One), FString(TEXT("Dec 15, 2026 – Jan 14, 2027")));
-	One.From = TEXT("this month");
-	One.To = FString();
-	TestEqual(TEXT("not dates: as sent"), PlaytestAccount::PeriodDates(One), FString(TEXT("this month")));
-	One.From.Empty();
-	TestEqual(TEXT("no days: the bill alone"), PlaytestAccount::PeriodLine(One), FString(TEXT("Billing period: < $0.01 USD")));
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"bill\": null}")), Account);
-	TestFalse(TEXT("bill null: nothing"), Account.Bill.bKnown);
-	TestTrue(TEXT("bill null: no line"), PlaytestAccount::PeriodLine(Account.Bill).IsEmpty());
-	TestTrue(TEXT("bill null: no dates"), PlaytestAccount::PeriodDates(Account.Bill).IsEmpty());
-	PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"signed_in\": false}")), Account);
-	TestFalse(TEXT("BYOK: no bill"), Account.Bill.bKnown);
-	return true;
-}
-
-
-// The account frames over a real connection, against a stand-in agent service (tools: a websockets server answering
-// account and aura_sign_in as autopilot/account.py does). Runs only when AUTOPILOT_STANDIN_URL names it.
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAccountStandInTest, "AutopilotPlaytest.Account.StandIn",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FPlaytestAccountStandInTest::RunTest(const FString& Parameters)
-{
-	const FString Url = FPlatformMisc::GetEnvironmentVariable(TEXT("AUTOPILOT_STANDIN_URL"));
-	UPlaytestSubsystem* Bridge = UPlaytestSubsystem::Get();
-	if (Url.IsEmpty() || !Bridge)
-	{
-		AddInfo(TEXT("AUTOPILOT_STANDIN_URL isn't set: nothing to connect to"));
-		return true;
-	}
-	TWeakObjectPtr<UPlaytestSubsystem> Weak(Bridge);
-	auto WaitUntil = [this](const FString& What, TFunction<bool()> Done, double Seconds)
-	{
-		TSharedRef<double> Deadline = MakeShared<double>(0.0);
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([this, What, Done, Deadline, Seconds]()
-		{
-			if (*Deadline == 0.0)
-			{
-				*Deadline = FPlatformTime::Seconds() + Seconds;
-			}
-			if (Done())
-			{
-				return true;
-			}
-			if (FPlatformTime::Seconds() > *Deadline)
-			{
-				AddError(FString::Printf(TEXT("Timed out waiting for: %s"), *What));
-				return true;
-			}
-			return false;
-		}));
-	};
-	auto Then = [](TFunction<void()> Do)
-	{
-		ADD_LATENT_AUTOMATION_COMMAND(FFunctionLatentCommand([Do]() { Do(); return true; }));
-	};
-	auto B = [Weak]() { return Weak.Get(); };
-	auto Phase = [B]() { return B() ? PlaytestAccount::Phase(B()->GetSignIn()) : EPlaytestSignInPhase::Idle; };
-
-	Bridge->Connect(Url);
-	WaitUntil(TEXT("a welcome offering the account"), [B]() { return B() && B()->HasAccountFeature(); }, 15.0);
-	WaitUntil(TEXT("the account frame after the welcome"), [B]() { return B() && B()->GetAccount().bKnown; }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("not set up"), B()->GetAccount().Mode, FString(TEXT("none")));
-		TestEqual(TEXT("llm key ending"), B()->GetAccount().LlmKey, FString(TEXT("••••3c2e")));
-		TestTrue(TEXT("sign-in asked"), B()->SignInWithAura());
-		TestEqual(TEXT("asked"), (int32)PlaytestAccount::Phase(B()->GetSignIn()), (int32)EPlaytestSignInPhase::Asked);
-	});
-	WaitUntil(TEXT("waiting for the browser"), [Phase]() { return Phase() == EPlaytestSignInPhase::Waiting; }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("the page"), B()->GetSignIn().Url, FString(TEXT("https://aura.invalid/auth/cli?code=one")));
-		B()->CancelAuraSignIn();
-		TestEqual(TEXT("cancelled: nothing shown"), (int32)PlaytestAccount::Phase(B()->GetSignIn()), (int32)EPlaytestSignInPhase::Idle);
-	});
-	WaitUntil(TEXT("the cancel said back"), [B]() { return B() && B()->GetSignIn().Reason == TEXT("cancelled"); }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("the cancel said back: still nothing shown"), (int32)PlaytestAccount::Phase(B()->GetSignIn()), (int32)EPlaytestSignInPhase::Idle);
-		B()->SignInWithAura();
-	});
-	WaitUntil(TEXT("signed in"), [Phase]() { return Phase() == EPlaytestSignInPhase::SignedIn; }, 5.0);
-	// The account frame sent at sign-in time is stale (access "aura" is written at Finish, after it)
-	WaitUntil(TEXT("the account at sign-in time"), [B]() { return B() && B()->GetAccount().bSignedIn; }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("signed in as"), B()->GetSignIn().Email, FString(TEXT("dev@studio.test")));
-		TestEqual(TEXT("stale: mode none"), B()->GetAccount().Mode, FString(TEXT("none")));
-		B()->RequestAccount();  // (what Finish does once preferences.json says "aura")
-	});
-	WaitUntil(TEXT("the account asked for after Finish says aura"), [B]() { return B() && B()->GetAccount().Mode == TEXT("aura") && B()->GetAccount().bSignedIn; }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("account email"), B()->GetAccount().Email, FString(TEXT("dev@studio.test")));
-		TestEqual(TEXT("the Settings page shows the account"), (int32)PlaytestAccount::UsageKind(B()->GetAccount(), TEXT("aura"), false),
-			(int32)EPlaytestAccountKind::Aura);
-		B()->SignOutOfAura();
-	});
-	WaitUntil(TEXT("signed out"), [B]() { return B() && B()->GetAccount().Mode == TEXT("aura") && !B()->GetAccount().bSignedIn; }, 5.0);
-	Then([B]() { B()->SignInWithAura(true); });  // ("Use another account": sign out first, then in with another_account)
-	WaitUntil(TEXT("denied"), [Phase]() { return Phase() == EPlaytestSignInPhase::Error; }, 5.0);
-	Then([this, B]()
-	{
-		TestEqual(TEXT("denied line"), PlaytestAccount::ErrorLine(B()->GetSignIn()), FString(TEXT("Sign-in was cancelled in the browser.")));
-		TestTrue(TEXT("asked for another account"), B()->IsSignInForAnotherAccount());
-		B()->RequestAccount();
-	});
-	WaitUntil(TEXT("the account asked for again"), [B]() { return B() && B()->GetAccountRevision() > 0 && B()->GetAccount().Email == TEXT("asked@studio.test"); }, 5.0);
-	Then([B]() { B()->ClearSignIn(); B()->Disconnect(); });
-	return true;
-}
-
-#if PLATFORM_WINDOWS
-
-namespace
-{
-	FString PowerShellExe()
-	{
-		const FString Path = FPaths::Combine(FPlatformMisc::GetEnvironmentVariable(TEXT("SystemRoot")), TEXT("System32"), TEXT("WindowsPowerShell"),
-			TEXT("v1.0"), TEXT("powershell.exe"));
-		return FPaths::FileExists(Path) ? Path : FString();
-	}
-
-	/** Waits (the watchers run on threads of their own) until Done, or Seconds pass. */
-	bool WaitFor(TFunctionRef<bool()> Done, double Seconds)
-	{
-		const double Until = FPlatformTime::Seconds() + Seconds;
-		while (!Done())
-		{
-			if (FPlatformTime::Seconds() > Until)
-			{
-				return false;
-			}
-			FPlatformProcess::Sleep(0.1f);
-		}
-		return true;
-	}
-
-	FString ReadText(const FString& Path)
-	{
-		FString Text;  // (the running service's shell has it open, appending)
-		FFileHelper::LoadFileToString(Text, *Path, FFileHelper::EHashOptions::None, FILEREAD_AllowWrite);
-		return Text;
-	}
 }
 
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FPlaytestAgentServiceProcessTest, "AutopilotPlaytest.AgentService.Process",

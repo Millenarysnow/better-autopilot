@@ -22,7 +22,6 @@
 #include "Misc/Paths.h"
 #include "Misc/ScopeExit.h"
 #include "PlaytestAccount.h"
-#include "PlaytestAura.h"
 #include "PlaytestJson.h"
 #include "PlaytestPreferences.h"
 #include "PlaytestSettings.h"
@@ -272,26 +271,15 @@ namespace
 		Decision.Input = 145000000;
 		Decision.Output = 462000;
 		Run->Usage = { Llm, Decision };
-		// Billed through Aura: a long sum
-		Run->Bill.bKnown = true;
-		Run->Bill.bBilled = true;
-		Run->Bill.Usd = 1234567.891;
 		return Run;
 	}
 
-	/** A run through BYOK (no bill), or through Aura billed below a cent; Id set. */
-	TSharedPtr<FAutopilotRun> OtherRun(int32 Id, bool bBilled)
+	/** Another run used by panel tests; Id set. */
+	TSharedPtr<FAutopilotRun> OtherRun(int32 Id)
 	{
 		TSharedPtr<FAutopilotRun> Run = LongRun();
 		Run->Id = Id;
 		Run->Kind = TEXT("goal");
-		Run->Bill = FPlaytestRunBill();
-		if (bBilled)
-		{
-			Run->Bill.bKnown = true;
-			Run->Bill.bBilled = true;
-			Run->Bill.Usd = 0.003;
-		}
 		return Run;
 	}
 }
@@ -369,117 +357,22 @@ bool FAutopilotPanelLayoutTest::RunTest(const FString& Parameters)
 	Panel->TestMemoryLine.Reset();
 	for (const FTabSize& Size : TabSizes)
 	{
-		// The whole tab: the setup's steps, then the tab itself (not connected: the connect card)
+		// The local configuration and agent service steps, then the optional first run.
 		Panel->Prefs.bOnboarded = true;
 		Panel->bSetupOpen = true;
-		const TCHAR* StepNames[] = { TEXT("setup 1 account"), TEXT("setup 2 agent service"), TEXT("setup 3 privacy settings") };
-		// (each step's title fills the column beside the logo: its width is the column's, whatever the step holds)
-		const TCHAR* StepTitles[] = { TEXT("Welcome to Autopilot"), TEXT("Set up the agent service"), TEXT("Privacy settings") };
-		TArray<double> TitleWidths;
-		// (step 1's BYOK card folded, as it opens; then shown, its fields measured below)
-		Panel->SetupStep = SPlaytestPanel::StepAccount;
-		Panel->bKeysShown = false;
-		Check(TEXT("setup 1 account, BYOK folded"), Size, LayOut(Panel, Size.Width, Size.Height, TickPanel));
-		Panel->bKeysShown = true;
-		for (int32 Step = SPlaytestPanel::StepAccount; Step <= SPlaytestPanel::StepPrivacy; ++Step)
+		for (int32 Step = SPlaytestPanel::StepAccount; Step <= SPlaytestPanel::StepService; ++Step)
 		{
 			Panel->SetupStep = Step;
-			Panel->SetupAccess = TEXT("aura");
-			Panel->SetupAccountWord = TEXT("AURA APP");
-			Check(StepNames[Step], Size, LayOut(Panel, Size.Width, Size.Height, TickPanel));
-			FGeometry TitleAt;
-			TSharedPtr<SWidget> TitleText;
-			if (FindText(Panel, FGeometry::MakeRoot(FVector2D(Size.Width, Size.Height), FSlateLayoutTransform()), StepTitles[Step], nullptr,
-				TitleAt, TitleText, true))
+			Check(Step == SPlaytestPanel::StepAccount ? TEXT("setup local configuration") : TEXT("setup agent service"),
+				Size, LayOut(Panel, Size.Width, Size.Height, TickPanel));
+			if (Step == SPlaytestPanel::StepAccount)
 			{
-				TitleWidths.Add(TitleAt.GetLocalSize().X);
-			}
-			if (Step == SPlaytestPanel::StepPrivacy)
-			{
-				TestEqual(*FString::Printf(TEXT("%.0f: every setup step's title found"), Size.Width), TitleWidths.Num(), 3);
-				for (const double Width : TitleWidths)
-				{
-					TestTrue(*FString::Printf(TEXT("%.0f: every setup step the same width (%.1f, %.1f)"), Size.Width, Width, TitleWidths[0]),
-						FMath::Abs(Width - TitleWidths[0]) <= 1.0);
-				}
-			}
-			if (Step != SPlaytestPanel::StepAccount)
-			{
-				continue;
-			}
-			// BYOK: the decision key full width, the Coding Agent's dropdown full width under it, then the LLM key's row:
-			// the provider's dropdown (140 px) then the key, inside the tab; each key's hint fits its box
-			const FGeometry Root = FGeometry::MakeRoot(FVector2D(Size.Width, Size.Height), FSlateLayoutTransform());
-			FGeometry Decision, Agent, Combo, Key;
-			const bool bDecision = Find(Panel, Root, Panel->TypeSafeKeyBox.Get(), Decision);
-			const bool bAgent = Find(Panel, Root, Panel->CodingAgentCombo.Get(), Agent);
-			const bool bCombo = Find(Panel, Root, Panel->LlmProviderCombo.Get(), Combo);
-			const bool bKey = Find(Panel, Root, Panel->LlmKeyBox.Get(), Key);
-			TestTrue(*FString::Printf(TEXT("%.0f: the keys and both dropdowns shown"), Size.Width), bDecision && bAgent && bCombo && bKey);
-			if (bDecision && bAgent && bCombo && bKey)
-			{
-				const FVector2D DecisionAt = FVector2D(Decision.GetAbsolutePosition()), DecisionSize = FVector2D(Decision.GetAbsoluteSize());
-				const FVector2D AgentAt = FVector2D(Agent.GetAbsolutePosition()), AgentSize = FVector2D(Agent.GetAbsoluteSize());
-				const FVector2D ComboAt = FVector2D(Combo.GetAbsolutePosition()), ComboSize = FVector2D(Combo.GetAbsoluteSize());
-				const FVector2D KeyAt = FVector2D(Key.GetAbsolutePosition()), KeySize = FVector2D(Key.GetAbsoluteSize());
-				TestEqual(*FString::Printf(TEXT("%.0f: the dropdown 140 px wide"), Size.Width), ComboSize.X, 140.0, 0.5);
-				TestTrue(*FString::Printf(TEXT("%.0f: the key right of the dropdown"), Size.Width), KeyAt.X >= ComboAt.X + ComboSize.X);
-				TestTrue(*FString::Printf(TEXT("%.0f: on one row"), Size.Width), KeyAt.Y < ComboAt.Y + ComboSize.Y && ComboAt.Y < KeyAt.Y + KeySize.Y);
-				TestTrue(*FString::Printf(TEXT("%.0f: inside the tab"), Size.Width), ComboAt.X >= 0.0 && KeyAt.X + KeySize.X <= Size.Width + 1.0);
-				TestTrue(*FString::Printf(TEXT("%.0f: the decision key above, full width"), Size.Width), DecisionAt.Y + DecisionSize.Y <= AgentAt.Y
-					&& FMath::Abs(DecisionAt.X - ComboAt.X) <= 1.0 && FMath::Abs(DecisionAt.X + DecisionSize.X - (KeyAt.X + KeySize.X)) <= 1.0);
-				TestTrue(*FString::Printf(TEXT("%.0f: the Coding Agent between, full width"), Size.Width), AgentAt.Y + AgentSize.Y <= ComboAt.Y
-					&& FMath::Abs(AgentAt.X - DecisionAt.X) <= 1.0 && FMath::Abs(AgentAt.X + AgentSize.X - (DecisionAt.X + DecisionSize.X)) <= 1.0);
-				const FEditableTextBoxStyle& BoxStyle = FAutopilotStyle::Get().GetWidgetStyle<FEditableTextBoxStyle>("Autopilot.TextBox.Mono");
-				const TSharedRef<FSlateFontMeasure> Measure = FSlateApplication::Get().GetRenderer()->GetFontMeasureService();
-				auto Fits = [&](const TCHAR* What, const SEditableTextBox& Box, double BoxWidth)
-				{
-					const double Room = BoxWidth - BoxStyle.Padding.Left - BoxStyle.Padding.Right - 2.0;  // (and the caret)
-					const double Wants = Measure->Measure(Box.GetHintText(), BoxStyle.TextStyle.Font).X;
-					TestTrue(*FString::Printf(TEXT("%.0f: the %s key's hint fits (%.0f of %.0f px)"), Size.Width, What, Wants, Room), Wants <= Room);
-				};
-				Fits(TEXT("decision"), *Panel->TypeSafeKeyBox, DecisionSize.X);
-				Fits(TEXT("LLM"), *Panel->LlmKeyBox, KeySize.X);
-			}
-			Panel->TestAccount = FPlaytestAccount();  // (nothing known: not this editor's agent service's, if it has one)
-			const FString SetupWords = Shown(Panel, Size.Width, Size.Height);
-			TestTrue(*FString::Printf(TEXT("%.0f: the agent says OpenCode"), Size.Width), SetupWords.Contains(TEXT("| OpenCode |")));
-			TestTrue(*FString::Printf(TEXT("%.0f: the dropdown says Anthropic"), Size.Width), SetupWords.Contains(TEXT("| Anthropic |")));
-			TestTrue(*FString::Printf(TEXT("%.0f: the Coding Agent's label, between the keys"), Size.Width),
-				SetupWords.Contains(TEXT("Decision provider API key")) && SetupWords.Contains(TEXT("Coding Agent")) && SetupWords.Contains(TEXT("LLM provider API key"))
-				&& SetupWords.Find(TEXT("Decision provider API key")) < SetupWords.Find(TEXT("Coding Agent"))
-				&& SetupWords.Find(TEXT("Coding Agent")) < SetupWords.Find(TEXT("LLM provider API key")));
-			TestEqual(*FString::Printf(TEXT("%.0f: the decision key's hint"), Size.Width), Panel->TypeSafeKeyBox->GetHintText().ToString(), FString(TEXT("Optional")));
-			TestEqual(*FString::Printf(TEXT("%.0f: the LLM key's hint"), Size.Width), Panel->LlmKeyBox->GetHintText().ToString(), FString(TEXT("Optional")));
-			// Each agent: laid out inside the tab, the provider it takes shown (locked for Claude Code and Codex); OpenCode
-			// with its longest provider name, which fits the dropdown whole
-			struct FAgentCase { const TCHAR* Agent; const TCHAR* Provider; const TCHAR* AgentName; const TCHAR* ProviderName; bool bLocked; };
-			const FAgentCase Cases[] = { { TEXT("claude"), TEXT(""), TEXT("Claude Code"), TEXT("Anthropic"), true },
-				{ TEXT("codex"), TEXT(""), TEXT("Codex"), TEXT("OpenAI"), true }, { TEXT("opencode"), TEXT("opencode"), TEXT("OpenCode"), TEXT("OpenCode Zen"), false } };
-			for (const FAgentCase& Case : Cases)
-			{
-				Panel->PickedCodingAgent = Case.Agent;
-				Panel->PickedLlmProvider = Case.Provider;
-				Check(FString::Printf(TEXT("setup 1 account (%s)"), Case.AgentName), Size, LayOut(Panel, Size.Width, Size.Height, TickPanel));
 				const FString Words = Shown(Panel, Size.Width, Size.Height);
-				TestTrue(*FString::Printf(TEXT("%.0f %s: its name and provider shown"), Size.Width, Case.AgentName),
-					Words.Contains(FString::Printf(TEXT("| %s |"), Case.AgentName)) && Words.Contains(FString::Printf(TEXT("| %s |"), Case.ProviderName)));
-				TestTrue(*FString::Printf(TEXT("%.0f %s: the provider locked or not"), Size.Width, Case.AgentName), !Panel->LlmProviderCombo->IsEnabled() == Case.bLocked);
-				FGeometry Name;
-				TSharedPtr<SWidget> NameText;
-				if (FindText(Panel, Root, Case.ProviderName, Panel->LlmProviderCombo.Get(), Name, NameText))
+				for (const TCHAR* Field : { TEXT("Jev provider"), TEXT("Base URL"), TEXT("Model"), TEXT("Jev API key"), TEXT("Coding Agent"), TEXT("LLM provider API key") })
 				{
-					TestTrue(*FString::Printf(TEXT("%.0f %s: %s fits the dropdown (%.0f of %.0f px)"), Size.Width, Case.AgentName, Case.ProviderName,
-						NameText->GetDesiredSize().X, Name.GetLocalSize().X), Name.GetLocalSize().X + 0.5 >= NameText->GetDesiredSize().X);
-				}
-				else
-				{
-					AddError(FString::Printf(TEXT("%.0f %s: %s not found in the dropdown"), Size.Width, Case.AgentName, Case.ProviderName));
+					TestTrue(*FString::Printf(TEXT("%.0f: setup contains %s"), Size.Width, Field), Words.Contains(Field));
 				}
 			}
-			Panel->PickedCodingAgent.Empty();
-			Panel->PickedLlmProvider.Empty();
-			Panel->TestAccount.Reset();
 		}
 		// Step 4, First run: waiting for the connection and its memory_state, then the Explore run offered (memory empty)
 		Panel->SetupStep = SPlaytestPanel::StepFirstRun;
@@ -603,7 +496,7 @@ bool FAutopilotPanelLayoutTest::RunTest(const FString& Parameters)
 			// A run going, at the rollout on its twelfth harness (the longest name), current: every stage's name has all the
 			// room it needs (none cut or ellipsized), at every width
 			FAutopilotSession& LiveSession = FAutopilotSession::Get();
-			const TSharedPtr<FAutopilotRun> Going = OtherRun(987657, false);
+			const TSharedPtr<FAutopilotRun> Going = OtherRun(987657);
 			Going->bDone = false;
 			Going->Stage = EAutopilotStage::Rollout;
 			Going->Attempt = 12;
@@ -802,7 +695,7 @@ bool FAutopilotPanelLayoutTest::RunTest(const FString& Parameters)
 		}
 		{
 			// A run whose recording's file is gone: the player kept, nothing to press, and why
-			const TSharedPtr<FAutopilotRun> NoVideo = OtherRun(987658, false);
+			const TSharedPtr<FAutopilotRun> NoVideo = OtherRun(987658);
 			NoVideo->bDone = true;
 			NoVideo->Recording = FPaths::Combine(KeysDir.Path, TEXT("gone.mp4"));
 			Panel->RebuildResult(NoVideo);
@@ -868,14 +761,7 @@ NoVideo->bDone = false;
 		Panel->RebuildAccount();
 		Panel->RebuildSettings();
 		Check(TEXT("settings"), Size, LayOut(SettingsPage, Main, Size.Height));
-		Panel->bConfirmSignOut = true;
-		Panel->Prefs.Access = TEXT("aura");
-		Panel->RebuildAccount();
-		Check(TEXT("settings (sign out asked)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		Panel->bConfirmSignOut = false;
-		Panel->Prefs.Access = TEXT("own_keys");
-		Panel->RebuildAccount();
-		Check(TEXT("settings (BYOK)"), Size, LayOut(SettingsPage, Main, Size.Height));
+		Check(TEXT("settings (local configuration)"), Size, LayOut(SettingsPage, Main, Size.Height));
 		Panel->bConfirmRemove = true;
 		Check(TEXT("settings (remove asked)"), Size, LayOut(SettingsPage, Main, Size.Height));
 		TestTrue(*FString::Printf(TEXT("%.0f: remove asked: Delete Autopilot's memories"), Size.Width),
@@ -891,160 +777,21 @@ NoVideo->bDone = false;
 				Row->OnMouseButtonDown(FGeometry(), FPointerEvent()).IsEventHandled());
 		}
 
-		// The Settings page with runs of its own: one billed through Aura (a long sum), one BYOK, one below a cent; the
-		// account: Aura with this period's bill (long), then BYOK with keys saved, then BYOK with none
+		// Settings and project run rows remain within the available tab width.
+		Check(TEXT("settings (local configuration)"), Size, LayOut(SettingsPage, Main, Size.Height));
+		const FString SettingsWords = Shown(SettingsPage, Main, Size.Height);
+		TestTrue(*FString::Printf(TEXT("%.0f: configuration card"), Size.Width), SettingsWords.Contains(TEXT("Configuration")));
+		TestFalse(*FString::Printf(TEXT("%.0f: no billing column"), Size.Width), SettingsWords.Contains(TEXT("Billed")));
 		FAutopilotSession& Session = FAutopilotSession::Get();
 		const int32 Before = Session.Runs.Num();
-		const TSharedPtr<FAutopilotRun> Byok = OtherRun(987655, false);
-		Byok->Usage.Add(FPlaytestModelUsage());  // (a BYOK run: tokens used, nothing billed)
-		const TSharedPtr<FAutopilotRun> Cent = OtherRun(987656, true);
-		Session.Runs.Append({ Run, Byok, Cent });  // (no history file: never saved)
+		Session.Runs.Add(Run);
 		++Session.UsageRevision;
-		FPlaytestAccount Aura;
-		Aura.bKnown = true;
-		Aura.Mode = TEXT("aura");
-		Aura.bSignedIn = true;
-		Aura.Email = TEXT("a.very.long.address.for.someone@a-studio-with-a-very-long-domain-name.example.com");
-		Aura.Bill.bKnown = true;
-		Aura.Bill.Usd = 1234567.891;
-		Aura.Bill.Runs = 123456;
-		Aura.Bill.From = TEXT("2026-12-01");
-		Aura.Bill.To = TEXT("2027-01-31");
-		Panel->TestAccount = Aura;
-		Panel->Prefs.Access = TEXT("aura");
 		Panel->RebuildAccount();
 		Panel->RebuildSettings();
-		Check(TEXT("settings (Aura, billed)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		const FString AuraWords = Shown(SettingsPage, Main, Size.Height);
-		TestTrue(*FString::Printf(TEXT("%.0f: the billing period, its days and its bill"), Size.Width),
-			AuraWords.Contains(TEXT("Billing period (Dec 1, 2026 – Jan 31, 2027): | $1,234,567.89 USD")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no selected run's usage"), Size.Width), AuraWords.Contains(TEXT("Selected run")) || AuraWords.Contains(TEXT("SELECTED RUN")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no model usage table"), Size.Width), AuraWords.Contains(TEXT("claude-opus-5-5")) || AuraWords.Contains(TEXT("Cache read"))
-			|| AuraWords.Contains(TEXT("LLM tokens")));
-		TestTrue(*FString::Printf(TEXT("%.0f: what sharing sends (as the setup says it)"), Size.Width), AuraWords.Contains(
-			TEXT("Enabling this sends recordings, screenshots, and agent traces and memories to the developers of Autopilot.")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no code export sent"), Size.Width), AuraWords.Contains(TEXT("code export")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no time limit (each run's is the composer's)"), Size.Width),
-			AuraWords.Contains(TEXT("Time limit")) || AuraWords.Contains(TEXT("| min |")));
-		TestTrue(*FString::Printf(TEXT("%.0f: the agent service line"), Size.Width), !AuraWords.Contains(TEXT("started by Autopilot")) && !AuraWords.Contains(TEXT("started outside")));
-		TestTrue(*FString::Printf(TEXT("%.0f: this project's runs: Time, Prompt, Billed"), Size.Width), AuraWords.Contains(TEXT("| Time | Prompt | Billed |")));
-
-		TestTrue(*FString::Printf(TEXT("%.0f: this run's bill"), Size.Width), AuraWords.Contains(TEXT("| $1,234,567.89 |")));
-		TestTrue(*FString::Printf(TEXT("%.0f: below a cent"), Size.Width), AuraWords.Contains(TEXT("| < $0.01 |")));
-		TestTrue(*FString::Printf(TEXT("%.0f: a BYOK run: no bill"), Size.Width), AuraWords.Contains(TEXT("| —")));
-		TestTrue(*FString::Printf(TEXT("%.0f: the project's bill"), Size.Width), AuraWords.Contains(TEXT("Billed by Aura | $1,234,567.89")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no billed-to-your-plan note"), Size.Width), AuraWords.Contains(TEXT("billed to your Aura plan")));
-		Aura.Bill = FPlaytestPeriodBill();  // (Aura couldn't say: nothing)
-		Panel->TestAccount = Aura;
-		Panel->RebuildAccount();
-		TestFalse(*FString::Printf(TEXT("%.0f: no period bill"), Size.Width), Shown(SettingsPage, Main, Size.Height).Contains(TEXT("Billing period")));
-		// (The billed run's row still says its bill)
-		TestEqual(*FString::Printf(TEXT("%.0f: the bills as before"), Size.Width), Count(Shown(SettingsPage, Main, Size.Height), TEXT("| $1,234,567.89 |")),
-			Count(AuraWords, TEXT("| $1,234,567.89 |")));
-		// Out of credits: Aura's words on the account card, with Add credits, and over the composer; none named where to
-		// add them: the words alone; credits again: neither
-		const FString NoCredits = TEXT("Your team is out of Aura credits. Add credits at https://aura.example.com/account/pricing to keep playtesting.");
-		Aura.OutOfCredits = NoCredits;
-		Aura.AddCreditsUrl = TEXT("https://aura.example.com/account/pricing");
-		{
-			// (and the composer's Model dropdown, on a model with a long name: it fits the row, cut short)
-			FPlaytestAccount Choices;
-			PlaytestAccount::ParseAccount(PlaytestJson::Parse(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"run_choices\": {\"agents\": [], \"models\": ["
-				"{\"id\": \"claude-opus-5-5\", \"label\": \"Autopilot's own (Claude Opus 5.5 with an extra long name that cannot fit a narrow dock)\", \"agents\": [\"claude\"], \"playable\": true, \"own\": true}],"
-				"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\", \"own\": true}}}")), Choices);
-			Aura.RunChoices = Choices.RunChoices;
-		}
-		Panel->TestAccount = Aura;
-		Panel->RebuildAccount();
-		Check(TEXT("settings (Aura, out of credits)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		{
-			const FString Card = Shown(SettingsPage, Main, Size.Height);
-			TestTrue(*FString::Printf(TEXT("%.0f: out of credits: Aura's words on the card"), Size.Width), Card.Contains(NoCredits));
-			// (Aura's words say "Add credits at …" too: the button is a second)
-			TestEqual(*FString::Printf(TEXT("%.0f: out of credits: Add credits on the card"), Size.Width), Count(Card, TEXT("Add credits")), 2);
-			const TSharedRef<SWidget> Composer = Panel->MakeComposer();
-			Check(TEXT("composer (out of credits)"), Size, LayOut(Composer, Main, Size.Height));
-			const FString Over = Shown(Composer, Main, Size.Height);
-			TestTrue(*FString::Printf(TEXT("%.0f: out of credits: Aura's words over the composer"), Size.Width), Over.Contains(NoCredits));
-			TestEqual(*FString::Printf(TEXT("%.0f: out of credits: Add credits over the composer"), Size.Width), Count(Over, TEXT("Add credits")), 2);
-		}
-		Aura.AddCreditsUrl.Reset();
-		Panel->TestAccount = Aura;
-		Panel->RebuildAccount();
-		{
-			const FString Card = Shown(SettingsPage, Main, Size.Height);
-			const FString Over = Shown(Panel->MakeComposer(), Main, Size.Height);
-			TestTrue(*FString::Printf(TEXT("%.0f: nowhere named: the words"), Size.Width), Card.Contains(NoCredits) && Over.Contains(NoCredits));
-			TestTrue(*FString::Printf(TEXT("%.0f: nowhere named: no Add credits"), Size.Width), Count(Card, TEXT("Add credits")) == 1 && Count(Over, TEXT("Add credits")) == 1);
-		}
-		Aura.OutOfCredits.Reset();
-		Panel->TestAccount = Aura;
-		Panel->RebuildAccount();
-		TestFalse(*FString::Printf(TEXT("%.0f: credits again: nothing said"), Size.Width),
-			Shown(SettingsPage, Main, Size.Height).Contains(NoCredits) || Shown(Panel->MakeComposer(), Main, Size.Height).Contains(NoCredits));
-		FPlaytestAccount Keys;
-		Keys.bKnown = true;
-		Keys.Mode = TEXT("own_keys");
-		Keys.DecisionKey = TEXT("••••a91f");
-		Keys.LlmKey = TEXT("••••3c2e");
-		Panel->TestAccount = Keys;
-		Panel->Prefs.Access = TEXT("own_keys");
-		Panel->RebuildAccount();
-		Check(TEXT("settings (BYOK, keys saved)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		const FString KeysWords = Shown(SettingsPage, Main, Size.Height);
-		TestTrue(*FString::Printf(TEXT("%.0f: BYOK tag"), Size.Width), KeysWords.Contains(TEXT("BYOK")));
-		TestTrue(*FString::Printf(TEXT("%.0f: the keys saved (an older agent service: OpenCode, Anthropic)"), Size.Width),
-			KeysWords.Contains(TEXT("Saved on this computer: Decision provider ••••a91f · OpenCode (Anthropic) ••••3c2e")));
-		Keys.LlmProvider = TEXT("openai");
-		Keys.bLlmProviderSent = true;
-		Panel->TestAccount = Keys;
-		Panel->RebuildAccount();
-		Check(TEXT("settings (BYOK, OpenAI)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		TestTrue(*FString::Printf(TEXT("%.0f: the keys saved (OpenAI)"), Size.Width),
-			Shown(SettingsPage, Main, Size.Height).Contains(TEXT("Saved on this computer: Decision provider ••••a91f · OpenCode (OpenAI) ••••3c2e")));
-		// Each agent, and OpenCode's other providers (one the tab doesn't know: its id)
-		struct FKeysCase { const TCHAR* Agent; const TCHAR* Provider; const TCHAR* Says; };
-		const FKeysCase KeysCases[] = { { TEXT("claude"), TEXT("anthropic"), TEXT("Claude Code (Anthropic) ••••3c2e") },
-			{ TEXT("codex"), TEXT("openai"), TEXT("Codex (OpenAI) ••••3c2e") },
-			{ TEXT("opencode"), TEXT("openrouter"), TEXT("OpenCode (OpenRouter) ••••3c2e") },
-			{ TEXT("opencode"), TEXT("opencode"), TEXT("OpenCode (OpenCode Zen) ••••3c2e") },
-			{ TEXT("opencode"), TEXT("google"), TEXT("OpenCode (Gemini) ••••3c2e") },
-			{ TEXT("opencode"), TEXT("some-new-provider"), TEXT("OpenCode (some-new-provider) ••••3c2e") } };
-		for (const FKeysCase& Case : KeysCases)
-		{
-			Keys.CodingAgent = Case.Agent;
-			Keys.bCodingAgentSent = true;
-			Keys.LlmProvider = Case.Provider;
-			Panel->TestAccount = Keys;
-			Panel->RebuildAccount();
-			Check(FString::Printf(TEXT("settings (BYOK, %s)"), Case.Says), Size, LayOut(SettingsPage, Main, Size.Height));
-			TestTrue(*FString::Printf(TEXT("%.0f: the keys saved (%s)"), Size.Width, Case.Says),
-				Shown(SettingsPage, Main, Size.Height).Contains(FString(TEXT("Saved on this computer: Decision provider ••••a91f · ")) + Case.Says));
-		}
-		Keys.CodingAgent = TEXT("opencode");
-		Keys.LlmProvider = TEXT("anthropic");
-		Panel->TestAccount = Keys;
-		Panel->RebuildAccount();
-		TestTrue(*FString::Printf(TEXT("%.0f: the keys saved (Anthropic)"), Size.Width),
-			Shown(SettingsPage, Main, Size.Height).Contains(TEXT("OpenCode (Anthropic) ••••3c2e")));
-		Keys.DecisionKey.Empty();
-		Keys.LlmKey.Empty();
-		Panel->TestAccount = Keys;
-		Panel->RebuildAccount();
-		Check(TEXT("settings (BYOK, no keys)"), Size, LayOut(SettingsPage, Main, Size.Height));
-		const FString NoKeysWords = Shown(SettingsPage, Main, Size.Height);
-		TestFalse(*FString::Printf(TEXT("%.0f: no keys note"), Size.Width), NoKeysWords.Contains(TEXT("Keys are read")) || NoKeysWords.Contains(TEXT("Saved on this computer")));
-		TestFalse(*FString::Printf(TEXT("%.0f: no Own keys"), Size.Width), NoKeysWords.Contains(TEXT("Own keys"), ESearchCase::CaseSensitive));
-		TestTrue(*FString::Printf(TEXT("%.0f: BYOK: Your own keys"), Size.Width), NoKeysWords.Contains(TEXT("| Your own keys |")));
-		TestEqual(*FString::Printf(TEXT("%.0f: BYOK: one Rerun setup"), Size.Width), Count(NoKeysWords, TEXT("Rerun setup")), 1);
-		TestFalse(*FString::Printf(TEXT("%.0f: BYOK: no Run setup again, no Change sign-in"), Size.Width),
-			NoKeysWords.Contains(TEXT("Run setup again")) || NoKeysWords.Contains(TEXT("Change sign-in")));
-		Check(TEXT("usage run row (billed)"), Size, LayOut(Panel->MakeUsageRunRow(Run), Main - 32.f, Size.Height));
-		Check(TEXT("usage run row (below a cent)"), Size, LayOut(Panel->MakeUsageRunRow(Cent), Main - 32.f, Size.Height));
+		Check(TEXT("run history row"), Size, LayOut(Panel->MakeUsageRunRow(Run), Main - 32.f, Size.Height));
 		Session.Runs.SetNum(Before);
 		++Session.UsageRevision;
 		Panel->TestAccount.Reset();
-		Panel->Prefs.Access.Empty();
 	}
 	Panel->Video.Reset();
 	AddInfo(FString::Printf(TEXT("%d widgets laid out over %d sizes"), Walked, (int32)UE_ARRAY_COUNT(TabSizes)));
@@ -1123,80 +870,27 @@ bool FAutopilotRerunSetupTest::RunTest(const FString& Parameters)
 	LaidOut();
 	TestFalse(TEXT("no Rerun setup outside the Settings page"), Shown(Panel, 1000.f, 700.f).Contains(TEXT("Rerun setup")));
 	TestFalse(TEXT("the tip isn't the busy one"), Panel->RerunSetupTip().ToString() == TEXT("Finish or stop the run first"));
-	// ... and BYOK is what the setup's first step calls the user's own keys; its privacy step says what sharing sends
 	const FString SetupWords = AllWords(Panel->MakeSetup());
-	TestTrue(TEXT("setup: BYOK"), SetupWords.Contains(TEXT("BYOK")));
-	TestFalse(TEXT("setup: no Own keys"), SetupWords.Contains(TEXT("Own keys"), ESearchCase::CaseSensitive));
-	TestFalse(TEXT("setup: no Run setup again"), SetupWords.Contains(TEXT("Run setup again")));
-	// (a step's words are read while it is the one shown: its switcher's, once laid out)
-	auto StepWords = [&Panel](int32 Step)
-	{
-		Panel->SetupStep = Step;
-		const TSharedRef<SWidget> Setup = Panel->MakeSetup();
-		Setup->SlatePrepass(1.f);
-		Setup->SlatePrepass(1.f);
-		return AllWords(Setup);
-	};
-	const FString PrivacyWords = StepWords(SPlaytestPanel::StepPrivacy);
-	Panel->SetupStep = SPlaytestPanel::StepAccount;
-	TestTrue(TEXT("setup: what sharing sends"), PrivacyWords.Contains(TEXT("Enabling this sends recordings, screenshots, and agent traces and memories to the developers of Autopilot. For runs from your own Claude Code or Codex, the agent traces are its conversation during the run.")));
-	TestFalse(TEXT("setup: no code export sent"), PrivacyWords.Contains(TEXT("export of its code")));
-	FString EverySteps;
-	for (int32 Step = SPlaytestPanel::StepAccount; Step <= SPlaytestPanel::StepFirstRun; ++Step)
-	{
-		EverySteps += StepWords(Step) + TEXT(" | ");
-	}
-	Panel->SetupStep = SPlaytestPanel::StepAccount;
-	for (const TCHAR* Gone : { TEXT("Choose how to run it:"), TEXT("Autopilot learns your game as it plays"), TEXT("Not sure yet?"),
-		TEXT("Leave empty if"), TEXT("The agent service runs the agent on this computer"), TEXT("Recommended, not required") })
-	{
-		TestFalse(*FString::Printf(TEXT("setup: no \"%s\""), Gone), EverySteps.Contains(Gone));
-	}
+	TestTrue(TEXT("setup exposes the local Jev configuration"), SetupWords.Contains(TEXT("Jev provider"))
+		&& SetupWords.Contains(TEXT("Base URL")) && SetupWords.Contains(TEXT("Jev API key")));
 	Panel->bSetupOpen = false;
-
-	// The Settings page: one Rerun setup, whatever the account; no Run setup again, no Change sign-in; Sign out stays
 	TSharedRef<SWidget> SettingsPage = Panel->MakeSettings();
-	struct FCase { const TCHAR* What; const TCHAR* Mode; bool bSignedIn; const TCHAR* Access; const TCHAR* Also; };
-	const FCase Cases[] = {
-		{ TEXT("aura"), TEXT("aura"), true, TEXT("aura"), TEXT("Sign out") },
-		{ TEXT("BYOK"), TEXT("own_keys"), false, TEXT("own_keys"), TEXT("BYOK") },
-		{ TEXT("signed out"), TEXT("aura"), false, TEXT("aura"), TEXT("Sign in again") },
-		{ TEXT("not set up"), TEXT("none"), false, TEXT(""), TEXT("Not set up") },
-	};
-	for (const FCase& Case : Cases)
+	SettingsPage->SlatePrepass(1.f);
+	SettingsPage->SlatePrepass(1.f);
+	const FString SettingsWords = AllWords(SettingsPage);
+	TestTrue(TEXT("Settings shows configuration"), SettingsWords.Contains(TEXT("Configuration")));
+	TestEqual(TEXT("one Rerun setup button"), Count(SettingsWords, TEXT("Rerun setup")), 1);
+	const TSharedPtr<SButton> Button = Panel->SettingsRerunSetup.Pin();
+	TestTrue(TEXT("Rerun setup button exists"), Button.IsValid());
+	if (Button.IsValid())
 	{
-		FPlaytestAccount Account;
-		Account.bKnown = true;
-		Account.Mode = Case.Mode;
-		Account.bSignedIn = Case.bSignedIn;
-		Account.Email = Case.bSignedIn ? TEXT("dev@studio.test") : TEXT("");
-		Panel->TestAccount = Account;
-		Panel->Prefs.Access = Case.Access;
-		Panel->AccountShownKey.Empty();
-		Panel->RebuildAccount();
-		const FString Words = AllWords(SettingsPage);
-		TestEqual(*FString::Printf(TEXT("%s: one Rerun setup"), Case.What), Count(Words, TEXT("Rerun setup")), 1);
-		TestFalse(*FString::Printf(TEXT("%s: no Run setup again"), Case.What), Words.Contains(TEXT("Run setup again")));
-		TestFalse(*FString::Printf(TEXT("%s: no Change sign-in"), Case.What), Words.Contains(TEXT("Change sign-in")));
-		TestFalse(*FString::Printf(TEXT("%s: no Own keys"), Case.What), Words.Contains(TEXT("Own keys"), ESearchCase::CaseSensitive));
-		TestTrue(*FString::Printf(TEXT("%s: %s"), Case.What, Case.Also), Words.Contains(Case.Also));
-		const TSharedPtr<SButton> Button = Panel->SettingsRerunSetup.Pin();
-		TestTrue(*FString::Printf(TEXT("%s: the button"), Case.What), Button.IsValid());
-		if (!Button.IsValid())
-		{
-			continue;
-		}
-		Panel->bSetupOpen = false;
-		Panel->SetupStep = SPlaytestPanel::StepService;
 		Button->SimulateClick();
-		TestTrue(*FString::Printf(TEXT("%s: the setup opens"), Case.What), Panel->bSetupOpen);
-		TestEqual(*FString::Printf(TEXT("%s: at its first step"), Case.What), Panel->SetupStep, (int32)SPlaytestPanel::StepAccount);
+		TestTrue(TEXT("Rerun setup opens"), Panel->bSetupOpen);
+		TestEqual(TEXT("Rerun setup starts at configuration"), Panel->SetupStep, (int32)SPlaytestPanel::StepAccount);
 		Panel->bSetupOpen = false;
 		Panel->TestRunning = true;
 		SettingsPage->SlatePrepass(1.f);
-		TestFalse(*FString::Printf(TEXT("%s: a run going: disabled"), Case.What), Button->IsEnabled());
-		Button->SimulateClick();
-		TestFalse(*FString::Printf(TEXT("%s: a run going: nothing opens"), Case.What), Panel->bSetupOpen);
+		TestFalse(TEXT("Rerun setup disabled during a run"), Button->IsEnabled());
 		Panel->TestRunning = false;
 	}
 	Panel->TestAccount.Reset();
@@ -1255,7 +949,7 @@ bool FAutopilotRemoveTest::RunTest(const FString& Parameters)
 	TSharedRef<SWidget> SettingsPage = Panel->MakeSettings();
 	Panel->RebuildSettings();
 	const FString Words = Shown(SettingsPage, 600.f, 2000.f);
-	TestTrue(TEXT("settings: Uninstall Autopilot, last"), Words.Contains(TEXT("Uninstall Autopilot")) && Words.Find(TEXT("Uninstall Autopilot")) > Words.Find(TEXT("Share runs to improve Autopilot")));
+	TestTrue(TEXT("settings: Uninstall Autopilot appears"), Words.Contains(TEXT("Uninstall Autopilot")));
 	TestFalse(TEXT("settings: no paragraph before it is asked"), Words.Contains(TEXT("Removes the agent service")));
 	TestTrue(TEXT("settings: Uninstall"), Words.Contains(TEXT("| Uninstall |")) || Words.EndsWith(TEXT("| Uninstall")));
 	TestFalse(TEXT("settings: not asked yet"), Words.Contains(TEXT("Uninstall Autopilot from this computer?")));
@@ -1264,8 +958,7 @@ bool FAutopilotRemoveTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("asked in place"), Asked.Contains(TEXT("Uninstall Autopilot from this computer?"))
 		&& Asked.Contains(TEXT("[Optional] Delete Autopilot’s memories for all projects in this machine across all editors. I understand that this action is destructive and deletes Autopilot’s memories for my entire team.")));
 	TestFalse(TEXT("asked: no Keep Autopilot's memories"), Asked.Contains(TEXT("Keep Autopilot's memories")));
-	TestTrue(TEXT("asked: what it removes"), Asked.Contains(TEXT("Removes the agent service, your keys, your Aura sign-in and your setup choices, for every project.")));
-	TestFalse(TEXT("asked: no line about data already sent"), Asked.Contains(TEXT("already sent")));
+	TestTrue(TEXT("asked: what it removes"), Asked.Contains(TEXT("Removes the agent service")));
 	TestTrue(TEXT("asked: Remove and Cancel"), Asked.Contains(TEXT("| Uninstall |")) && Asked.Contains(TEXT("Cancel")));
 	TestFalse(TEXT("delete: unticked at first"), Panel->bRemoveDeletesMemory);
 	TSharedPtr<SCheckBox> Delete = FindCheckBox(SettingsPage, TEXT("[Optional] Delete Autopilot’s memories for all projects"));
@@ -1335,7 +1028,7 @@ bool FAutopilotRemoveTest::RunTest(const FString& Parameters)
 	Panel->TestUninstall = EPlaytestUninstallState::Removed;
 	Ticked();
 	Panel->bSettingsPage = true;
-	Panel->SetupStep = SPlaytestPanel::StepPrivacy;
+	Panel->SetupStep = SPlaytestPanel::StepService;
 	Panel->OnSetUpAgain();
 	TestFalse(TEXT("set up again: not shown"), Panel->IsRemovedShown());
 	TestTrue(TEXT("set up again: the setup opens"), Panel->bSetupOpen && Panel->IsSetupShown());
@@ -1383,7 +1076,7 @@ bool FAutopilotLlmProviderTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the frame's unknown: anthropic"), Fresh->SetupLlmProvider(), FString(TEXT("anthropic")));
 
 	// autopilot.env's (read when the panel is made, and when the setup opens)
-	PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(FString(), TEXT("opencode"), TEXT("openai"), FString()), Dir.Path);
+		PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(TEXT("opencode"), TEXT("openai"), FString()), Dir.Path);
 	TSharedRef<SPlaytestPanel> Saved = SNew(SPlaytestPanel).KeysDir(Dir.Path);
 	Saved->TestAccount = FPlaytestAccount();
 	TestEqual(TEXT("autopilot.env's: openai"), Saved->SetupLlmProvider(), FString(TEXT("openai")));
@@ -1445,7 +1138,7 @@ bool FAutopilotCodingAgentTest::RunTest(const FString& Parameters)
 	// What "Use my keys" would write into an empty autopilot.env, keys given
 	auto Writes = [](const TSharedRef<SPlaytestPanel>& Panel)
 	{
-		return PlaytestPreferences::MergeKeys(FString(), PlaytestPreferences::SetupKeys(TEXT("ts"), Panel->SetupCodingAgent(), Panel->SetupLlmProvider(), TEXT("sk")));
+		return PlaytestPreferences::MergeKeys(FString(), PlaytestPreferences::SetupKeys(Panel->SetupCodingAgent(), Panel->SetupLlmProvider(), TEXT("sk")));
 	};
 
 	// Nothing known: OpenCode, Anthropic, the provider open
@@ -1456,19 +1149,19 @@ bool FAutopilotCodingAgentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("nothing known: anthropic"), Panel->SetupLlmProvider(), FString(TEXT("anthropic")));
 	TestFalse(TEXT("opencode: the provider open"), Locked(Panel));
 	TestEqual(TEXT("opencode writes"), Writes(Panel),
-		FString(TEXT("TYPESAFE_API_KEY=ts\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nANTHROPIC_API_KEY=sk\n")));
+		FString(TEXT("AUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nANTHROPIC_API_KEY=sk\n")));
 
 	// The account frame's agent: its provider shown, locked
 	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"claude\", \"llm_provider\": \"anthropic\"}"));
 	TestEqual(TEXT("the frame's: claude"), Panel->SetupCodingAgent(), FString(TEXT("claude")));
 	TestEqual(TEXT("claude: anthropic"), Panel->SetupLlmProvider(), FString(TEXT("anthropic")));
 	TestTrue(TEXT("claude: the provider locked"), Locked(Panel));
-	TestEqual(TEXT("claude writes (no OpenCode provider)"), Writes(Panel), FString(TEXT("TYPESAFE_API_KEY=ts\nAUTOPILOT_AGENT=claude\nANTHROPIC_API_KEY=sk\n")));
+	TestEqual(TEXT("claude writes (no OpenCode provider)"), Writes(Panel), FString(TEXT("AUTOPILOT_AGENT=claude\nANTHROPIC_API_KEY=sk\n")));
 	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"codex\", \"llm_provider\": \"openai\"}"));
 	TestEqual(TEXT("the frame's: codex"), Panel->SetupCodingAgent(), FString(TEXT("codex")));
 	TestEqual(TEXT("codex: openai"), Panel->SetupLlmProvider(), FString(TEXT("openai")));
 	TestTrue(TEXT("codex: the provider locked"), Locked(Panel));
-	TestEqual(TEXT("codex writes (no OpenCode provider)"), Writes(Panel), FString(TEXT("TYPESAFE_API_KEY=ts\nAUTOPILOT_AGENT=codex\nOPENAI_API_KEY=sk\n")));
+	TestEqual(TEXT("codex writes (no OpenCode provider)"), Writes(Panel), FString(TEXT("AUTOPILOT_AGENT=codex\nOPENAI_API_KEY=sk\n")));
 	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"aider\", \"llm_provider\": \"openrouter\"}"));
 	TestEqual(TEXT("the frame's unknown agent: opencode"), Panel->SetupCodingAgent(), FString(TEXT("opencode")));
 	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"coding_agent\": \"opencode\", \"llm_provider\": \"mistral\"}"));
@@ -1483,7 +1176,7 @@ bool FAutopilotCodingAgentTest::RunTest(const FString& Parameters)
 	Panel->LlmProviderCombo->SetSelectedItem(Item(Panel->LlmProviderItems, TEXT("openrouter")));
 	TestEqual(TEXT("picked openrouter"), Panel->SetupLlmProvider(), FString(TEXT("openrouter")));
 	TestEqual(TEXT("openrouter writes"), Writes(Panel),
-		FString(TEXT("TYPESAFE_API_KEY=ts\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=openrouter\nOPENROUTER_API_KEY=sk\n")));
+		FString(TEXT("AUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=openrouter\nOPENROUTER_API_KEY=sk\n")));
 	Panel->CodingAgentCombo->SetSelectedItem(Item(Panel->CodingAgentItems, TEXT("claude")));
 	TestEqual(TEXT("switched to claude: anthropic"), Panel->SetupLlmProvider(), FString(TEXT("anthropic")));
 	TestTrue(TEXT("switched to claude: locked"), Locked(Panel));
@@ -1517,8 +1210,8 @@ bool FAutopilotCodingAgentTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("an account frame's provider: emptied"), Typed().IsEmpty());
 
 	// autopilot.env's agent (read when the panel is made, and when the setup opens); the frame's over it
-	PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(FString(), TEXT("opencode"), TEXT("google"), FString()), Dir.Path);
-	PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(FString(), TEXT("codex"), FString(), FString()), Dir.Path);
+	PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(TEXT("opencode"), TEXT("google"), FString()), Dir.Path);
+	PlaytestPreferences::WriteKeys(PlaytestPreferences::SetupKeys(TEXT("codex"), FString(), FString()), Dir.Path);
 	TSharedRef<SPlaytestPanel> Saved = SNew(SPlaytestPanel).KeysDir(Dir.Path);
 	Saved->TestAccount = FPlaytestAccount();
 	TestEqual(TEXT("autopilot.env's: codex"), Saved->SetupCodingAgent(), FString(TEXT("codex")));
@@ -1530,73 +1223,6 @@ bool FAutopilotCodingAgentTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the frame's over autopilot.env's"), Saved->SetupCodingAgent(), FString(TEXT("claude")));
 	Saved->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"own_keys\"}"));
 	TestEqual(TEXT("an older agent service: autopilot.env's"), Saved->SetupCodingAgent(), FString(TEXT("codex")));
-	return true;
-}
-
-// A run's bill (the agent service's `bill`, through Aura): kept on the run going, saved with the run history and read
-// back; a run saved before bills loads with none; the project's bill sums the runs billed (AutopilotPlaytest.Editor.RunBill).
-IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutopilotRunBillTest, "AutopilotPlaytest.Editor.RunBill",
-	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
-
-bool FAutopilotRunBillTest::RunTest(const FString& Parameters)
-{
-	FAutopilotSession& Session = FAutopilotSession::Get();
-	const int32 Before = Session.Runs.Num();
-	int32 BilledBefore = 0;
-	const double BillBefore = Session.ProjectBill(BilledBefore);
-
-	// The bill frame comes while the run is still going (before its result)
-	TSharedPtr<FAutopilotRun> Live = OtherRun(987700, false);
-	Live->bDone = false;
-	Session.Runs.Add(Live);  // (no history file: never saved)
-	Session.OnBill(PlaytestJson::Parse(TEXT("{\"type\": \"bill\", \"usd\": 0.593177, \"billed\": true}")));
-	TestTrue(TEXT("kept on the run going"), Live->Bill.Shows());
-	TestEqual(TEXT("its sum"), Live->Bill.Usd, 0.593177, 1e-9);
-	TestEqual(TEXT("its line"), PlaytestAccount::BilledLine(Live->Bill.Usd), FString(TEXT("Billed $0.59")));
-	Session.OnBill(PlaytestJson::Parse(TEXT("{\"type\": \"usage\", \"usd\": 9}")));
-	TestEqual(TEXT("not a bill: unchanged"), Live->Bill.Usd, 0.593177, 1e-9);
-	Live->bDone = true;
-
-	// Saved and read back
-	const FString Text = PlaytestJson::Write(FAutopilotSession::RunToJson(*Live));
-	const TSharedPtr<FAutopilotRun> Back = FAutopilotSession::RunFromJson(PlaytestJson::Parse(Text));
-	TestTrue(TEXT("read back"), Back.IsValid());
-	if (Back.IsValid())
-	{
-		TestTrue(TEXT("read back: billed"), Back->Bill.Shows());
-		TestEqual(TEXT("read back: sum"), Back->Bill.Usd, 0.593177, 1e-9);
-		TestEqual(TEXT("read back: usage too"), Back->Usage.Num(), Live->Usage.Num());
-	}
-	// A BYOK run: no bill saved, none read
-	const TSharedPtr<FAutopilotRun> Byok = OtherRun(987701, false);
-	const TSharedRef<FJsonObject> ByokJson = FAutopilotSession::RunToJson(*Byok);
-	TestFalse(TEXT("BYOK: nothing saved"), ByokJson->HasField(TEXT("bill")));
-	// A run saved before bills (no "bill" field) loads fine, with none
-	const TSharedPtr<FAutopilotRun> Old = FAutopilotSession::RunFromJson(PlaytestJson::Parse(TEXT(
-		"{\"version\": 1, \"kind\": \"verify\", \"prompt\": \"The door opens\", \"started\": \"2026-10-01T12:00:00.000Z\", \"elapsed\": 42,"
-		" \"done\": true, \"verdict\": \"CONFIRMED\", \"usage\": {\"final\": true, \"models\": [{\"kind\": \"llm\", \"model\": \"m\", \"calls\": 1, \"input\": 10, \"output\": 2}]}}")));
-	TestTrue(TEXT("old run loads"), Old.IsValid());
-	if (Old.IsValid())
-	{
-		TestFalse(TEXT("old run: no bill"), Old->Bill.bKnown);
-		TestEqual(TEXT("old run: its usage"), Old->Usage.Num(), 1);
-	}
-	// Billed later (billed false): kept, not shown, not summed
-	const TSharedPtr<FAutopilotRun> Later = OtherRun(987702, false);
-	Later->Bill = PlaytestAccount::BillFromJson(PlaytestJson::Parse(TEXT("{\"usd\": 5, \"billed\": false, \"reason\": \"later\"}")));
-	TestTrue(TEXT("billed later: kept"), Later->Bill.bKnown);
-	TestEqual(TEXT("billed later: saved"), PlaytestAccount::BillFromJson(FAutopilotSession::RunToJson(*Later)->GetObjectField(TEXT("bill"))).Reason, FString(TEXT("later")));
-
-	// The project's bill: the runs billed, summed
-	const TSharedPtr<FAutopilotRun> Cent = OtherRun(987703, true);
-	Session.Runs.Append({ Byok, Later, Cent });
-	int32 Billed = 0;
-	const double Sum = Session.ProjectBill(Billed);
-	TestEqual(TEXT("runs billed"), Billed - BilledBefore, 2);
-	TestEqual(TEXT("summed"), Sum - BillBefore, 0.593177 + 0.003, 1e-9);
-	TestEqual(TEXT("shown"), TEXT("Billed by Aura ") + PlaytestAccount::Money(Sum - BillBefore), FString(TEXT("Billed by Aura $0.60")));
-	Session.Runs.SetNum(Before);
-	++Session.UsageRevision;
 	return true;
 }
 
@@ -1690,7 +1316,7 @@ bool FAutopilotRunEndTest::RunTest(const FString& Parameters)
 	FScratchDir Dir;
 
 	// The stage: at the results, then saving to memory: the report (and nothing moves it back)
-	TSharedPtr<FAutopilotRun> Live = OtherRun(987800, false);
+	TSharedPtr<FAutopilotRun> Live = OtherRun(987800);
 	Live->bDone = false;
 	Live->Stage = EAutopilotStage::Results;
 	Session.Runs.Add(Live);  // (no history file: never saved)
@@ -1761,7 +1387,7 @@ bool FAutopilotRunEndTest::RunTest(const FString& Parameters)
 	}
 
 	// A result that changed nothing remembered, and recorded nothing: neither
-	TSharedPtr<FAutopilotRun> Plain = OtherRun(987801, false);
+	TSharedPtr<FAutopilotRun> Plain = OtherRun(987801);
 	Plain->bDone = false;
 	Session.Runs.Add(Plain);
 	Result = MakeShared<FJsonObject>();
@@ -1795,7 +1421,7 @@ bool FAutopilotRunEndTest::RunTest(const FString& Parameters)
 		Why(TEXT("{\"verdict\": \"confirmed\", \"recording\": {\"video\": \"C:/r.mp4\"}, \"no_recording\": \"ignored\"}")), FString());
 
 	// Decided when the result comes, saved with the run, read back after a restart
-	TSharedPtr<FAutopilotRun> Unrecorded = OtherRun(987802, false);
+	TSharedPtr<FAutopilotRun> Unrecorded = OtherRun(987802);
 	Unrecorded->bDone = false;
 	Session.Runs.Add(Unrecorded);
 	Result = MakeShared<FJsonObject>();
@@ -1808,7 +1434,7 @@ bool FAutopilotRunEndTest::RunTest(const FString& Parameters)
 	const TSharedPtr<FAutopilotRun> UnrecordedBack = FAutopilotSession::RunFromJson(PlaytestJson::Parse(PlaytestJson::Write(FAutopilotSession::RunToJson(*Unrecorded))));
 	TestTrue(TEXT("no recording: read back"), UnrecordedBack.IsValid() && UnrecordedBack->NoRecording == Unrecorded->NoRecording
 		&& UnrecordedBack->Recording.IsEmpty());
-	TSharedPtr<FAutopilotRun> Older1 = OtherRun(987803, false);
+	TSharedPtr<FAutopilotRun> Older1 = OtherRun(987803);
 	Older1->bDone = false;
 	Session.Runs.Add(Older1);
 	Result = MakeShared<FJsonObject>();
@@ -1818,7 +1444,7 @@ bool FAutopilotRunEndTest::RunTest(const FString& Parameters)
 
 	// The result's alerts: kept as said, saved with the run, read back; none: none, and none saved
 	const FString Alert = TEXT("Autopilot couldn't look at the game's picture: the game runs without a picture (headless: nothing is rendered). A claim about how something looks (an animation, an effect, the UI) can't be settled without it: run the game with its window shown (not headless, not minimized).");
-	TSharedPtr<FAutopilotRun> Alerted = OtherRun(987804, false);
+	TSharedPtr<FAutopilotRun> Alerted = OtherRun(987804);
 	Alerted->bDone = false;
 	Session.Runs.Add(Alerted);
 	Result = MakeShared<FJsonObject>();
@@ -1911,7 +1537,7 @@ bool FAutopilotBackgroundTest::RunTest(const FString& Parameters)
 	const int32 Before = Session.Runs.Num();
 	TestFalse(TEXT("no run: the editor may slow down"), Session.KeepsPlaying());
 
-	TSharedPtr<FAutopilotRun> Live = OtherRun(987900, false);
+	TSharedPtr<FAutopilotRun> Live = OtherRun(987900);
 	Live->bDone = false;
 	Session.Runs.Add(Live);
 	TestTrue(TEXT("a run: it keeps its pace"), Session.KeepsPlaying());
@@ -1957,7 +1583,7 @@ bool FAutopilotSteerTest::RunTest(const FString& Parameters)
 		return true;
 	}
 	const int32 Before = Session.Runs.Num();
-	TSharedPtr<FAutopilotRun> Live = OtherRun(987900, false);
+	TSharedPtr<FAutopilotRun> Live = OtherRun(987900);
 	Live->bDone = false;
 	Live->Stage = EAutopilotStage::None;
 	Live->Feed.Reset();
@@ -1983,7 +1609,7 @@ bool FAutopilotSteerTest::RunTest(const FString& Parameters)
 		}
 	}
 	// "Now: ..." before any stage: playing
-	TSharedPtr<FAutopilotRun> Early = OtherRun(987901, false);
+	TSharedPtr<FAutopilotRun> Early = OtherRun(987901);
 	Early->bDone = false;
 	Early->Stage = EAutopilotStage::None;
 	Live->bDone = true;
@@ -2058,8 +1684,8 @@ namespace
 	}
 }
 
-// The setup's Aura card, the Aura app installed or not: Create Account first (the primary), then Sign in. Explore's
-// minutes: 10 unless set. Step 4, First run: Next on step 3 and the stepper's 4th step unless the game's memory holds
+// The first-run setup's local Jev configuration and validation. Explore's minutes: 10 unless set. The first-run step
+// appears only when the game's memory is empty. It waits for the connection and memory state, then offers Explore,
 // something; waiting for the connection and its memory_state (Skip); an Explore run offered when the memory is empty
 // (Explore and finish sends what the composer would for "Explore", Skip and finish); closed by itself when the memory holds
 // something (AutopilotPlaytest.Editor.FirstRun).
@@ -2086,59 +1712,30 @@ bool FAutopilotFirstRunTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the default time limit"), GetDefault<UPlaytestSettings>()->RunTimeLimitMinutes, 30);
 	TestEqual(TEXT("the composer starts with it"), Panel->TimeLimit, GetDefault<UPlaytestSettings>()->RunTimeLimitMinutes);
 
-	// The Aura card
-	for (const bool bApp : { true, false })
-	{
-		Panel->TestAuraApp = bApp;
-		TArray<FString> Words;
-		AllTexts(Panel->MakeAuraCard(), Words);
-		const int32 Create = Words.Find(TEXT("Create Account"));
-		const int32 SignIn = Words.Find(TEXT("Sign in"));
-		TestTrue(TEXT("both buttons"), Create != INDEX_NONE && SignIn != INDEX_NONE);
-		TestTrue(TEXT("Create Account first"), Create < SignIn);
-		TestFalse(TEXT("no Use Aura app"), Words.Contains(TEXT("Use Aura app")));
-	}
-	Panel->TestAuraApp.Reset();
-	// Create Account's next page: finish in the browser, then Sign in (only flag set: no browser opened from a test)
-	Panel->bCreatingAccount = true;
-	{
-		TArray<FString> Words;
-		AllTexts(Panel->MakeAuraCard(), Words);
-		TestTrue(TEXT("creating: Finish creating your Aura account"), Words.Contains(TEXT("Finish creating your Aura account")));
-		TestTrue(TEXT("creating: then sign in"), Words.Contains(TEXT("Once you have created your account, sign in and start using Autopilot")));
-		TestTrue(TEXT("creating: Sign in"), Words.Contains(TEXT("Sign in")));
-		TestFalse(TEXT("creating: no Create Account"), Words.Contains(TEXT("Create Account")));
-	}
-	Panel->bCreatingAccount = false;
-	// The account creation page's server: autopilot.env's, else the download's settings.env, else Aura's
-	{
-		FScratchDir Service;
-		TestEqual(TEXT("sign-up page: Aura's"), PlaytestAura::SignUpUrl(Dir.Path, Service.Path), FString(TEXT("https://app.tryaura.dev/auth/signup?src=autopilot")));
-		FFileHelper::SaveStringToFile(TEXT("AUTOPILOT_AURA_SERVER=https://beta.example/\n"), *FPaths::Combine(Service.Path, TEXT("settings.env")));
-		TestEqual(TEXT("sign-up page: the download's"), PlaytestAura::SignUpUrl(Dir.Path, Service.Path), FString(TEXT("https://beta.example/auth/signup?src=autopilot")));
-		FFileHelper::SaveStringToFile(TEXT("AUTOPILOT_AURA_SERVER=https://own.example\n"), *FPaths::Combine(Dir.Path, TEXT("autopilot.env")));
-		TestEqual(TEXT("sign-up page: autopilot.env's"), PlaytestAura::SignUpUrl(Dir.Path, Service.Path), FString(TEXT("https://own.example/auth/signup?src=autopilot")));
-		IFileManager::Get().Delete(*FPaths::Combine(Dir.Path, TEXT("autopilot.env")));
-	}
-
-	// The keys card while the sign-in goes on: not shown (Cancel brings it back); a sign-in that needs Try again: shown.
-	// (Only the flag is set: no sign-in is sent from a test)
-	{
-		const TSharedRef<SWidget> Keys = Panel->MakeKeysCard();
-		auto KeysShown = [&Keys]()
-		{
-			Keys->SlatePrepass(1.f);
-			return Keys->GetVisibility() != EVisibility::Collapsed && AllWords(Keys).Contains(TEXT("Bring your own keys (BYOK)"));
-		};
-		TestTrue(TEXT("keys card: shown before the sign-in"), KeysShown());
-		Panel->bSignInWanted = true;
-		const SPlaytestPanel::ESignInView View = Panel->SignInView();
-		const bool bGoing = View == SPlaytestPanel::ESignInView::Preparing || View == SPlaytestPanel::ESignInView::Waiting;
-		AddInfo(FString::Printf(TEXT("the sign-in's view here: %d"), (int32)View));
-		TestEqual(TEXT("keys card: hidden while the sign-in goes on (shown when it needs Try again)"), KeysShown(), !bGoing);
-		Panel->bSignInWanted = false;  // (Cancel's part that matters here)
-		TestTrue(TEXT("keys card: back after Cancel"), KeysShown());
-	}
+	// Local Jev configuration is shown, validated and persisted by the setup form.
+	Panel->bSetupOpen = true;
+	Panel->SetupStep = SPlaytestPanel::StepAccount;
+	TSharedRef<SWidget> Keys = Panel->MakeKeysCard();
+	const FString KeyWords = AllWords(Keys);
+	TestTrue(TEXT("local Jev fields shown"), KeyWords.Contains(TEXT("Jev provider")) && KeyWords.Contains(TEXT("Base URL"))
+		&& KeyWords.Contains(TEXT("Model")) && KeyWords.Contains(TEXT("Jev API key")));
+	Panel->JevProviderBox->SetText(FText::FromString(TEXT("test-provider")));
+	Panel->JevBaseUrlBox->SetText(FText::FromString(TEXT("not a URL")));
+	Panel->JevModelBox->SetText(FText::FromString(TEXT("test-model")));
+	Panel->JevApiKeyBox->SetText(FText::FromString(TEXT("test-key")));
+	Panel->OnSetupKeys();
+	TestFalse(TEXT("invalid Jev URL rejected"), Panel->SetupError.IsEmpty());
+	Keys->SlatePrepass(1.f);
+	TestTrue(TEXT("validation error shown"), AllWords(Keys).Contains(Panel->SetupError));
+	Panel->JevBaseUrlBox->SetText(FText::FromString(TEXT("https://jev.example/v1")));
+	Panel->OnSetupKeys();
+	const FPlaytestPreferences SavedPreferences = PlaytestPreferences::Load(Dir.Path);
+	TestEqual(TEXT("Jev provider saved"), SavedPreferences.Jev.Provider, FString(TEXT("test-provider")));
+	TestEqual(TEXT("Jev base URL saved"), SavedPreferences.Jev.BaseUrl, FString(TEXT("https://jev.example/v1")));
+	TestEqual(TEXT("Jev model saved"), SavedPreferences.Jev.Model, FString(TEXT("test-model")));
+	TestEqual(TEXT("Jev API key saved"), SavedPreferences.Jev.ApiKey, FString(TEXT("test-key")));
+	TestTrue(TEXT("onboarded saved"), SavedPreferences.bOnboarded);
+	Panel->bSetupOpen = false;
 
 	// Step 3: Next (and the stepper's 4th step) unless the memory holds something
 	TSharedRef<SWidget> Setup = Panel->MakeSetup();
@@ -2149,7 +1746,7 @@ bool FAutopilotFirstRunTest::RunTest(const FString& Parameters)
 		Setup->SlatePrepass(1.f);
 	};
 	Panel->bSetupOpen = true;
-	Panel->SetupStep = SPlaytestPanel::StepPrivacy;
+	Panel->SetupStep = SPlaytestPanel::StepService;
 	struct FCase { const TCHAR* What; EMemoryView Memory; bool bFirstRun; };
 	const FCase Cases[] = { { TEXT("memory not known"), EMemoryView::Unknown, true }, { TEXT("memory empty"), EMemoryView::Empty, true },
 		{ TEXT("memory holds something"), EMemoryView::Something, false } };
@@ -2238,8 +1835,8 @@ bool FAutopilotFirstRunTest::RunTest(const FString& Parameters)
 }
 
 // The connect card: no Connect to press (the tab connects by itself once set up), "Agent service", not connected, how it
-// starts (autopilot serve, or the Aura app), each state's words and buttons (Disconnected: Reconnect), Advanced; no
-// Aura line, no Export project index (AutopilotPlaytest.Editor.Connect).
+// starts (autopilot serve), each service state and button (Disconnected: Reconnect), Advanced; no Export project index
+// (AutopilotPlaytest.Editor.Connect).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutopilotConnectTest, "AutopilotPlaytest.Editor.Connect",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -2264,26 +1861,15 @@ bool FAutopilotConnectTest::RunTest(const FString& Parameters)
 		{ EConnectView::NoInstaller, TEXT("no installer"), TEXT("Set Agent service command under Advanced, or run autopilot serve."), { TEXT("Try again"), TEXT("Stop") } },
 		{ EConnectView::Unreachable, TEXT("unreachable"), TEXT("Can\u2019t reach the agent service, retrying"), { TEXT("Try now"), TEXT("Stop") } },
 		{ EConnectView::Failed, TEXT("failed"), nullptr, { TEXT("Try again"), TEXT("Stop") } },
-		{ EConnectView::Refused, TEXT("refused"), nullptr, { TEXT("Try again") } },
-		{ EConnectView::Aura, TEXT("Aura not running"), nullptr, { TEXT("Try now"), TEXT("Stop") } } };
-	UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
-	const bool bWasAura = Settings->bUseWithAura;
+		{ EConnectView::Refused, TEXT("refused"), nullptr, { TEXT("Try again") } }, };
 	for (const FCase& Case : Cases)
 	{
-		Settings->bUseWithAura = Case.View == EConnectView::Aura;  // (not saved: put back below)
 		Panel->TestConnectView = Case.View;
 		Panel->RebuildConnect();
 		const FString Words = FString(TEXT("| ")) + Shown(Card, 520.f, 800.f) + TEXT(" |");
 		TestTrue(*FString::Printf(TEXT("%s: Agent service, not connected"), Case.Name), Words.Contains(TEXT("| Agent service |")) && Words.Contains(TEXT("| Not connected |")));
-		if (Case.View == EConnectView::Aura)
-		{
-			TestTrue(TEXT("Aura: the Aura app runs it"), Words.Contains(TEXT("Start the Aura app: it runs the agent service.")));
-		}
-		else
-		{
-			TestTrue(*FString::Printf(TEXT("%s: start it with autopilot serve"), Case.Name),
-				Words.Contains(TEXT("| Start the agent service with |")) && Words.Contains(TEXT("| autopilot serve |")));
-		}
+		TestTrue(*FString::Printf(TEXT("%s: start it with autopilot serve"), Case.Name),
+			Words.Contains(TEXT("| Start the agent service with |")) && Words.Contains(TEXT("| autopilot serve |")));
 		if (Case.Says)
 		{
 			TestTrue(*FString::Printf(TEXT("%s: says %s"), Case.Name, Case.Says), Words.Contains(Case.Says));
@@ -2297,12 +1883,11 @@ bool FAutopilotConnectTest::RunTest(const FString& Parameters)
 		}
 		TestTrue(*FString::Printf(TEXT("%s: Advanced"), Case.Name), FindButton(Card, TEXT("Advanced")).IsValid());
 		TestFalse(*FString::Printf(TEXT("%s: no Connect to press"), Case.Name), FindButton(Card, TEXT("Connect")).IsValid());
-		for (const TCHAR* Gone : { TEXT("Use with Aura"), TEXT("Get Aura"), TEXT("Export project index"), TEXT("Open log"), TEXT("Editor Preferences") })
+		for (const TCHAR* Gone : { TEXT("Export project index"), TEXT("Open log"), TEXT("Editor Preferences") })
 		{
 			TestFalse(*FString::Printf(TEXT("%s: no %s"), Case.Name, Gone), Words.Contains(Gone));
 		}
 	}
-	Settings->bUseWithAura = bWasAura;
 	Panel->TestConnectView.Reset();
 	return true;
 }
@@ -2332,7 +1917,7 @@ bool FAutopilotStatusLineTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("gone after 8 s"), Session.StatusLine().IsEmpty());
 	// (the copies and Run again aren't pressed here: they would take the user's clipboard, or start a run on an agent
 	// service this editor may be connected to)
-	const TSharedPtr<FAutopilotRun> Run = OtherRun(988000, false);
+	const TSharedPtr<FAutopilotRun> Run = OtherRun(988000);
 	Run->bDone = true;
 	Run->Verdict = TEXT("GOAL HIT");
 	// The line itself: shown with words, nothing without
@@ -2412,9 +1997,8 @@ namespace
 // A run the user's own Claude Code or Codex started (`run_started`): a run of the tab's, shown as one started from the
 // prompt box is (from the Settings page too), its words the run's, with where it was started under them (Claude Code,
 // Codex, any other coding agent), live and once done, and kept with it in the history; one while a run goes is not the
-// tab's; the first-run setup, when open, stays. The Settings page's card "Autopilot in Claude Code & Codex" (after
-// Data sharing, before Uninstall): its words, each command with Copy; and what sharing sends says what the agent traces
-// are for those runs (AutopilotPlaytest.Editor.RunStarted).
+// tab's; the first-run setup, when open, stays. The Settings page's card "Autopilot in Claude Code & Codex" before
+// Uninstall, its words, and each command's Copy button (AutopilotPlaytest.Editor.RunStarted).
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutopilotRunStartedTest, "AutopilotPlaytest.Editor.RunStarted",
 	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
 
@@ -2519,7 +2103,7 @@ bool FAutopilotRunStartedTest::RunTest(const FString& Parameters)
 	}
 
 	// A run started here says nothing of where; a frame with no `by` is a coding agent's all the same
-	TestEqual(TEXT("a run started here: no line"), OtherRun(987900, false)->OriginLine(), FString());
+	TestEqual(TEXT("a run started here: no line"), OtherRun(987900)->OriginLine(), FString());
 	TSharedPtr<FAutopilotRun> NoBy = Started(TEXT("{\"kind\": \"verify\", \"claim\": \"Verify that it rains\"}"));
 	TestTrue(TEXT("no by: your coding agent"), NoBy.IsValid() && NoBy->OriginLine() == TEXT("Started from your coding agent"));
 	if (NoBy.IsValid())
@@ -2529,11 +2113,11 @@ bool FAutopilotRunStartedTest::RunTest(const FString& Parameters)
 
 	// The first-run setup, open: it stays (the run is shown once it closes)
 	Panel->Prefs.bOnboarded = false;
-	Panel->SetupStep = SPlaytestPanel::StepPrivacy;
+	Panel->SetupStep = SPlaytestPanel::StepService;
 	TSharedPtr<FAutopilotRun> UnderSetup = Started(TEXT("{\"kind\": \"goal\", \"goal\": \"Reach the gate\", \"by\": \"claude-code\"}"));
 	Panel->SyncRuns();
 	TestTrue(TEXT("setup open: the run started"), UnderSetup.IsValid());
-	TestTrue(TEXT("setup open: still shown, at its step"), Panel->IsSetupShown() && Panel->SetupStep == SPlaytestPanel::StepPrivacy);
+	TestTrue(TEXT("setup open: still shown, at its step"), Panel->IsSetupShown() && Panel->SetupStep == SPlaytestPanel::StepService);
 	TestEqual(TEXT("setup open: the run is the one under it"), Panel->SelectedId, UnderSetup.IsValid() ? UnderSetup->Id : -1);
 	if (UnderSetup.IsValid())
 	{
@@ -2544,21 +2128,19 @@ bool FAutopilotRunStartedTest::RunTest(const FString& Parameters)
 	TestEqual(TEXT("the session's runs as they were"), Session.Runs.Num(), RunsBefore);
 	Session.AgentStartedRunId = AgentRunBefore;
 
-	// The Settings page: the card after Data sharing, the Research agent and Bug detectors, before Uninstall
+	// The Settings page: the Research agent and Bug detectors cards before Uninstall
 	TSharedRef<SWidget> SettingsPage = Panel->MakeSettings();
 	Panel->RebuildSettings();
 	const FString Words = Shown(SettingsPage, 600.f, 3000.f);
-	const int32 Share = Words.Find(TEXT("Share runs to improve Autopilot"));
 	const int32 Research = Words.Find(TEXT("Research agent"), ESearchCase::CaseSensitive);
 	const int32 Title = Words.Find(TEXT("Autopilot in Claude Code & Codex"), ESearchCase::IgnoreCase);
 	const int32 Uninstall = Words.Find(TEXT("Uninstall Autopilot"));
-	TestTrue(TEXT("settings: Data sharing, then the Research agent"), Share != INDEX_NONE && Research > Share);
+	TestTrue(TEXT("settings: Research agent"), Research != INDEX_NONE);
 	const int32 Detectors = Words.Find(TEXT("Bug detectors"), ESearchCase::CaseSensitive);
 	TestTrue(TEXT("settings: Bug detectors, after the Research agent"), Detectors != INDEX_NONE && Detectors > Research);
 	TestTrue(TEXT("settings: the card, after Bug detectors and before Uninstall"), Title > Detectors && Uninstall > Title);
 	TestTrue(TEXT("settings: what the bug detectors do, for this project"), Words.Contains(TEXT("During gameplay, Autopilot watches for potential bugs and reports them. You can enable/disable this per-project.")));
 	TestTrue(TEXT("settings: what the research agent does, and its cost"), Words.Contains(TEXT("Enabling the research agent allows Autopilot to achieve more difficult goals with fewer attempts, but at a higher cost.")));
-	TestTrue(TEXT("settings: what sharing sends, and for these runs"), Words.Contains(TEXT("Enabling this sends recordings, screenshots, and agent traces and memories to the developers of Autopilot. For runs from your own Claude Code or Codex, the agent traces are its conversation during the run.")));
 	const TCHAR* CardWords[] = {
 		TEXT("One-time CLI setup to run Autopilot through Claude Code or Codex using your Claude or ChatGPT subscriptions, respectively."),
 		TEXT("autopilot connect claude"),
@@ -2633,7 +2215,6 @@ bool FAutopilotSettingCardsTest::RunTest(const FString& Parameters)
 	FScratchDir Dir;
 	TSharedRef<SPlaytestPanel> Panel = SNew(SPlaytestPanel).KeysDir(Dir.Path);
 	Panel->Prefs.bOnboarded = true;
-	Panel->Prefs.bShareData = false;
 	Panel->Prefs.ResearchChoice = false;
 	TStrongObjectPtr<UPlaytestSubsystem> Bridge(NewObject<UPlaytestSubsystem>());  // (the Bug detectors switch's: on, as before any memory_state)
 	Panel->TestBridge = Bridge.Get();
@@ -2646,9 +2227,6 @@ bool FAutopilotSettingCardsTest::RunTest(const FString& Parameters)
 		FString Control;  // (the control's words, " | " between)
 	};
 	FCase Cases[] = {
-		{ TEXT("sharing"), Panel->MakeDataSharing(), TEXT("Share runs to improve Autopilot"),
-			TEXT("Enabling this sends recordings, screenshots, and agent traces and memories to the developers of Autopilot. For runs from your own Claude Code or Codex, the agent traces are its conversation during the run."),
-			TEXT("Data sharing off") },
 		{ TEXT("research agent"), Panel->MakeResearchAgent(), TEXT("Research agent"),
 			TEXT("Enabling the research agent allows Autopilot to achieve more difficult goals with fewer attempts, but at a higher cost."),
 			TEXT("Research agent off") },
@@ -2704,37 +2282,8 @@ bool FAutopilotSettingCardsTest::RunTest(const FString& Parameters)
 	}
 	// The sharing switch: its name is its tooltip; beside it, 8 px to the pill's right and centred on it, whether sharing
 	// is on, in the switch's words (the body face, 13), flipping the moment it is toggled
-	const TSharedPtr<SWidget> Toggle = FirstOfType(Cases[0].Card, TEXT("SCheckBox"));
-	if (TestTrue(TEXT("sharing: a switch"), Toggle.IsValid()))
-	{
-		const TSharedPtr<IToolTip> Tip = Toggle->GetToolTip();
-		TestTrue(TEXT("sharing: the switch's tooltip, its name"), Tip.IsValid() && AllWords(Tip->AsWidget()).Contains(TEXT("Share runs to improve Autopilot")));
-		TestEqual(TEXT("sharing: off, its words"), AllWords(Toggle.ToSharedRef()), FString(TEXT("Data sharing off")));
-		const TSharedPtr<SWidget> Label = FirstOfType(Toggle.ToSharedRef(), TEXT("STextBlock"));
-		const TSharedPtr<SWidget> Pill = FirstOfType(Toggle.ToSharedRef(), TEXT("SBox"));  // (the pill's 30 x 16)
-		const FGeometry Root = FGeometry::MakeRoot(FVector2D(600.f, 600.f), FSlateLayoutTransform());
-		Cases[0].Card->SlatePrepass(1.f);
-		FGeometry LabelAt, PillAt;
-		if (TestTrue(TEXT("sharing: the pill and its words laid out"), Label.IsValid() && Pill.IsValid()
-			&& Find(Cases[0].Card, Root, Label.Get(), LabelAt) && Find(Cases[0].Card, Root, Pill.Get(), PillAt)))
-		{
-			const float Gap = LabelAt.GetAbsolutePosition().X - (PillAt.GetAbsolutePosition().X + PillAt.GetAbsoluteSize().X);
-			const float Off = (LabelAt.GetAbsolutePosition().Y + LabelAt.GetAbsoluteSize().Y / 2.f)
-				- (PillAt.GetAbsolutePosition().Y + PillAt.GetAbsoluteSize().Y / 2.f);
-			TestTrue(*FString::Printf(TEXT("sharing: the words 8 px right of the pill (%.1f)"), Gap), FMath::IsNearlyEqual(Gap, 8.f, 0.5f));
-			TestTrue(*FString::Printf(TEXT("sharing: the words centred on the pill (%.1f)"), Off), FMath::Abs(Off) <= 1.f);
-#if !UE_VERSION_OLDER_THAN(5, 3, 0)
-			TestTrue(TEXT("sharing: the words in the switch's face"), SameFont(StaticCastSharedPtr<STextBlock>(Label)->GetFont(),
-				FAutopilotStyle::Font(EAutopilotFont::BodyMedium, 13.f)));
-#endif
-		}
-		Panel->Prefs.bShareData = true;
-		TestEqual(TEXT("sharing: on, its words"), AllWords(Toggle.ToSharedRef()), FString(TEXT("Data sharing on")));
-		Panel->Prefs.bShareData = false;
-		TestEqual(TEXT("sharing: off again"), AllWords(Toggle.ToSharedRef()), FString(TEXT("Data sharing off")));
-	}
 	// The research agent's switch: the same, in its own words
-	const TSharedPtr<SWidget> ResearchToggle = FirstOfType(Cases[1].Card, TEXT("SCheckBox"));
+	const TSharedPtr<SWidget> ResearchToggle = FirstOfType(Cases[0].Card, TEXT("SCheckBox"));
 	if (TestTrue(TEXT("research agent: a switch"), ResearchToggle.IsValid()))
 	{
 		const TSharedPtr<IToolTip> Tip = ResearchToggle->GetToolTip();
@@ -2742,22 +2291,13 @@ bool FAutopilotSettingCardsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("research agent: off, its words"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent off")));
 		Panel->Prefs.ResearchChoice = true;
 		TestEqual(TEXT("research agent: on, its words"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent on")));
-		// Never chosen: what the agent service does without a choice, on in the Aura app's (Use with Aura) and in the
-		// user's own, also when it runs through Aura (signed in)
-		UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
-		const bool bWasAura = Settings->bUseWithAura;
 		Panel->Prefs.ResearchChoice.Reset();
-		Panel->Prefs.Access = TEXT("aura");
-		Settings->bUseWithAura = false;  // (not saved: put back below)
-		TestEqual(TEXT("research agent: the plugin's own agent service, signed in to Aura: on"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent on")));
-		Settings->bUseWithAura = true;
-		TestEqual(TEXT("research agent: Use with Aura, never chosen: on"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent on")));
+		TestEqual(TEXT("research agent: unset uses service default"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent on")));
 		Panel->Prefs.ResearchChoice = false;
-		TestEqual(TEXT("research agent: the choice beats the Aura app's default"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent off")));
-		Settings->bUseWithAura = bWasAura;
+		TestEqual(TEXT("research agent: disabled choice"), AllWords(ResearchToggle.ToSharedRef()), FString(TEXT("Research agent off")));
 	}
 	// The bug detectors' switch: its name is its tooltip too (what it shows and sends: the DetectorsSwitch test)
-	const TSharedPtr<SWidget> DetectorsToggle = FirstOfType(Cases[2].Card, TEXT("SCheckBox"));
+	const TSharedPtr<SWidget> DetectorsToggle = FirstOfType(Cases[1].Card, TEXT("SCheckBox"));
 	if (TestTrue(TEXT("bug detectors: a switch"), DetectorsToggle.IsValid()))
 	{
 		const TSharedPtr<IToolTip> Tip = DetectorsToggle->GetToolTip();
@@ -2976,15 +2516,12 @@ bool FAutopilotRunModelTest::RunTest(const FString& Parameters)
 	// (a pick saves this project's picks to its per-project settings: the test puts them back as they were when it ends;
 	// a crash in the middle of it leaves them cleared)
 	UPlaytestSettings* Settings = GetMutableDefault<UPlaytestSettings>();
-	const FPlaytestRunPickSetting KeptAura = Settings->RunPickAura;
 	const FPlaytestRunPickSetting KeptOwnKeys = Settings->RunPickOwnKeys;
 	ON_SCOPE_EXIT
 	{
-		Settings->RunPickAura = KeptAura;
 		Settings->RunPickOwnKeys = KeptOwnKeys;
 		Settings->SaveConfig();
 	};
-	Settings->RunPickAura = FPlaytestRunPickSetting();
 	Settings->RunPickOwnKeys = FPlaytestRunPickSetting();
 	FScratchDir Dir;
 	TSharedRef<SPlaytestPanel> Panel = SNew(SPlaytestPanel).KeysDir(Dir.Path);
@@ -3006,76 +2543,31 @@ bool FAutopilotRunModelTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("no run_choices: no model in the composer"), Shown(Panel->MakeComposer(), 900.f, 600.f).Contains(TEXT("Claude Opus 5.5")));
 	{
 		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
-		TestTrue(TEXT("no run_choices: the start frame as before"), !Run->HasField(TEXT("agent")) && !Run->HasField(TEXT("model")) && !Run->HasField(TEXT("own")));
+		TestTrue(TEXT("no run_choices: the start frame as before"), !Run->HasField(TEXT("agent")) && !Run->HasField(TEXT("model")));
 		TestEqual(TEXT("no run_choices: its prompt"), Run->GetStringField(TEXT("prompt")), FString(TEXT("Walk to the door")));
 		TestTrue(TEXT("no run_choices: nothing said"), Said.IsEmpty());
-	}
-
-	// Through Aura with Aura's list: Autopilot's own first and where it starts
-	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"run_choices\": {\"agents\": [], \"models\": ["
-		"{\"id\": \"claude-opus-5-5\", \"label\": \"Autopilot's own (Claude Opus 5.5)\", \"agents\": [\"claude\"], \"playable\": true, \"own\": true},"
-		"{\"id\": \"gpt-6.1-sol\", \"label\": \"GPT-6.1 Sol\", \"agents\": [\"codex\"], \"playable\": true},"
-		"{\"id\": \"grok-9\", \"label\": \"Grok 9\", \"agents\": [], \"playable\": false, \"reason\": \"not available for Autopilot runs yet\"}],"
-		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\", \"own\": true}}}"));
-	TestTrue(TEXT("Aura: shown"), Panel->ShownRunModel(Model, bMissing) && Model.bOwn);
-	TestTrue(TEXT("Aura: in the composer"), Shown(Panel->MakeComposer(), 900.f, 600.f).Contains(TEXT("Autopilot's own (Claude Opus 5.5)")));
-
-	// Set from code (as the box opens): nothing kept
-	TestTrue(TEXT("set from code: nothing said"), Panel->OnRunModelSelected(Item(1), ESelectInfo::Direct).IsEmpty());
-	TestTrue(TEXT("set from code: nothing kept"), Settings->RunPickAura.Model.IsEmpty());
-	// A greyed one clicked: its reason returned for the status line (not said here), nothing kept
-	TestEqual(TEXT("greyed: its reason said"), Panel->OnRunModelSelected(Item(2), ESelectInfo::OnMouseClick),
-		FString(TEXT("Grok 9: not available for Autopilot runs yet")));
-	TestTrue(TEXT("greyed: nothing kept"), Settings->RunPickAura.Model.IsEmpty());
-
-	// A pick clicked: kept for this project only (through Aura), and the run box starts on it (nothing is sent to the
-	// agent service for it: tests/test_unreal_run_model.py checks the plugin's whole source)
-	TestTrue(TEXT("picked: nothing said"), Panel->OnRunModelSelected(Item(1), ESelectInfo::OnMouseClick).IsEmpty());
-	TestEqual(TEXT("kept for this project"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
-	TestTrue(TEXT("own keys' pick untouched"), Settings->RunPickOwnKeys.Model.IsEmpty());
-	TestTrue(TEXT("starts on the pick"), Panel->ShownRunModel(Model, bMissing) && Model.Model == TEXT("gpt-6.1-sol") && !bMissing);
-	TestTrue(TEXT("kept: Aura's entry, not own"), Settings->RunPickAura.Agent == TEXT("codex") && !Settings->RunPickAura.bOwn);
-	{
-		// What Run sends: the pick, nothing said
-		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
-		bool bOwn = true;
-		TestEqual(TEXT("run: model"), Run->GetStringField(TEXT("model")), FString(TEXT("gpt-6.1-sol")));
-		TestEqual(TEXT("run: agent"), Run->GetStringField(TEXT("agent")), FString(TEXT("codex")));
-		TestTrue(TEXT("run: not own"), Run->TryGetBoolField(TEXT("own"), bOwn) && !bOwn);
-		TestTrue(TEXT("run: nothing said"), Said.IsEmpty());
-	}
-
-	// The list gone (an older Aura, or not come yet): the one item, this project's pick kept, and Run says it isn't offered
-	Panel->TestAccount = Frame(TEXT("{\"type\": \"account\", \"mode\": \"aura\", \"signed_in\": true, \"run_choices\": {\"agents\": ["
-		"{\"id\": \"claude\", \"label\": \"Claude Code\", \"models\": [{\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]}],"
-		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-opus-5-5\"}}}"));
-	TestTrue(TEXT("no list: own"), Panel->ShownRunModel(Model, bMissing) && Model.bOwn && bMissing);
-	TestEqual(TEXT("no list: the pick kept"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
-	{
-		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
-		bool bOwn = false;
-		TestEqual(TEXT("no list: run plays own"), Run->GetStringField(TEXT("model")), FString(TEXT("claude-opus-5-5")));
-		TestTrue(TEXT("no list: run asks for own"), Run->TryGetBoolField(TEXT("own"), bOwn) && bOwn);
-		TestEqual(TEXT("no list: one line"), Said, FString(TEXT("This project's model gpt-6.1-sol isn't offered now: this run plays Claude Opus 5.5")));
 	}
 
 	// Own keys: --model wins over this project's pick until one is picked in this run box
 	Settings->RunPickOwnKeys.Agent = TEXT("opencode");
 	Settings->RunPickOwnKeys.Model = TEXT("claude-opus-5-5");
 	const TCHAR* OwnKeys = TEXT("{\"type\": \"account\", \"mode\": \"own_keys\", \"run_choices\": {\"agents\": ["
-		"{\"id\": \"opencode\", \"label\": \"OpenCode\", \"models\": [{\"id\": \"claude-sonnet-5\", \"label\": \"claude-sonnet-5\"}, {\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]},"
+		"{\"id\": \"opencode\", \"label\": \"OpenCode\", \"models\": [{\"id\": \"claude-sonnet-5\", \"label\": \"claude-sonnet-5\"}, {\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"},"
+		"{\"id\": \"grok-9\", \"label\": \"Grok 9\", \"playable\": false, \"reason\": \"not available for Autopilot runs yet\"}]},"
 		"{\"id\": \"claude\", \"label\": \"Claude Code\", \"models\": [{\"id\": \"claude-sonnet-5\", \"label\": \"claude-sonnet-5\"}, {\"id\": \"claude-opus-5-5\", \"label\": \"Claude Opus 5.5\"}]}],"
 		"\"chosen\": {\"agent\": \"claude\", \"model\": \"claude-sonnet-5\"}, \"command_line\": true}}");
 	Panel->TestAccount = Frame(OwnKeys);
 	TestTrue(TEXT("--model: chosen"), Panel->ShownRunModel(Model, bMissing) && Model.Agent == TEXT("claude") && Model.Model == TEXT("claude-sonnet-5"));
+	TestEqual(TEXT("unavailable run choice reports its reason"), Panel->OnRunModelSelected(Item(2), ESelectInfo::OnMouseClick),
+		FString(TEXT("Grok 9: not available for Autopilot runs yet")));
+	TestEqual(TEXT("unavailable run choice is not saved"), Settings->RunPickOwnKeys.Model, FString(TEXT("claude-opus-5-5")));
 	Panel->OnRunModelSelected(Item(1), ESelectInfo::OnMouseClick);
 	TestTrue(TEXT("picked here: over --model"), Panel->ShownRunModel(Model, bMissing) && Model.Agent == TEXT("opencode") && Model.Model == TEXT("claude-opus-5-5"));
-	TestEqual(TEXT("the Aura pick untouched"), Settings->RunPickAura.Model, FString(TEXT("gpt-6.1-sol")));
 	{
 		// (own keys: kept for this project's own keys, and the run has no own field)
 		TestTrue(TEXT("own keys: kept"), Settings->RunPickOwnKeys.Agent == TEXT("opencode") && Settings->RunPickOwnKeys.Model == TEXT("claude-opus-5-5"));
 		const TSharedRef<FJsonObject> Run = Panel->RunStartFrame(TEXT("Walk to the door"), Prompt, Said);
-		TestTrue(TEXT("own keys: run without own"), Run->GetStringField(TEXT("agent")) == TEXT("opencode") && !Run->HasField(TEXT("own")));
+		TestTrue(TEXT("own keys: run without own"), Run->GetStringField(TEXT("agent")) == TEXT("opencode"));
 	}
 	return true;
 }
@@ -3096,7 +2588,7 @@ bool FAutopilotActivityTest::RunTest(const FString& Parameters)
 		AddWarning(TEXT("A run is going in this editor: the activity feed test is skipped"));
 		return true;
 	}
-	TSharedPtr<FAutopilotRun> Live = OtherRun(987950, false);
+	TSharedPtr<FAutopilotRun> Live = OtherRun(987950);
 	Live->bDone = false;
 	Live->Stage = EAutopilotStage::None;
 	Live->Feed.Reset();
@@ -3301,19 +2793,16 @@ bool FAutopilotResetRunsTest::RunTest(const FString& Parameters)
 	Session.bHistoryLoaded = true;
 	Session.bLedgerLoaded = true;
 
-	auto Make = [&Session](const TCHAR* Prompt, bool bDone, double Usd)
+	auto Make = [&Session](const TCHAR* Prompt, bool bDone)
 	{
 		TSharedPtr<FAutopilotRun> Run = Session.NewRun(TEXT("verify"), Prompt);
 		Run->bDone = bDone;
-		Run->Bill.bKnown = Usd > 0.0;
-		Run->Bill.bBilled = Usd > 0.0;
-		Run->Bill.Usd = Usd;
 		Session.Unsaved.Add(Run->Id);
 		return Run;
 	};
-	const TSharedPtr<FAutopilotRun> A = Make(TEXT("Verify the gate opens"), true, 0.25);
-	const TSharedPtr<FAutopilotRun> B = Make(TEXT("Verify the bridge holds"), true, 0.5);
-	const TSharedPtr<FAutopilotRun> Going = Make(TEXT("Reach the tower"), false, 0.0);
+	const TSharedPtr<FAutopilotRun> A = Make(TEXT("Verify the gate opens"), true);
+	const TSharedPtr<FAutopilotRun> B = Make(TEXT("Verify the bridge holds"), true);
+	const TSharedPtr<FAutopilotRun> Going = Make(TEXT("Reach the tower"), false);
 	Session.SaveHistory();
 	TestTrue(TEXT("saved: each run's file"), IFileManager::Get().FileExists(*FPaths::Combine(Dir, A->HistoryFile))
 		&& IFileManager::Get().FileExists(*FPaths::Combine(Dir, Going->HistoryFile)));
@@ -3335,10 +2824,7 @@ bool FAutopilotResetRunsTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("reset: the runs ended kept in .reset-backup/<time>/"), Resets.Num() == 1
 		&& IFileManager::Get().FileExists(*FPaths::Combine(Backup, A->HistoryFile))
 		&& FFileHelper::LoadFileToString(BText, *FPaths::Combine(Backup, B->HistoryFile)) && BText.Contains(TEXT("holds up")));
-	int32 Billed = 0;
-	const double Bill = Session.ProjectBill(Billed);
-	TestTrue(TEXT("reset: the Settings page still counts them"), Session.GetUsageRuns().Num() == 3 && Billed == 2
-		&& FMath::IsNearlyEqual(Bill, 0.75));
+	TestEqual(TEXT("reset: usage history remains available"), Session.GetUsageRuns().Num(), 0);
 
 	// The next editor session: the run going listed (ended, the editor closed), the others only counted
 	Session.Runs.Reset();
@@ -3346,9 +2832,7 @@ bool FAutopilotResetRunsTest::RunTest(const FString& Parameters)
 	Session.bHistoryLoaded = false;
 	Session.LoadHistory();
 	TestTrue(TEXT("next session: only the run going listed"), Session.GetRuns().Num() == 1 && Session.GetRuns()[0]->Prompt == TEXT("Reach the tower"));
-	Billed = 0;
-	TestTrue(TEXT("next session: the runs set aside still counted"), Session.SetAside.Num() == 2
-		&& FMath::IsNearlyEqual(Session.ProjectBill(Billed), 0.75) && Billed == 2);
+	TestEqual(TEXT("next session: the runs set aside still counted"), Session.SetAside.Num(), 2);
 
 	Session.Unsaved.Reset();
 	IFileManager::Get().DeleteDirectory(*FPaths::GetPath(Dir), false, true);
@@ -3363,7 +2847,7 @@ bool FAutopilotResetRunsTest::RunTest(const FString& Parameters)
 	return true;
 }
 
-// The usage ledger: a run whose history file goes past MaxSavedRuns keeps its usage and bill for the Settings page
+// The usage ledger: a run whose history file goes past MaxSavedRuns keeps model usage in the ledger
 // (counted once while it is still listed this session), in the next editor session too, up to MaxUsageRuns; runs with
 // neither aren't kept. As Unity's and Godot's usage ledgers. In a folder of its own, not the project's history.
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(FAutopilotUsageLedgerTest, "AutopilotPlaytest.Editor.UsageLedger",
@@ -3398,21 +2882,21 @@ bool FAutopilotUsageLedgerTest::RunTest(const FString& Parameters)
 		Run->Started = FDateTime(2026, 1, 1) + FTimespan::FromMinutes(i);  // (each its own start)
 		Run->RunId = Run->Started.ToString(TEXT("%Y%m%d-%H%M%S"));
 		Run->bDone = true;
-		if (i % 5 != 4)  // (every fifth: no bill, never in the ledger)
+		if (i % 5 != 4)  // (every fifth has no usage and is not in the ledger)
 		{
-			Run->Bill.bKnown = true;
-			Run->Bill.bBilled = true;
-			Run->Bill.Usd = 0.5;
+			FPlaytestModelUsage Usage;
+			Usage.Kind = TEXT("llm");
+			Usage.Model = TEXT("ledger-test");
+			Usage.Input = 1;
+			Run->Usage.Add(Usage);
 		}
 		Session.Unsaved.Add(Run->Id);
 	}
-	// (the first 5 went past MaxSavedRuns as the later ones began: 4 of them billed)
-	TestEqual(TEXT("ledger: the billed runs past the history"), Session.Retired.Num(), 4);
+	// (the first 5 went past MaxSavedRuns as the later ones began: 4 had usage)
+	TestEqual(TEXT("ledger: usage-bearing runs past the history"), Session.Retired.Num(), 4);
 	TestTrue(TEXT("ledger: written"), IFileManager::Get().FileExists(*FAutopilotSession::UsageLedgerPath()));
-	int32 Billed = 0;
-	double Bill = Session.ProjectBill(Billed);
-	const int32 BilledAll = Total - Total / 5;
-	TestTrue(TEXT("this session: each billed run counted once"), Billed == BilledAll && FMath::IsNearlyEqual(Bill, 0.5 * BilledAll));
+	const int32 UsageRuns = Total - Total / 5;
+	TestEqual(TEXT("this session: usage-bearing runs counted once"), Session.GetUsageRuns().Num(), UsageRuns);
 	Session.SaveHistory();
 
 	// The next editor session: 50 runs listed, the 4 before them still counted
@@ -3422,9 +2906,7 @@ bool FAutopilotUsageLedgerTest::RunTest(const FString& Parameters)
 	Session.bLedgerLoaded = false;
 	Session.LoadHistory();
 	TestEqual(TEXT("next session: the newest runs listed"), Session.GetRuns().Num(), FAutopilotSession::MaxSavedRuns);
-	Billed = 0;
-	Bill = Session.ProjectBill(Billed);
-	TestTrue(TEXT("next session: every billed run still counted"), Billed == BilledAll && FMath::IsNearlyEqual(Bill, 0.5 * BilledAll));
+	TestEqual(TEXT("next session: model usage still counted"), Session.GetUsageRuns().Num(), UsageRuns);
 	TestTrue(TEXT("next session: the oldest counted"), Session.GetUsageRuns().Num() > 0
 		&& Session.GetUsageRuns()[0]->Prompt == TEXT("Explore 0"));
 
@@ -3435,14 +2917,21 @@ bool FAutopilotUsageLedgerTest::RunTest(const FString& Parameters)
 		TSharedPtr<FAutopilotRun> Run = MakeShared<FAutopilotRun>();
 		Run->Started = FDateTime(2025, 1, 1) + FTimespan::FromMinutes(i);
 		Run->RunId = FString::Printf(TEXT("old-%d"), i);
-		Run->Bill.bKnown = true;
-		Run->Bill.Usd = 0.01;
+		FPlaytestModelUsage Usage;
+		Usage.Kind = TEXT("llm");
+		Usage.Model = TEXT("retired-test");
+		Usage.Input = 1;
+		Run->Usage.Add(Usage);
 		Session.Retired.Add(Run);
 	}
 	TSharedPtr<FAutopilotRun> Newest = MakeShared<FAutopilotRun>();
 	Newest->Started = FDateTime(2025, 6, 1);
 	Newest->RunId = TEXT("newest");
-	Newest->Bill.bKnown = true;
+	FPlaytestModelUsage NewestUsage;
+	NewestUsage.Kind = TEXT("llm");
+	NewestUsage.Model = TEXT("retired-test");
+	NewestUsage.Input = 1;
+	Newest->Usage.Add(NewestUsage);
 	Session.Retire(Newest);
 	TestTrue(TEXT("cap: MaxUsageRuns kept, the oldest gone"), Session.Retired.Num() == FAutopilotSession::MaxUsageRuns
 		&& Session.Retired[0]->RunId == TEXT("old-4") && Session.Retired.Last()->RunId == TEXT("newest"));

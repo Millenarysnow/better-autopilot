@@ -517,7 +517,6 @@ void FAutopilotSession::Startup()
 	JevHandle = B->OnJevCall.AddRaw(this, &FAutopilotSession::OnJevCall);
 	ConnectionHandle = B->OnConnectionChanged.AddRaw(this, &FAutopilotSession::OnConnection);
 	UsageHandle = B->OnUsage.AddRaw(this, &FAutopilotSession::OnUsage);
-	BillHandle = B->OnBill.AddRaw(this, &FAutopilotSession::OnBill);
 	RunStartedHandle = B->OnRunStarted.AddRaw(this, &FAutopilotSession::OnRunStarted);
 	RunKindHandle = B->OnRunKind.AddRaw(this, &FAutopilotSession::OnRunKind);
 	ActivityHandle = B->OnActivity.AddRaw(this, &FAutopilotSession::OnActivity);
@@ -537,7 +536,6 @@ void FAutopilotSession::Shutdown()
 			B->OnJevCall.Remove(JevHandle);
 			B->OnConnectionChanged.Remove(ConnectionHandle);
 			B->OnUsage.Remove(UsageHandle);
-			B->OnBill.Remove(BillHandle);
 			B->OnRunStarted.Remove(RunStartedHandle);
 			B->OnRunKind.Remove(RunKindHandle);
 			B->OnActivity.Remove(ActivityHandle);
@@ -729,10 +727,6 @@ TSharedRef<FJsonObject> FAutopilotSession::RunToJson(const FAutopilotRun& Run)
 		Usage->SetArrayField(TEXT("models"), PlaytestUsage::ToJson(Run.Usage));
 		O->SetObjectField(TEXT("usage"), Usage);
 	}
-	if (Run.Bill.bKnown)
-	{
-		O->SetObjectField(TEXT("bill"), PlaytestAccount::BillToJson(Run.Bill));
-	}
 	return O;
 }
 
@@ -891,12 +885,6 @@ TSharedPtr<FAutopilotRun> FAutopilotSession::RunFromJson(const TSharedPtr<FJsonO
 	{
 		Run->Usage = PlaytestUsage::Parse(*Usage, &Run->bUsageFinal);
 	}
-	// What Autopilot was billed for it through Aura (runs saved before the bill, and BYOK runs, have none)
-	const TSharedPtr<FJsonObject>* Bill = nullptr;
-	if (O->TryGetObjectField(TEXT("bill"), Bill) && Bill)
-	{
-		Run->Bill = PlaytestAccount::BillFromJson(*Bill);
-	}
 
 	bool bDone = true;
 	O->TryGetBoolField(TEXT("done"), bDone);
@@ -972,7 +960,7 @@ void FAutopilotSession::LoadHistory()
 	Loaded.Sort([](const TSharedPtr<FAutopilotRun>& A, const TSharedPtr<FAutopilotRun>& B) { return A->Started < B->Started; });
 	// The usage ledger first: a run going past MaxSavedRuns now joins it
 	LoadUsageLedger();
-	// Only the newest are kept (the others' usage and bill stay in the ledger)
+	// Only the newest are kept (the others' usage stays in the ledger)
 	while (Loaded.Num() > MaxSavedRuns)
 	{
 		Retire(Loaded[0]);
@@ -1048,10 +1036,6 @@ TSharedRef<FJsonObject> FAutopilotSession::UsageToJson(const FAutopilotRun& Run)
 		Usage->SetArrayField(TEXT("models"), PlaytestUsage::ToJson(Run.Usage));
 		O->SetObjectField(TEXT("usage"), Usage);
 	}
-	if (Run.Bill.bKnown)
-	{
-		O->SetObjectField(TEXT("bill"), PlaytestAccount::BillToJson(Run.Bill));
-	}
 	return O;
 }
 
@@ -1108,7 +1092,7 @@ void FAutopilotSession::SaveUsageLedger() const
 
 void FAutopilotSession::Retire(const TSharedPtr<FAutopilotRun>& Run)
 {
-	if (!Run.IsValid() || (!Run->Usage.Num() && !Run->Bill.bKnown))
+	if (!Run.IsValid() || !Run->Usage.Num())
 	{
 		return;
 	}
@@ -1251,7 +1235,7 @@ TSharedPtr<FAutopilotRun> FAutopilotSession::NewRun(const FString& Kind, const F
 	Run->HistoryFile = FString::Printf(TEXT("%s-%d.json"), *Run->RunId, Run->Id);
 	Runs.Add(Run);
 	++UsageRevision;
-	// Only the newest are kept on disk (the others' usage and bill stay in the ledger)
+	// Only the newest are kept on disk (the others' usage stays in the ledger)
 	if (Runs.Num() > MaxSavedRuns)
 	{
 		const TSharedPtr<FAutopilotRun>& Old = Runs[Runs.Num() - 1 - MaxSavedRuns];
@@ -2119,21 +2103,6 @@ void FAutopilotSession::OnUsage(const TSharedPtr<FJsonObject>& Usage)
 	Changed(Run.Get());
 }
 
-void FAutopilotSession::OnBill(const TSharedPtr<FJsonObject>& Message)
-{
-	// Sent when a run through Aura is finished, before its result: the run going, or one that ended a moment ago
-	const UPlaytestSubsystem* B = UPlaytestSubsystem::Get();
-	TSharedPtr<FAutopilotRun> Run = RunForEvent(B && B->IsRunActive(), false);
-	FPlaytestRunBill Bill;
-	if (!Run.IsValid() || !PlaytestAccount::ParseBill(Message, Bill))
-	{
-		return;
-	}
-	Run->Bill = Bill;
-	++UsageRevision;
-	Changed(Run.Get());
-}
-
 TArray<TSharedPtr<FAutopilotRun>> FAutopilotSession::GetUsageRuns() const
 {
 	// (a run past MaxSavedRuns this session is in Runs and in the ledger both: counted once)
@@ -2157,21 +2126,6 @@ TArray<TSharedPtr<FAutopilotRun>> FAutopilotSession::GetUsageRuns() const
 	All.Append(SetAside);
 	All.Append(Runs);
 	return All;
-}
-
-double FAutopilotSession::ProjectBill(int32& OutRuns) const
-{
-	double Total = 0.0;
-	OutRuns = 0;
-	for (const TSharedPtr<FAutopilotRun>& Run : GetUsageRuns())
-	{
-		if (Run->Bill.Shows())
-		{
-			Total += Run->Bill.Usd;
-			++OutRuns;
-		}
-	}
-	return Total;
 }
 
 TArray<FPlaytestModelUsage> FAutopilotSession::ProjectUsage(int32& OutRuns) const

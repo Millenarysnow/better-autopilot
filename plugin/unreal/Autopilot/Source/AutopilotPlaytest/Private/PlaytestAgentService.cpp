@@ -349,10 +349,6 @@ namespace PlaytestAgentService
 		for (const FString& Name : Names)
 		{
 			const FString Path = FPaths::Combine(SettingsDir, Name);
-			if (Name == TEXT("aura-brain.json"))
-			{
-				continue;  // (the Aura app's: it writes it again whenever its agent service starts)
-			}
 			if (Name == TEXT("memory") && bKeepMemory)
 			{
 				OutLog += FString::Printf(TEXT("Kept what Autopilot learned about your games in %s\n"), *Path);

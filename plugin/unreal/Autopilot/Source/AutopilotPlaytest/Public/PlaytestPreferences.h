@@ -3,52 +3,46 @@
 #include "CoreMinimal.h"
 #include "Dom/JsonObject.h"
 
-/**
- * The user's Autopilot choices for every engine and project on this machine (docs/protocol.md, "Sharing a run's data"):
- * Autopilot/preferences.json in the user settings folder (PlaytestAura::SettingsDir), and the model keys the first-run
- * setup writes to Autopilot/autopilot.env there.
- *
- *     {"version": 1, "onboarded": true, "share_data": true, "research_agent": true, "access": "aura" | "own_keys"}
- *
- * A missing or unreadable file reads as the defaults (not onboarded, sharing on, the research agent not chosen). Files are written whole, then put in
- * place, and keys the plugin doesn't know are kept.
- */
+/** The local Jev provider configuration stored in preferences.json. */
+struct AUTOPILOTPLAYTEST_API FPlaytestJevConfig
+{
+	FString Provider;
+	FString BaseUrl;
+	FString ApiKey;
+	FString Model;
+
+	bool IsConfigured() const { return !BaseUrl.TrimStartAndEnd().IsEmpty() && !ApiKey.IsEmpty() && !Model.TrimStartAndEnd().IsEmpty(); }
+};
+
+/** Local preferences shared with the agent service. Unknown JSON fields are retained in Raw. */
 struct AUTOPILOTPLAYTEST_API FPlaytestPreferences
 {
-	/** The first-run setup was finished (or skipped). */
 	bool bOnboarded = false;
-	/** Share runs' data to improve Autopilot (absent: true). */
-	bool bShareData = true;
-	/**
-	 * Whether runs have the research agent (the brain's background reader of the game's code), once the user chose on the
-	 * Settings page. Unset (never chosen): the agent service decides, on, the Aura app's and the user's own alike.
-	 */
 	TOptional<bool> ResearchChoice;
-	/** How the user chose to run it: "aura", "own_keys", or "" (not chosen). */
-	FString Access;
-	/** The file as read (unknown keys are written back as they were). */
+	FPlaytestJevConfig Jev;
 	TSharedPtr<FJsonObject> Raw;
 };
 
 namespace PlaytestPreferences
 {
-	/** preferences.json in Dir (default: PlaytestAura::SettingsDir()). */
+	/** preferences.json in Dir (default: PlaytestLocalPaths::SettingsDir()). */
 	AUTOPILOTPLAYTEST_API FPlaytestPreferences Load(const FString& Dir = FString());
 
 	/** Writes Prefs (version 1) into preferences.json, merged with what is there. False when it couldn't be written. */
 	AUTOPILOTPLAYTEST_API bool Save(const FPlaytestPreferences& Prefs, const FString& Dir = FString());
+	/** Merge and atomically save only the Jev configuration, preserving unknown root and Jev fields. */
+	AUTOPILOTPLAYTEST_API bool SaveJev(const FPlaytestJevConfig& Jev, const FString& Dir = FString());
+	/** Strict validation for first-time configuration and key replacement. */
+	AUTOPILOTPLAYTEST_API bool ValidateJev(const FPlaytestJevConfig& Jev, bool bHasExistingKey, FString& OutError);
 	/** Where preferences.json is (Dir: its folder, "" the user settings folder). */
 	AUTOPILOTPLAYTEST_API FString PreferencesPath(const FString& Dir = FString());
-
-	/** What every hello says as "share": -PlaytestShare=0|1 on the command line, else preferences.json (default true). */
-	AUTOPILOTPLAYTEST_API bool ShareData();
 
 	/** What a hello says as "research": -PlaytestResearch=0|1 on the command line, else preferences.json's choice; unset when
 	 *  neither says (the hello leaves it out and the agent service decides). */
 	AUTOPILOTPLAYTEST_API TOptional<bool> ResearchAgent();
 
 	/**
-	 * Puts KEY=value lines into autopilot.env in Dir (default: PlaytestAura::SettingsDir()), made if missing: a key already
+	 * Puts KEY=value lines into autopilot.env in Dir (default: PlaytestLocalPaths::SettingsDir()), made if missing: a key already
 	 * there is replaced, every other line is kept. Empty values are skipped. Values are never logged. Returns "" or what
 	 * went wrong.
 	 */
@@ -64,18 +58,18 @@ namespace PlaytestPreferences
 	AUTOPILOTPLAYTEST_API FString LlmKeyName(const FString& Provider);
 
 	/**
-	 * What "Use my keys" writes: TYPESAFE_API_KEY, AUTOPILOT_AGENT (Agent: "claude", "codex" or "opencode"; another reads as
+	 * What setup writes: AUTOPILOT_AGENT (Agent: "claude", "codex" or "opencode"; another reads as
 	 * "opencode"), AUTOPILOT_OPENCODE_PROVIDER for OpenCode only (Provider: one of PlaytestAccount::LlmProviders; another
 	 * reads as "anthropic") and the LLM key under its provider's name (LlmKeyName; Claude Code's is always Anthropic's,
 	 * Codex's OpenAI's). An empty key is skipped by WriteKeys (its line stays); other providers' key lines, and
 	 * AUTOPILOT_OPENCODE_PROVIDER for Claude Code or Codex, are never touched.
 	 */
-	AUTOPILOTPLAYTEST_API TArray<TPair<FString, FString>> SetupKeys(const FString& DecisionKey, const FString& Agent, const FString& Provider, const FString& LlmKey);
+	AUTOPILOTPLAYTEST_API TArray<TPair<FString, FString>> SetupKeys(const FString& Agent, const FString& Provider, const FString& LlmKey);
 
 	/** The value autopilot.env's Text gives Name (the last line setting it wins, quotes taken off), "" when none. */
 	AUTOPILOTPLAYTEST_API FString KeyIn(const FString& Text, const FString& Name);
 
-	/** The value autopilot.env in Dir (default: PlaytestAura::SettingsDir()) gives Name, "" when none or no file. Never logged. */
+	/** The value autopilot.env in Dir (default: PlaytestLocalPaths::SettingsDir()) gives Name, "" when none or no file. Never logged. */
 	AUTOPILOTPLAYTEST_API FString ReadKey(const FString& Name, const FString& Dir = FString());
 
 	/** Writes Text to Path whole, then puts it in place (a crash mid-write never leaves half a file). */
