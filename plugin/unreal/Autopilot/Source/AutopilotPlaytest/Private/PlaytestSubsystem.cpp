@@ -23,7 +23,7 @@
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
 #include "PlaytestAgentService.h"
-#include "PlaytestAura.h"
+#include "PlaytestLocalPaths.h"
 #include "PlaytestInternal.h"
 #include "PlaytestJson.h"
 #include "PlaytestPreferences.h"
@@ -176,7 +176,7 @@ namespace
 	/** The address to connect to when none is set: an Autopilot of your own running on this machine, on whatever port it says it uses, else the default one. */
 	FString AutoUrl()
 	{
-		const FString Announced = PlaytestAura::AnnouncedUrl(TEXT("brain.json"));
+		const FString Announced = PlaytestLocalPaths::AnnouncedUrl(TEXT("brain.json"));
 		return Announced.IsEmpty() ? FString(DefaultUrl) : Announced;
 	}
 
@@ -221,7 +221,7 @@ void UPlaytestSubsystem::Initialize(FSubsystemCollectionBase& Collection)
 	{
 		// The agent service this editor starts when it connects and none is running (see ManagesAgentService)
 		FPlaytestAgentService::FOptions Options;
-		Options.SettingsDir = PlaytestAura::SettingsDir();
+		Options.SettingsDir = PlaytestLocalPaths::SettingsDir();
 		if (TSharedPtr<IPlugin> Plugin = IPluginManager::Get().FindPlugin(TEXT("Autopilot")))
 		{
 			const FString Dir = FPaths::ConvertRelativePathToFull(FPaths::Combine(Plugin->GetBaseDir(), TEXT("AgentService")));
@@ -350,14 +350,10 @@ void UPlaytestSubsystem::Connect(const FString& InUrl, const FString& InToken)
 	const UPlaytestSettings* Settings = GetDefault<UPlaytestSettings>();
 	// Read the settings again at every Connect: the user may have changed them since the last one.
 	// -PlaytestUrl/-PlaytestToken (CI) come before them, and AUTOPILOT_PLAYTEST_TOKEN after them.
-	// With Aura (Use with Aura, unless an address is given here or on the command line): the agent service the Aura app
-	// runs. Else the address set, and left at the default address the agent service running on this machine, wherever
-	// it says it listens (AutoUrl). Either is looked up again at every attempt: one that restarts may have another port
 	const FString Given = !InUrl.IsEmpty() ? InUrl : CommandLineUrl;
-	bWithAura = Given.IsEmpty() && Settings->bUseWithAura;
 	const FString Chosen = !Given.IsEmpty() ? Given : Settings->ServiceUrl;
-	bAutoUrl = !bWithAura && (Chosen.IsEmpty() || Chosen == DefaultUrl);
-	Url = bWithAura ? PlaytestAura::ServiceUrl() : bAutoUrl ? AutoUrl() : Chosen;
+	bAutoUrl = Chosen.IsEmpty() || Chosen == DefaultUrl;
+	Url = bAutoUrl ? AutoUrl() : Chosen;
 	Token = !InToken.IsEmpty() ? InToken : !CommandLineToken.IsEmpty() ? CommandLineToken : Settings->AccessToken;
 	if (Token.IsEmpty())
 	{
@@ -442,20 +438,7 @@ void UPlaytestSubsystem::OpenSocket()
 		}
 	}
 	FModuleManager::LoadModuleChecked<FWebSocketsModule>(TEXT("WebSockets"));
-	if (bWithAura)
-	{
-		Url = PlaytestAura::ServiceUrl();
-		if (Url.IsEmpty())  // (Aura's agent service isn't running: try again soon, it may be starting)
-		{
-			Problem = PlaytestAura::IsInstalled()
-				? TEXT("Aura isn’t running on this machine. Start Aura, and Autopilot connects to it by itself.")
-				: TEXT("Aura isn’t installed on this machine. Get Aura, or turn off Use with Aura.");
-			ProblemCode = 0;
-			NextReconnect = Now() + 2.0;
-			return;
-		}
-	}
-	else if (bAutoUrl)
+	if (bAutoUrl)
 	{
 		Url = AutoUrl();
 		// The editor starts the agent service itself when none is running (installing it is the tab's to ask for)
@@ -593,11 +576,7 @@ void UPlaytestSubsystem::SendHello()
 		Features.Add(MakeShared<FJsonValueString>(TEXT("media")));  // `record` and `capture` (a game that renders)
 	}
 	Hello->SetArrayField(TEXT("features"), Features);
-	// Whether the user shares runs' data (preferences.json, or -PlaytestShare): read at every hello, so a change on the
-	// Settings page holds from the next connection
-	Hello->SetBoolField(TEXT("share"), PlaytestPreferences::ShareData());
-	// Whether runs have the research agent, once the user chose (the Settings page's switch; -PlaytestResearch): until
-	// then the agent service decides (on, the Aura app's and the user's own alike)
+	// Whether runs have the research agent, once the user chose (-PlaytestResearch).
 	const TOptional<bool> Research = PlaytestPreferences::ResearchAgent();
 	if (Research.IsSet())
 	{
@@ -1135,10 +1114,6 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 	{
 		OnUsage.Broadcast(Message);  // (the Autopilot tab keeps it with the run: its Settings page)
 	}
-	else if (Type == TEXT("bill"))
-	{
-		OnBill.Broadcast(Message);  // (kept with the run too: "Billed $0.59")
-	}
 	else if (Type == TEXT("run_started"))
 	{
 		// A run the user's own Claude Code or Codex started (docs/protocol.md, Runs): going, as a run the tab started is
@@ -1177,37 +1152,6 @@ void UPlaytestSubsystem::HandleMessage(const FString& Text)
 	{
 		PlaytestAccount::ParseAccount(Message, Account);  // (the tab's setup and Settings page show it)
 		++AccountRevision;
-		// A sign-in asked on a connection that has closed since: its answer may have gone with it. Finished meanwhile
-		// (this frame has its session), or asked again on this one: the agent service kept it going and says where
-		// it is, or starts it again when it was restarted
-		if (SignInSerial != ConnectionSerial && PlaytestAccount::IsSignInGoing(SignIn))
-		{
-			SignInSerial = ConnectionSerial;
-			FPlaytestSignIn Finished;
-			if (PlaytestAccount::SignInFinishedAway(SignIn, Account, Finished))
-			{
-				SignIn = Finished;
-			}
-			else
-			{
-				SendSignIn();
-			}
-		}
-	}
-	else if (Type == TEXT("aura_sign_in"))
-	{
-		FPlaytestSignIn Said;
-		if (PlaytestAccount::ParseSignIn(Message, Said))
-		{
-			// (a sign-in cancelled before this one was asked for says so late: it isn't about this one)
-			const bool bStale = SignIn.State == TEXT("asked") && Said.State == TEXT("error") && Said.Reason == TEXT("cancelled");
-			if (!bStale)
-			{
-				SignIn = Said;
-				++AccountRevision;
-			}
-		}
-	}
 	else if (PlaytestInspect::IsInspectType(Type))
 	{
 		QueueInspect(Text);  // (a message whose type didn't come first)
@@ -1236,8 +1180,7 @@ bool UPlaytestSubsystem::ManagesAgentService() const
 		return false;
 	}
 	const UPlaytestSettings* Settings = GetDefault<UPlaytestSettings>();
-	return !Settings->bUseWithAura
-		&& (Settings->ServiceUrl.TrimStartAndEnd().IsEmpty() || Settings->ServiceUrl.TrimStartAndEnd() == DefaultUrl);
+	return (Settings->ServiceUrl.TrimStartAndEnd().IsEmpty() || Settings->ServiceUrl.TrimStartAndEnd() == DefaultUrl);
 }
 
 void UPlaytestSubsystem::SendType(const TCHAR* Type)
@@ -1253,63 +1196,6 @@ void UPlaytestSubsystem::RequestAccount()
 	{
 		SendType(TEXT("account"));
 	}
-}
-
-void UPlaytestSubsystem::SendSignIn()
-{
-	TSharedRef<FJsonObject> Message = MakeShared<FJsonObject>();
-	Message->SetStringField(TEXT("type"), TEXT("aura_sign_in"));
-	if (bSignInAnotherAccount)
-	{
-		Message->SetBoolField(TEXT("another_account"), true);  // (an older agent service ignores it)
-	}
-	Send(Message);
-}
-
-bool UPlaytestSubsystem::SignInWithAura(bool bAnotherAccount)
-{
-	if (!HasAccountFeature())
-	{
-		return false;
-	}
-	if (bAnotherAccount)
-	{
-		// (the sign-in kept ends at once, whatever the browser does next; an older agent service, which ignores
-		// another_account, still signs in again after it)
-		SendType(TEXT("aura_sign_out"));
-	}
-	SignIn = FPlaytestSignIn();
-	SignIn.State = TEXT("asked");
-	SignInSerial = ConnectionSerial;
-	bSignInAnotherAccount = bAnotherAccount;
-	++AccountRevision;
-	SendSignIn();
-	return true;
-}
-
-void UPlaytestSubsystem::CancelAuraSignIn()
-{
-	if (IsWelcomed() && !SignIn.State.IsEmpty() && SignIn.State != TEXT("signed_in") && SignIn.State != TEXT("error"))
-	{
-		SendType(TEXT("aura_sign_in_cancel"));
-	}
-	ClearSignIn();
-}
-
-void UPlaytestSubsystem::SignOutOfAura()
-{
-	if (HasAccountFeature())
-	{
-		SendType(TEXT("aura_sign_out"));
-		SendType(TEXT("account"));
-	}
-}
-
-void UPlaytestSubsystem::ClearSignIn()
-{
-	SignIn = FPlaytestSignIn();
-	bSignInAnotherAccount = false;
-	++AccountRevision;
 }
 
 bool UPlaytestSubsystem::WantsInspection() const

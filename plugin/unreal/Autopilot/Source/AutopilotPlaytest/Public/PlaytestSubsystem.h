@@ -120,8 +120,7 @@ public:
 	void SetInstructions(const FString& Text);
 	/** The box's words changed as the user typed: kept as a draft until a save is taken (a refused one keeps them). */
 	void TypedInstructions(const FString& Text);
-	/** Reads the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
-	 *  the box, from Aura's box, a hand edit or the team's sync before a run). */
+	/** Reads the project's Instructions for Autopilot again after the Settings page opens. */
 	void ReadInstructions();
 	/** What was typed in the box and not saved yet (HasInstructionsDraft), else nothing. */
 	bool HasInstructionsDraft() const { return bInstructionsDraft; }
@@ -136,8 +135,6 @@ public:
 	 * refused it (its `error` frame's message), or it can't be reached.
 	 */
 	const FString& GetProblem() const { return Problem; }
-	/** Whether this connection goes to Aura (Use with Aura). */
-	bool IsWithAura() const { return bWithAura; }
 	/** The `code` of the agent service's `error` frame when it refused the connection (e.g. 401, 403); 0 otherwise. */
 	int32 GetProblemCode() const { return ProblemCode; }
 
@@ -146,13 +143,9 @@ public:
 	 * when ManagesAgentService().
 	 */
 	FPlaytestAgentService* GetAgentService() const { return AgentService.Get(); }
-	/**
-	 * Whether connecting starts the agent service when none is running: the editor (no command-line run), the setting
-	 * "Start the agent service automatically", the default Agent Service URL, and not Use with Aura.
-	 */
+	/** Whether this editor starts the local agent service when none is running. */
 	bool ManagesAgentService() const;
 
-	// The account (docs/protocol.md, "Account"): how the agent service runs, and the Aura sign-in it does for the plugin.
 
 	/** A welcome came on this connection. */
 	bool IsWelcomed() const { return bConnected && bWelcomedHere; }
@@ -160,26 +153,10 @@ public:
 	bool HasAccountFeature() const { return IsWelcomed() && bBrainAccount; }
 	/** The last `account` frame (bKnown false before one). */
 	const FPlaytestAccount& GetAccount() const { return Account; }
-	/** The last `aura_sign_in` frame, or "asked" once asked. */
-	const FPlaytestSignIn& GetSignIn() const { return SignIn; }
-	/** Bumped at each account or sign-in frame (and each request). */
+	/** Bumped at each account frame (and each request). */
 	int32 GetAccountRevision() const { return AccountRevision; }
 	/** Ask for the account frame again. */
 	void RequestAccount();
-	/**
-	 * Ask the agent service to sign in to Aura in the browser. False when it can't. bAnotherAccount: "Use another account",
-	 * the sign-in kept is ended first and Aura's page is asked to let the user pick the account ("another_account").
-	 */
-	bool SignInWithAura(bool bAnotherAccount = false);
-	/** The sign-in going on is "Use another account"'s (the tab says what to do if the page shows the wrong account). */
-	bool IsSignInForAnotherAccount() const { return bSignInAnotherAccount; }
-	/** Stop waiting for the browser. */
-	void CancelAuraSignIn();
-	/** Sign out of Aura on this computer (every editor here). */
-	void SignOutOfAura();
-	/** Forget the last sign-in frame (the tab shows nothing for it). */
-	void ClearSignIn();
-
 	/** Ask the brain to start a run: {"kind": "verify"|"explore"|"goal", ...} (see docs/protocol.md). */
 	void StartRun(const TSharedRef<FJsonObject>& Run);
 	/** Ask the brain to stop the run; the Blueprint export running for it (UnrealEditor-Cmd) ends now. */
@@ -259,9 +236,6 @@ public:
 	FPlaytestConnectionEvent OnConnectionChanged;
 	/** Each `usage` message (cumulative for the run going: each replaces the one before; docs/protocol.md, "Usage"). */
 	FPlaytestUsageEvent OnUsage;
-	/** Each `bill` message: what Autopilot was billed for the run through Aura that just finished (before its result;
-	 *  PlaytestAccount::ParseBill). */
-	FPlaytestUsageEvent OnBill;
 	/** Each `run_started` message while no run is going: the run counts as going (Stop and Steer work on it), and the
 	 *  Autopilot tab shows it as one of its own. */
 	FPlaytestRunStartedEvent OnRunStarted;
@@ -376,8 +350,6 @@ private:
 	bool bWantConnected = false;
 	/** No address was set (the default): each attempt goes to the brain that says where it runs, else the default. */
 	bool bAutoUrl = true;
-	/** Use with Aura: each attempt goes to the agent service the Aura app runs (PlaytestAura). */
-	bool bWithAura = false;
 	bool bConnected = false;
 	int32 ConnectionSerial = 0;
 	bool bRunActive = false;
@@ -403,13 +375,9 @@ private:
 	TArray<TOptional<FString>> InstructionsAwaited;
 	bool bWelcomedHere = false;  // a welcome came on this connection
 	FPlaytestAccount Account;
-	FPlaytestSignIn SignIn;
-	int32 SignInSerial = 0;  // the connection the sign-in going on was asked on
-	bool bSignInAnotherAccount = false;  // the sign-in going on is "Use another account"'s
 	int32 AccountRevision = 0;
 	TSharedPtr<FPlaytestAgentService> AgentService;
 	void SendType(const TCHAR* Type);
-	void SendSignIn();
 	bool bMemoryKnown = false;  // a memory_state came on this connection
 	int32 MemoryRuns = 0;
 	bool bMemoryNotes = false;

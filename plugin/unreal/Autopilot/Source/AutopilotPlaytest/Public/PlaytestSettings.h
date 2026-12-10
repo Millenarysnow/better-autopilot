@@ -16,9 +16,6 @@ struct AUTOPILOTPLAYTEST_API FPlaytestRunPickSetting
 	UPROPERTY()
 	FString Model;
 
-	/** Autopilot's own model through Aura (a run with it asks Aura for no model). */
-	UPROPERTY()
-	bool bOwn = false;
 };
 
 /**
@@ -46,19 +43,11 @@ public:
 	UPROPERTY(config, EditAnywhere, Category = "Connection", meta = (PasswordField = true))
 	FString AccessToken;
 
-	/**
-	 * Use Autopilot with Aura: connect to the agent service the Aura app runs on this machine instead of the one above.
-	 * Runs then go through Aura, on your Aura plan, and what the agent learns about each game is kept with Aura across
-	 * your team's machines. Needs Aura (https://www.tryaura.dev/) installed and running.
-	 */
-	UPROPERTY(config, EditAnywhere, Category = "Connection", meta = (DisplayName = "Use with Aura"))
-	bool bUseWithAura = false;
 
 	/**
 	 * The command that runs the agent service, without "serve" (e.g. C:\autopilot\.venv\Scripts\python.exe -m autopilot).
 	 * Empty: the autopilot command on PATH, else where its installer puts it (%USERPROFILE%\.local\bin\autopilot.exe).
 	 * Autopilot connects by itself, and starts the agent service on this computer when none is running (Agent Service
-	 * URL left at the default, not with Aura): hidden, its output in Autopilot/logs in your user settings folder. It
 	 * ends with the editor that started it; other editors use the same one.
 	 */
 	UPROPERTY(config, EditAnywhere, Category = "Agent Service", meta = (DisplayName = "Agent service command"))
@@ -76,13 +65,10 @@ public:
 	int32 RunTimeLimitMinutes = 30;
 
 	/**
-	 * The Autopilot tab's Model as last picked on this project, one for runs through Aura and one for your own keys. Kept
-	 * here only (never sent to the agent service for the computer). The run box starts on it while it is offered, unless
+	 * The run box's Model selection is kept here only (never sent to the agent service for the computer). It starts on
+	 * this choice while it is offered, unless
 	 * the agent service was started with --model; empty: the agent service's choice. Set in the tab's composer.
 	 */
-	UPROPERTY(config)
-	FPlaytestRunPickSetting RunPickAura;
-
 	UPROPERTY(config)
 	FPlaytestRunPickSetting RunPickOwnKeys;
 
