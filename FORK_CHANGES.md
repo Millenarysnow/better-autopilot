@@ -11,7 +11,9 @@
 
 - 2026-12-10 | 对齐 Roblox 与 Unreal 本地 Jev 重构测试 | 恢复 Roblox Instructions 和 Bug detectors 的跨插件文案与旧版服务状态处理，更新本地 Jev 设置页及移除 `share_data` 后的镜像断言。Unreal 运行模型解析补齐 `playable` 与 `reason`，保留项目级 `RunPickOwnKeys` 和点击/直接选择交互测试，移除过时的 Aura 专属断言。关联提交 `69fb13b`。
 
-- 2026-12-10 | 修复 Python 核心配置、沙箱超时与 Benchmark 设置隔离 | 移除 Jev 模型环境变量回退，account 帧返回不含密钥的配置错误并明确无效配置未就绪，沙箱代理继承配置超时，Benchmark 使用结果目录外临时 Jev 配置并拒绝无效宿主配置。关联提交为本次提交。
+- 2026-12-10 | 修复 Python 核心配置、沙箱超时与 Benchmark 设置隔离 | 移除 Jev 模型环境变量回退，account 帧返回不含密钥的配置错误并明确无效配置未就绪，沙箱代理继承配置超时，Benchmark 使用结果目录外临时 Jev 配置并拒绝无效宿主配置。关联提交 `b5c4b67`。
 
 - 2026-12-10 | 修复四端插件剩余阻塞与高优先级缺陷 | 恢复 Unreal Windows 进程测试辅助函数并补齐三步 setup stepper，修复 Unity setup 与布局测试的失效符号，四端展示 Jev 配置错误并修正 Roblox 就绪判断；本地偏好文件写入采用私有权限，Godot 停止通过 WebSocket 转发本地密钥，Roblox 拒绝向非 loopback 服务发送密钥。关联提交 `46d26ba`。
+
+- 2026-12-11 | 修复 UE 5.8 实机编译的两处 C++ 漏闭合语法错误 | 补齐 `PlaytestSubsystem.cpp` `account` 分支缺失的 `}` 与 `SPlaytestPanel.cpp` `SWrapBox::Slot()` 缺失的 `]`，并通过 UE 5.8 `ModelTestEditor` 全部 66 步编译链接验证。关联提交 `c7974d1`。
 
