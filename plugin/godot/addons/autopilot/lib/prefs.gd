@@ -1,13 +1,10 @@
-## The user's Autopilot choices, shared by every engine and project on the machine (docs/protocol.md "Sharing a run's
-## data"), in Autopilot/ under the user settings folder, as autopilot/bridge.py brain_file and the Unreal and Unity plugins
+## The user's Autopilot settings, shared by every engine and project on the machine, in Autopilot/ under the user settings folder.
 ## name it: %LOCALAPPDATA% on Windows, ~/Library/Application Support on macOS, $XDG_CONFIG_HOME or ~/.config elsewhere.
-##  - preferences.json: {"version": 1, "onboarded": bool, "share_data": bool, "research_agent": bool, "access": "aura" |
-##    "own_keys"}; a missing or unreadable file is the defaults (not onboarded, sharing on, the research agent not
-##    chosen: research_agent is written only when the user flips its switch);
+##  - preferences.json: {"version": 1, "onboarded": bool, "jev": {"provider", "base_url", "api_key", "model"},
+##    "research_agent": bool}; a missing or unreadable file is the defaults, with the research choice unset;
 ##  - autopilot.env: KEY=value lines (the BYOK keys the first-run setup takes, its Coding Agent and OpenCode's LLM
 ##    provider), merged: other lines and keys are kept.
-## Also what a running agent service announces there (brain.json, aura-brain.json: {"url", "pid"}) and the Aura app
-## (Use with Aura), as the Unity plugin's Aura.cs and the Unreal plugin's PlaytestAura.cpp read them.
+## Also what the local agent service announces there (brain.json: {"url", "pid"}).
 ## Plain static functions (no editor API): the game uses them too.
 @tool
 extends RefCounted
@@ -16,9 +13,7 @@ const FOLDER := "Autopilot"
 const PREFERENCES := "preferences.json"
 const ENV_FILE := "autopilot.env"
 const OWN_BRAIN_FILE := "brain.json"
-const AURA_BRAIN_FILE := "aura-brain.json"
-const AURA_DOWNLOAD_URL := "https://www.tryaura.dev/"
-const KEY_NAMES := ["TYPESAFE_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENROUTER_API_KEY",
+const KEY_NAMES := ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "OPENCODE_API_KEY", "OPENROUTER_API_KEY",
 	"DEEPSEEK_API_KEY", "GEMINI_API_KEY"]
 ## The BYOK Coding Agent (docs/protocol.md "Account"): autopilot.env's AUTOPILOT_AGENT, each one's name, and the LLM provider
 ## Claude Code and Codex are held to (OpenCode takes any of LLM_PROVIDERS).
@@ -109,14 +104,67 @@ static func onboarded(prefs: Dictionary) -> bool:
 	return typeof(prefs.get("onboarded")) == TYPE_BOOL and prefs.onboarded
 
 
-## Whether the user shares runs' data (absent or not a boolean: yes).
-static func share_data(prefs: Dictionary) -> bool:
-	return prefs.share_data if typeof(prefs.get("share_data")) == TYPE_BOOL else true
+const JEV_DEFAULTS := {"provider": "", "base_url": "", "api_key": "", "model": ""}
+
+
+## Local decision provider settings from preferences.json.
+static func jev(prefs: Dictionary) -> Dictionary:
+	var out: Dictionary = JEV_DEFAULTS.duplicate()
+	var values = prefs.get("jev", {})
+	if typeof(values) != TYPE_DICTIONARY:
+		return out
+	for key in JEV_DEFAULTS:
+		if typeof(values.get(key)) == TYPE_STRING:
+			out[key] = values[key]
+	return out
+
+
+## Validate a Jev configuration, allowing a blank key when the existing key will be retained.
+static func validate_jev(values: Dictionary, existing := {}) -> String:
+	var url := str(values.get("base_url", "")).strip_edges().rstrip("/")
+	var scheme_end := url.find("://")
+	var authority := "" if scheme_end < 0 else url.substr(scheme_end + 3).get_slice("/", 0).get_slice("?", 0).get_slice("#", 0)
+	if not (url.begins_with("http://") or url.begins_with("https://")) or authority == "":
+		return "Jev Base URL must be an http:// or https:// URL with a host."
+	if url.contains(" ") or url.contains("\n") or url.contains("\t"):
+		return "Jev Base URL must not contain whitespace."
+	if typeof(values.get("provider", "")) != TYPE_STRING:
+		return "Jev provider must be a string."
+	if str(values.get("model", "")).strip_edges() == "":
+		return "Jev model is required."
+	var key := str(values.get("api_key", ""))
+	if key == "" and str(existing.get("api_key", "")) == "":
+		return "Jev API Key is required."
+	for index in key.length():
+		var code := key.unicode_at(index)
+		if code < 33 or code > 126 or code in [34, 35, 39]:
+			return "Jev API Key must be printable ASCII without whitespace, quotes or #."
+	return ""
+
+
+## Save Jev settings atomically and retain unknown fields in preferences.json.
+static func save_jev(values: Dictionary, path := "") -> Error:
+	var p := path if path != "" else file(PREFERENCES)
+	var prefs := read_json(p)
+	var old := jev(prefs)
+	var incoming := values.duplicate(true)
+	if str(incoming.get("api_key", "")) == "":
+		incoming.api_key = old.api_key
+	var validation := validate_jev(incoming, old)
+	if validation != "":
+		return ERR_INVALID_PARAMETER
+	var current = prefs.get("jev", {})
+	var merged_jev: Dictionary = current.duplicate(true) if typeof(current) == TYPE_DICTIONARY else {}
+	merged_jev.merge(incoming, true)
+	merged_jev.base_url = str(merged_jev.get("base_url", "")).strip_edges().rstrip("/")
+	prefs["jev"] = merged_jev
+	prefs["version"] = 1
+	return write_atomic(p, JSON.stringify(prefs, "  ") + "\n")
 
 
 ## The user's choice of the research agent (the agent service reading the game's code while harnesses play): true or
 ## false once they flipped the Settings page's switch, null while they haven't (absent or not a boolean). Not chosen,
-## the agent service decides: on, the Aura app's (Use with Aura) and the plugin's own alike.
+## the agent service decides.
 static func research_agent(prefs: Dictionary):
 	return prefs.research_agent if typeof(prefs.get("research_agent")) == TYPE_BOOL else null
 
@@ -137,13 +185,6 @@ static func merged(prefs: Dictionary, changes: Dictionary) -> Dictionary:
 static func save_preferences(changes: Dictionary, path := "") -> Error:
 	var p := path if path != "" else file(PREFERENCES)
 	return write_atomic(p, JSON.stringify(merged(read_json(p), changes), "  ") + "\n")
-
-
-## Whether this run shares its data: preferences.json's share_data, unless the command line says (-PlaytestShare=0|1,
-## given: "" when it doesn't).
-static func share_for_run(given: String, path := "") -> bool:
-	var said = said_on(given)
-	return said if said != null else share_data(load_preferences(path))
 
 
 ## This run's research agent choice: the command line's (-PlaytestResearch=0|1, given: "" when it doesn't say), else
@@ -220,18 +261,6 @@ static func env_value(text: String, name: String) -> String:
 	return found
 
 
-## Aura's account creation page (<server>/auth/signup?src=autopilot) on the Aura server the sign-in goes to: autopilot.env's
-## AUTOPILOT_AURA_SERVER, else the one the download was built for (settings.env in the installer's folder,
-## installer_dir), else Aura's own (https://app.tryaura.dev).
-static func sign_up_url(installer_dir: String, env_path := "") -> String:
-	var server := ""
-	for p in [env_path if env_path != "" else file(ENV_FILE), installer_dir.path_join("settings.env") if installer_dir != "" else ""]:
-		if server == "" and p != "" and FileAccess.file_exists(p):
-			server = env_value(FileAccess.get_file_as_string(p), "AUTOPILOT_AURA_SERVER")
-	server = server.strip_edges().rstrip("/")
-	return (server if server != "" else "https://app.tryaura.dev") + "/auth/signup?src=autopilot"
-
-
 ## One of LLM_PROVIDERS for v (the dropdown's pick): anthropic for anything else.
 static func llm_provider(v) -> String:
 	var p := str(v).strip_edges().to_lower() if typeof(v) == TYPE_STRING else ""
@@ -284,17 +313,17 @@ static func saved_coding_agent(path := "") -> String:
 ## Claude Code and Codex that line is kept), the LLM key under the name of the provider the agent uses and the decision
 ## key when typed (an empty one keeps its line; other providers' key lines are kept). OK or an error (never logs the
 ## keys).
-static func save_byok(decision_key: String, agent: String, provider: String, llm_key: String, path := "") -> Error:
+static func save_byok(agent: String, provider: String, llm_key: String, path := "") -> Error:
 	var a := coding_agent(agent)
 	var p := agent_provider(a, provider)
-	var keys := {"TYPESAFE_API_KEY": decision_key, AGENT_KEY: a}
+	var keys := {AGENT_KEY: a}
 	if a == "opencode":
 		keys[PROVIDER_KEY] = p
 	keys[LLM_KEY_NAMES[p]] = llm_key
 	return save_env_keys(keys, path)
 
 
-# --- agent services announced on this machine, and Aura ---------------------------------------------------
+# --- agent services announced on this machine -------------------------------------------------------------
 
 static var _alive_cache := {}  # pid -> [alive, when (s)]: the answers of the system's process list, for a few seconds
 const ALIVE_FOR := 3.0
@@ -336,34 +365,3 @@ static func announced_url(name: String) -> String:
 	if not local_url(url) or typeof(pid) not in [TYPE_INT, TYPE_FLOAT] or int(pid) <= 0:
 		return ""
 	return url if pid_alive(int(pid)) else ""
-
-
-## The agent service the Aura app runs ("" when it isn't running).
-static func aura_service_url() -> String:
-	return announced_url(AURA_BRAIN_FILE)
-
-
-## The Aura app, where its installer puts it ("" when it isn't there).
-static func aura_app_path() -> String:
-	if OS.get_name() == "Windows":
-		var exe := settings_base().path_join("Programs").path_join("aura-client").path_join("Aura.exe")
-		return exe if FileAccess.file_exists(exe) else ""
-	if OS.get_name() == "macOS":
-		for app in ["/Applications/Aura.app", _home().path_join("Applications").path_join("Aura.app")]:
-			if DirAccess.dir_exists_absolute(app):
-				return app
-	return ""
-
-
-static func aura_installed() -> bool:
-	return aura_app_path() != ""
-
-
-## Start the Aura app (it starts its agent service); whether it was started.
-static func launch_aura() -> bool:
-	var app := aura_app_path()
-	if app == "":
-		return false
-	if app.ends_with(".app"):
-		return OS.create_process("/usr/bin/open", [app]) > 0
-	return OS.create_process(app, []) > 0

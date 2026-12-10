@@ -55,7 +55,7 @@ static func _dicts(d: Dictionary, key: String) -> Array:
 	return v.filter(func(x): return typeof(x) == TYPE_DICTIONARY) if typeof(v) == TYPE_ARRAY else []
 
 
-## The run as saved: what the history, its result, feed and report show, and its usage and bill.
+## The run as saved: what the history, its result, feed and report show, and its usage.
 static func to_dict(r) -> Dictionary:
 	var stage_secs := {}
 	for k in r.stage_secs:
@@ -65,7 +65,7 @@ static func to_dict(r) -> Dictionary:
 		"stage_since": r.stage_since, "stage_secs": stage_secs, "attempts": r.attempts, "now": r.now_text,
 		"feed": r.feed, "findings": r.findings, "not_a_bug": r.not_a_bug.keys(), "result": r.result,
 		"report_dir": r.report_dir, "step_count": r.step_count, "stop_asked": r.stop_asked, "ended_why": r.ended_why,
-		"usage": r.usage, "final": r.usage_final, "bill": r.bill, "origin": r.origin, "last_activity": r.last_activity_id}
+		"usage": r.usage, "final": r.usage_final, "origin": r.origin, "last_activity": r.last_activity_id}
 
 
 ## A saved run (to_dict()) as a Run, ended; null when it isn't one (no id or start). A run live when it was saved (the
@@ -105,7 +105,6 @@ static func from_dict(d):
 	r.last_activity_id = int(_num(d, "last_activity"))  # (0 in runs kept before the activity feed)
 	r.usage = Usage.parse(d.get("usage", []))
 	r.usage_final = d.get("final") == true
-	r.bill = Usage.parse_bill(d.get("bill"))
 	# Its recording's copy in the run's folder, when there is one: the editor may have closed before the copy was kept
 	var rec = r.result.get("recording")
 	var copied := r.report_dir.path_join("recording") if r.report_dir != "" else ""

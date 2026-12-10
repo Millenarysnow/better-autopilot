@@ -7,7 +7,7 @@ extends RefCounted
 
 const DIR := "res://addons/autopilot/"
 
-## Aura's look (The Flatness, dark): flat surfaces, no shadows (but a floating menu's), no gradients; hierarchy from 1 px
+## The theme: flat surfaces, no shadows (but a floating menu's), no gradients; hierarchy from 1 px
 ## rules and a mono micro-label scale; one amber accent for what is interactive or current.
 ## Surfaces and lines
 const GROUND := Color("#121316")  # the dock's ground (and every other history row)

@@ -5,16 +5,15 @@
 ## wide, a dropdown when narrow; the newest 50 kept between editor sessions, ui/history.gd), the gear beside New run (the Settings page), the agent's memory
 ## of the game (Reset memory) and the Policy log.
 ## The URL, token and Agent service command are kept per user and project (EditorSettings project metadata, in .godot/:
-## never committed), with the Use with Aura choice, the Time limit, the first exploration's minutes, the Design brief
+## never committed), with the Time limit, the first exploration's minutes, the Design brief
 ## and Show Policy Log: all shown in Godot's Editor Settings too, under Autopilot (SETTINGS), and kept in step both ways.
 ## The ⋮ menu beside the gear: Connect or Disconnect, Settings, Rerun setup, Reset memory….
-## Also the Settings page (ui/settings_page.gd: the account and Rerun setup, the tokens the agent's models used, per run
-## and for the project, the Data sharing choice and the project's Bug detectors switch) and, until
+## Also the Settings page (ui/settings_page.gd: the local account and Rerun setup, the tokens the agent's models used,
+## per run and for the project, and the project's Bug detectors switch) and, until
 ## Autopilot/preferences.json says the user went through it, the first-run setup (ui/setup_page.gd) in place of
 ## everything else, ending with a first Explore run offered when the game's memory is empty.
 ## The agent service on this computer is started by the dock (lib/service.gd) when it connects to the default address
-## (never in a headless editor), and installed from the installer the addon carries; the Aura sign-in is asked of it
-## (begin_sign_in: the agent service opens the browser). Set up before but with the agent service gone (not installed,
+## (never in a headless editor), and installed from the installer the addon carries. Set up before but with the agent service gone (not installed,
 ## none running), the setup opens at its step 2 at start.
 ## The Settings page's Uninstall removes Autopilot from this computer (lib/service.gd uninstall()):
 ## until Set up again (or the editor's restart) the removal's page is shown in place of everything else, and nothing
@@ -115,8 +114,7 @@ var _reset_until := 0.0  # (when how the reset went stops being shown: STATUS_FO
 
 # connect page (shown while not connected)
 var _connect_page: ScrollContainer
-var _cp_where_own: Control  # "Start the agent service with autopilot serve" (or, with the Aura app, _cp_where_aura)
-var _cp_where_aura: Label
+var _cp_where_own: Control  # "Start the agent service with autopilot serve"
 var _cp_box: PanelContainer  # the state's line (and a detail under it), in the state's tone
 var _cp_spin: Control  # (the info tone's spinner)
 var _cp_back: Button  # Back to the last run (Disconnected, a run shown before)
@@ -142,10 +140,6 @@ var _c_time_limit: SpinBox  # the run's minutes in all (an exploration's minutes
 var _c_run: Button
 var _c_note: Label
 var _c_head: PanelContainer
-var _c_credits: PanelContainer  # over the box: Aura's words when the team is out of credits, and Add credits
-var _c_credits_text: Label
-var _c_credits_btn: Button
-var _c_credits_url := ""  # the page Add credits opens
 
 # run page
 var _run_page: VBoxContainer
@@ -201,7 +195,7 @@ var _feed_count := 0
 var _live_meta: Label = null  # the live run's line in the rail
 var _slow := 0
 
-# usage, first-run setup, Aura
+# usage and first-run setup
 var settings_open := false  # the Settings page is shown
 var onboarding := false  # the first-run setup is shown (in place of everything else)
 var _settings_page: SettingsPage
@@ -210,18 +204,11 @@ var _usage_saved_at := 0.0
 var _usage_dirty := false
 var _usage_note := ""
 var _pending_usage = null  # [models, final] that came with no run to keep them on (given to the next run)
-var _pending_bill := {}  # a bill that came with no run to keep it on (given to the run its result makes)
 var _setup: SetupPage
 
-# the agent service and the Aura sign-in
+# the agent service
 var service = Service.new()  # lib/service.gd
 var auto_start_allowed := false  # the dock may start the agent service (not in a headless editor: automation)
-## The Aura sign-in asked for here: {} (none), {"state": "preparing" | "waiting" | "signed_in" | "error" |
-## "no_installer", "url", "email", "message", "log"}
-var sign_in := {}
-var _sign_in_send := false  # aura_sign_in is still to be sent (once the agent service is connected)
-var sign_in_another := false  # the sign-in is "Use another account"'s (the setup says what to do if the page is wrong)
-var _sign_in_installed := false  # this sign-in ran the installer already
 var _connect_when_ready := false  # connect once the agent service started is ready
 var _ensure_at := 0.0
 var _meta_local := {}  # the settings outside the editor (checks)
@@ -236,7 +223,6 @@ var _removal_key := []
 const SETTINGS := [
 	["url", "autopilot/connection/agent_service_url", TYPE_STRING, PROPERTY_HINT_NONE, "", ""],
 	["token", "autopilot/connection/access_token", TYPE_STRING, PROPERTY_HINT_PASSWORD, "", ""],
-	["use_with_aura", "autopilot/connection/use_with_aura", TYPE_BOOL, PROPERTY_HINT_NONE, "", false],
 	["service_command", "autopilot/agent_service/agent_service_command", TYPE_STRING, PROPERTY_HINT_NONE, "", ""],
 	["time_limit_minutes", "autopilot/runs/time_limit_minutes", TYPE_INT, PROPERTY_HINT_RANGE, "1,600", 30],
 	["explore_minutes", "autopilot/runs/default_explore_minutes", TYPE_INT, PROPERTY_HINT_RANGE, "1,600", 10],
@@ -287,8 +273,6 @@ func apply_setting(key: String, value) -> void:
 			_apply_address()
 		"service_command":
 			set_service_command(str(value))
-		"use_with_aura":
-			_set_use_with_aura(bool(value))
 		"time_limit_minutes":
 			_c_time_limit.value = Model.time_limit_of(value)
 			_set_meta(key, Model.time_limit_of(value))
@@ -397,9 +381,7 @@ func _ready() -> void:
 	bridge.connection_changed.connect(func(_on): _show_instructions())
 	bridge.memory_cleared.connect(_on_memory_cleared)
 	bridge.usage_received.connect(_on_usage)
-	bridge.bill_received.connect(_on_bill)
 	bridge.account_changed.connect(_on_account)
-	bridge.sign_in_frame.connect(_on_sign_in_frame)
 	bridge.inspect = show_policy_log()
 	_mirror_settings()
 	_usage_runs = Usage.load_runs(_usage_path())
@@ -736,10 +718,10 @@ func _build() -> void:
 	_settings_page.back.connect(func():
 		settings_open = false
 		_render())
-	_settings_page.share_toggled.connect(_on_share_toggled)
 	_settings_page.research_toggled.connect(_on_research_toggled)
 	_settings_page.detectors_toggled.connect(_on_detectors_toggled)
 	_settings_page.account_action.connect(_on_account_action)
+	_settings_page.setup_saved.connect(_on_setup_saved)
 	_settings_page.remove_asked.connect(remove_from_computer)
 	_settings_page.brief_changed.connect(set_design_brief)
 	_settings_page.policy_log_toggled.connect(set_show_policy_log)
@@ -821,8 +803,6 @@ func _build_connect_page() -> void:
 	where.add_child(cl)
 	_cp_where_own = where
 	top.add_child(where)
-	_cp_where_aura = _label("Start the Aura app: it runs the agent service.", "AutopilotSmall")
-	top.add_child(_cp_where_aura)
 	# the state: an alert (its line, and a detail) in its tone, then its buttons
 	_cp_box = PanelContainer.new()
 	cv.add_child(_cp_box)
@@ -920,20 +900,6 @@ func _build_composer() -> void:
 	col.name = "ComposerColumn"
 	scroll.add_child(col)
 	_c_head = head[0]
-	# out of Aura credits: Aura's words and Add credits, in red over the box (Run stays: Aura checks again as a run starts)
-	var ch := HBoxContainer.new()
-	ch.add_theme_constant_override("separation", HT.px(10))
-	_c_credits_text = _label("")
-	_c_credits_text.add_theme_color_override("font_color", HT.RED_FG)
-	_c_credits_text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_c_credits_text.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ch.add_child(_c_credits_text)
-	_c_credits_btn = _button("Add credits", "Button", func(): OS.shell_open(_c_credits_url), true)
-	_c_credits_btn.size_flags_vertical = Control.SIZE_SHRINK_CENTER
-	ch.add_child(_c_credits_btn)
-	_c_credits = _panel(ch, HT.box(HT.RED_FILL, 0, HT.RED_LINE, 1, Vector4(11, 9, 11, 9)))
-	_c_credits.visible = false
-	v.add_child(_c_credits)
 	# the prompt box: the words, the Model (its own line: in the row it got ~4 characters at the dock's default width),
 	# then (one row, at the right) the Time limit and Run
 	var bv := VBoxContainer.new()
@@ -1397,23 +1363,6 @@ func _render() -> void:
 func connect_state() -> Dictionary:
 	var l = bridge.link
 	var stop_trying := ["Stop", "AutopilotQuiet", "stop"]
-	if _with_aura():
-		match _conn:
-			"connecting":
-				return {"tone": "info", "text": "Connecting to the agent service…", "detail": "",
-					"buttons": [["Stop", "AutopilotQuiet", "stop"]]}
-			"unreachable":
-				var b := []
-				if not Prefs.aura_installed():
-					b.append(["Get Aura", "Button", "get_aura"])  # (its download page)
-				elif Prefs.aura_service_url() == "":
-					b.append(["Start Aura", "Button", "start_aura"])
-				b.append(["Try now", "AutopilotPrimary", "try_now"])
-				b.append(stop_trying)
-				return _aura_problem(l, b)
-			"refused":
-				return {"tone": "red", "text": Model.scrub(l.problem), "detail": "", "buttons": [["Try again", "AutopilotPrimary", "connect"]]}
-		return _disconnected(l)
 	if _auto_service() and _conn != "connected":
 		match service.state:
 			"starting", "installing":
@@ -1445,18 +1394,6 @@ func connect_state() -> Dictionary:
 	return _disconnected(l)
 
 
-## Can't reach the Aura app's agent service: Aura isn't running (its line and what happens next, as two), or what went
-## wrong.
-func _aura_problem(l, buttons: Array) -> Dictionary:
-	var problem := Model.scrub(l.problem)
-	if problem.begins_with("Aura isn’t running on this machine."):
-		return {"tone": "amber", "text": "Aura isn’t running on this machine.", "detail": "Autopilot connects once it starts.",
-			"buttons": buttons}
-	if problem.begins_with("Aura isn’t installed on this machine."):
-		return {"tone": "amber", "text": "Aura isn’t installed on this machine.", "detail": "", "buttons": buttons}
-	return {"tone": "amber", "text": problem, "detail": "", "buttons": buttons}
-
-
 ## Disconnected (Disconnect, or Stop): Reconnect, and what went wrong last if anything did.
 func _disconnected(l) -> Dictionary:
 	var problem: String = Model.scrub(l.problem) if l.problem != "" else ""
@@ -1467,8 +1404,7 @@ func _disconnected(l) -> Dictionary:
 func _render_connect_page() -> void:
 	var st := connect_state()
 	_cp_back.visible = _conn == "idle" and back_run() != null
-	_cp_where_own.visible = not _with_aura()
-	_cp_where_aura.visible = _with_aura()
+	_cp_where_own.visible = true
 	var tone := str(st.tone)
 	_cp_box.visible = tone != ""
 	if tone != "":
@@ -1720,20 +1656,7 @@ func _render_composer() -> void:
 	HT.grey(_c_run, text != "" and (active != null or not bridge.is_connected_to_brain()))  # (pressed: the status line says why)
 	_c_note.text = RUN_NOTE if active != null else ""
 	_c_note.visible = _c_note.text != ""
-	var credits := out_of_credits()
-	_c_credits.visible = not credits.is_empty()
-	_c_credits_text.text = str(credits.get("message", ""))
-	_c_credits_url = str(credits.get("url", ""))
-	_c_credits_btn.visible = _c_credits_url != ""
 	_render_run_model()
-
-
-## Aura's out-of-credits notice from the agent service's last account frame (ui/usage.gd parse_out_of_credits(): {}
-## while the team has credits, when not with Aura, or from an older agent service).
-func out_of_credits() -> Dictionary:
-	if bridge.account.get("mode") != "aura":
-		return {}
-	return Usage.parse_out_of_credits(bridge.account.get("out_of_credits"))
 
 
 # --- the run page -------------------------------------------------------------------------------------
@@ -2561,11 +2484,6 @@ func _on_connect_action(action: String) -> void:
 			open_log(service.log_path)
 		"try_now":
 			bridge.link.next_try = 0.0
-		"start_aura":
-			if not Prefs.launch_aura():
-				_set_status("Couldn’t start Aura")
-		"get_aura":
-			OS.shell_open(Prefs.AURA_DOWNLOAD_URL)
 		"stop":
 			_disconnect()
 		_:
@@ -2589,7 +2507,7 @@ func _connect() -> void:
 			_render()
 			return
 	_connect_when_ready = false
-	bridge.connect_to_brain(url, token, _with_aura())
+	bridge.connect_to_brain(url, token)
 	_render()
 
 
@@ -3063,10 +2981,7 @@ func _on_result(result: Dictionary, dir: String) -> void:
 		if _pending_usage != null:
 			r.usage = Usage.parse(_pending_usage[0])
 			r.usage_final = _pending_usage[1]
-		if not _pending_bill.is_empty():
-			r.bill = _pending_bill
 	_pending_usage = null
-	_pending_bill = {}
 	r.result = result
 	r.report_dir = dir
 	if r.prompt == "":
@@ -3128,7 +3043,6 @@ func _process(delta: float) -> void:
 	if _reset in ["done", "failed"] and Time.get_ticks_msec() / 1000.0 >= _reset_until:
 		_reset = ""  # (how the reset went: shown STATUS_FOR seconds)
 		_render_footer()
-	_tick_sign_in()
 	_tick_service()
 	if not _copies.is_empty():
 		_poll_copies()
@@ -3216,25 +3130,9 @@ func _on_usage(models: Array, final: bool) -> void:
 		_render_usage()
 
 
-## A bill frame: what Autopilot was billed for the run through Aura that just finished (it comes before the run's result),
-## kept on the run with its usage.
-func _on_bill(frame: Dictionary) -> void:
-	var b := Usage.parse_bill(frame)
-	if b.is_empty():
-		return
-	var r = active if active != null else _reopen_lost()
-	if r == null:
-		_pending_bill = b  # (a run started elsewhere: its result comes next)
-		return
-	r.bill = b
-	_keep_usage(r, true)
-	if _settings_page.visible:
-		_render_usage()
-
-
-## Put the run's usage (and bill) in the kept runs; written now (now) or within USAGE_SAVE_EVERY seconds.
+## Put the run's usage in the kept runs; written now (now) or within USAGE_SAVE_EVERY seconds.
 func _keep_usage(r, now: bool) -> void:
-	if r == null or (r.usage.is_empty() and r.bill.is_empty()):
+	if r == null or r.usage.is_empty():
 		return
 	_usage_runs = Usage.upsert(_usage_runs, r.usage_record())
 	_usage_dirty = true
@@ -3256,23 +3154,21 @@ func _save_usage() -> void:
 func _render_usage() -> void:
 	# (the live run's verdict and usage as they are now)
 	for r in runs:
-		if not r.usage.is_empty() or not r.bill.is_empty():
+		if not r.usage.is_empty():
 			_usage_runs = Usage.upsert(_usage_runs, r.usage_record())
 	var prefs := Prefs.load_preferences()
 	# (the Research agent switch: the user's choice, else on, the agent service's default)
 	var research := SettingsPage.research_shown(Prefs.research_agent(prefs))
 	_settings_page.show_instructions(bridge.instructions_view())  # (what the box shows when the page is built)
-	_settings_page.show_data(_usage_runs, Prefs.share_data(prefs), _usage_note, account_view(prefs),
+	_settings_page.show_data(_usage_runs, _usage_note, account_view(prefs),
 		{"design_brief": str(_meta("design_brief", "")), "show_policy_log": show_policy_log()}, research,
 		bridge.shown_detectors(), bridge.can_set_detectors(), bridge.detectors_fixed_on())
 
 
-## The run box's Model dropdown (the account frame's run_choices, as the Unreal plugin's): Autopilot's own first, then
-## Aura's chat models when signed in, or each agent's models with your own keys; a pick kept for this project only (the
-## project metadata beside the Time limit, one for each way runs go), never sent to the agent service. "aura" or
-## "own_keys": the way runs go now.
+## The run box's Model dropdown (the account frame's run_choices, as the Unreal plugin's): the available agent models,
+## with one pick kept for this project.
 func _run_way() -> String:
-	return "aura" if bridge.account.get("mode") == "aura" else "own_keys"
+	return "own_keys"
 
 
 ## This project's pick for the way runs go now ({} for none).
@@ -3347,12 +3243,6 @@ func _on_time_limit_changed(minutes: float) -> void:
 	_set_meta("time_limit_minutes", Model.time_limit_of(minutes))
 
 
-## The Settings page's Data sharing box: preferences.json share_data. The hello carries it, so a connection open with no
-## run going is made again at once; otherwise it counts from the next connection.
-func _on_share_toggled(on: bool) -> void:
-	_save_setting({"share_data": on})
-
-
 ## The Settings page's Research agent switch: the user's choice, saved as preferences.json research_agent (written only
 ## here: until then the agent service decides). The hello carries it once chosen, so it applies as the sharing box does.
 func _on_research_toggled(on: bool) -> void:
@@ -3416,40 +3306,38 @@ func _save_setting(changes: Dictionary) -> void:
 	_render_usage()
 
 
-# --- first-run setup and Aura ---------------------------------------------------------------------------
+# --- first-run setup -----------------------------------------------------------------------------------
 
 func _open_setup() -> void:
 	onboarding = true
-	sign_in = {}
-	_sign_in_send = false
-	bridge.forget_sign_in()
-	_setup.open(Prefs.share_data(Prefs.load_preferences()))
+	_setup.open()
 	ask_account()
 
 
-## The setup's Finish (step 3's Next or Finish): preferences.json (merged with what is there), Use with Aura as chosen
-## (access "aura" with use_aura: the Aura app's agent service), then the dock, connected. When the agent service had
-## said it remembers something about this game the setup closes; else it goes on to step 4 (First run), which waits for
-## the connection's memory_state and offers an Explore run when the memory is empty.
-func _on_setup_finished(access: String, share: bool, use_aura := false) -> void:
-	var changes := {"onboarded": true, "share_data": share}
-	if access != "":
-		changes.access = access
-	var err := Prefs.save_preferences(changes)
-	if err != OK:
-		_set_status("Couldn’t save the setup to %s (error %d)" % [Prefs.file(Prefs.PREFERENCES), err])
+## The setup's Finish saves local Jev and coding-agent settings, then offers the first exploration when memory is empty.
+func _on_setup_finished(jev: Dictionary, agent: String, provider: String, llm_key: String) -> void:
+	var error := Prefs.validate_jev(jev, Prefs.jev(Prefs.load_preferences()))
+	if error != "":
+		_setup.set_error(error)
+		return
+	var frame := {"coding_agent": agent, "llm_provider": provider, "jev": jev, "keys": {"llm": llm_key}}
+	var env_error := Prefs.save_byok(agent, provider, llm_key)
+	if env_error != OK:
+		_set_status("Couldn’t save coding-agent settings to %s" % Prefs.file(Prefs.ENV_FILE))
+		return
+	var jev_error := Prefs.save_jev(jev)
+	var setup_error := Prefs.save_preferences({"onboarded": true})
+	if jev_error != OK or setup_error != OK:
+		_set_status("Couldn’t save local setup to %s" % Prefs.file(Prefs.PREFERENCES))
+		return
+	if bridge.is_connected_to_brain():
+		bridge.save_setup(frame)
 	if memory_now() == "some":
 		onboarding = false
 	else:
 		_setup.first_run()
-	sign_in = {}
-	_sign_in_send = false
-	bridge.forget_sign_in()
-	if access in ["aura", "own_keys"]:
-		_set_use_with_aura(access == "aura" and use_aura, false)
 	if not bridge.link.want and not bridge.is_connected_to_brain() and not _connect_when_ready:
 		_connect()
-	# (the account frame sent at the sign-in came before preferences.json said "aura": ask again)
 	ask_account()
 	_render()
 
@@ -3468,24 +3356,6 @@ func explore_from_setup(minutes: int) -> void:
 		run.brief = design_brief()
 	onboarding = false
 	_start(run, "")
-
-
-func _with_aura() -> bool:
-	return bool(_meta("use_with_aura", false))
-
-
-## Use with Aura on or off (kept per user and project); a connection open or being made is made again to the right
-## agent service.
-func _set_use_with_aura(on: bool, render := true) -> void:
-	var changed := on != _with_aura()
-	_set_meta("use_with_aura", on)
-	if changed and (bridge.link.want or bridge.is_connected_to_brain()):
-		bridge.disconnect_from_brain()
-		_connect()  # (its welcome asks for the account)
-	elif changed:
-		ask_account()
-	if render:
-		_render()
 
 
 ## The toolbar badge (the Autopilot logo), made on first ask.
@@ -3520,11 +3390,11 @@ func set_service_command(text: String) -> void:
 		_svc_cmd.text = text
 
 
-## Whether connecting starts the agent service on this computer: allowed here (not a headless editor), not Use with
-## Aura, and the address the default one (an Agent service command changes the command it is started with).
+## Whether connecting starts the agent service on this computer: allowed here (not a headless editor), and the address
+## is the default one (an Agent service command changes the command it is started with).
 func _auto_service() -> bool:
 	var url := _url.text.strip_edges() if _url else ""
-	return auto_start_allowed and not _with_aura() and (url == "" or url == Link.DEFAULT_URL)
+	return auto_start_allowed and (url == "" or url == Link.DEFAULT_URL)
 
 
 ## The setup's step 2 opened: the agent service found running, or started (connected once ready).
@@ -3548,9 +3418,6 @@ func install_service() -> void:
 
 ## Try again after a problem: the sign-in going on, else the install or the start.
 func retry_service() -> void:
-	if str(sign_in.get("state", "")) in ["error", "no_installer"]:
-		begin_sign_in()
-		return
 	if service.state == "install_failed":
 		install_service()
 		return
@@ -3597,119 +3464,11 @@ func _tick_service() -> void:
 		_connect_when_ready = true
 
 
-# --- the Aura sign-in (asked of the agent service) -------------------------------------------------------
-
-## Sign in with Aura in the browser: the agent service (installed and started first when needed) is asked to.
-func begin_sign_in() -> void:
-	sign_in = {"state": "preparing"}
-	_sign_in_send = true
-	_sign_in_installed = false
-	sign_in_another = false
-	if _with_aura():
-		_set_use_with_aura(false, false)  # (the sign-in is the user's own agent service's)
-	if service.state in ["stopped", "failed", "install_failed"]:
-		service.reset()
-	if not bridge.is_connected_to_brain() and not bridge.link.want and not _connect_when_ready:
-		_connect()
-	_tick_sign_in()
-	_render_pages()
-
-
-func cancel_sign_in() -> void:
-	if _sign_in_asked():
-		bridge.aura_sign_in_cancel()
-	sign_in = {}
-	_sign_in_send = false
-	sign_in_another = false
-	_render_pages()
-
-
-## Use another account: sign out, then sign in again with Aura's page asked to let the user pick the account (an
-## older agent service ignores that and signs in as before).
-func another_account() -> void:
-	bridge.aura_sign_out()
-	sign_in = {"state": "preparing"}
-	_sign_in_send = true
-	sign_in_another = true
-	_tick_sign_in()
-	_render_pages()
-
-
-## The progress line while the sign-in is prepared (the step the setup's list is at).
-func sign_in_progress() -> String:
-	if service.state == "installing":
-		return "Setting up the agent service…"
-	if bridge.is_connected_to_brain():
-		return "Finish signing in in your browser…"
-	return "Starting the agent service…"
-
-
-## Whether the agent service was asked for the sign-in and hasn't said how it ended (sent and preparing, or waiting).
-func _sign_in_asked() -> bool:
-	var state := str(sign_in.get("state", ""))
-	return state == "waiting" or (state == "preparing" and not _sign_in_send)
-
-
-func _tick_sign_in() -> void:
-	# (asked, then the agent service gone before it answered: shown as before it was asked while it comes back, or why
-	# it can't; once back, the bridge asks it again)
-	var away: bool = _sign_in_asked() and not bridge.is_connected_to_brain()
-	if removed() or (not away and (sign_in.get("state") != "preparing" or not _sign_in_send)):
-		return
-	var before := sign_in.duplicate()
-	if away:
-		sign_in = {"state": "preparing"}  # (its page may have gone with it)
-	if bridge.is_connected_to_brain():
-		if bridge.brain_account:
-			_sign_in_send = not bridge.aura_sign_in(sign_in_another)
-		else:
-			sign_in = {"state": "error", "message": "This agent service can’t sign in to Aura: install it again, then try again."}
-	elif service.state in ["stopped", "failed", "install_failed"]:
-		sign_in = {"state": "error", "message": service.message, "log": service.log_path}
-	elif service.state == "not_installed" and auto_start_allowed:
-		if service.has_installer() and not _sign_in_installed:
-			_sign_in_installed = true
-			install_service()
-		elif not service.has_installer():
-			sign_in = {"state": "no_installer"}
-	elif not bridge.link.want and not _connect_when_ready:
-		_connect()
-	if sign_in != before:
-		_render_pages()
-
-
-func _on_sign_in_frame(frame: Dictionary) -> void:
-	if sign_in.is_empty():
-		return  # (not asked here, or cancelled)
-	_sign_in_send = false
-	match str(frame.get("state", "")):
-		"waiting":
-			sign_in = {"state": "waiting", "url": str(frame.get("url", ""))}
-		"signed_in":
-			# (in the setup: Continue; on the Settings page the account frame that follows shows it)
-			sign_in = {"state": "signed_in", "email": str(frame.get("email", ""))} if onboarding else {}
-		"error":
-			sign_in = sign_in_error(frame)
-	_render_pages()
-
-
-## The words for an aura_sign_in error frame ({} for "cancelled": nothing is shown).
-static func sign_in_error(frame: Dictionary) -> Dictionary:
-	var words := {"denied": "Sign-in was cancelled in the browser.",
-		"timeout": "Nothing came back from the browser in 5 minutes.",
-		"unreachable": "Couldn’t reach Aura. Check your connection and try again."}
-	var reason := str(frame.get("reason", ""))
-	if reason == "cancelled":
-		return {}
-	var message := str(words.get(reason, frame.get("message", "")))
-	return {"state": "error", "reason": reason, "message": message if message != "" else "The sign-in didn’t finish. Try again."}
-
-
 func _on_account() -> void:
 	_run_choices = Model.run_choices_of(bridge.account)
 	_fill_run_models()
 	_render_footer()
-	_render_composer()  # (out of Aura credits, or not any more)
+	_render_composer()
 	if _settings_page and _settings_page.visible:
 		_render_usage()
 
@@ -3718,38 +3477,48 @@ func _on_account_action(action: String) -> void:
 	match action:
 		"setup":
 			rerun_setup()
-		"sign_in":
-			begin_sign_in()
-		"cancel_sign_in":
-			cancel_sign_in()
-		"sign_out":
-			if not bridge.aura_sign_out():
-				_render_usage()  # (not connected: Sign out's tooltip says so)
-			else:
-				ask_account()
 		"install":
 			install_service()
 			_render_usage()
 		"open_log":
 			open_log(service.log_path)
+		"refresh":
+			ask_account()
+			_render_usage()
 
 
-## The Settings page's Account corner, from the agent service's account frame, preferences.json and Use with Aura.
+func _on_setup_saved(frame: Dictionary) -> void:
+	var jev: Dictionary = frame.get("jev", {})
+	var validation := Prefs.validate_jev(jev, Prefs.jev(Prefs.load_preferences()))
+	if validation != "":
+		_set_status(validation)
+		return
+	var keys: Dictionary = frame.get("keys", {})
+	var env_error := Prefs.save_byok(str(frame.get("coding_agent", "opencode")),
+		str(frame.get("llm_provider", "anthropic")), str(keys.get("llm", "")))
+	if env_error != OK:
+		_set_status("Couldn’t save coding-agent settings to %s" % Prefs.file(Prefs.ENV_FILE))
+		return
+	var jev_error := Prefs.save_jev(jev)
+	if jev_error != OK:
+		_set_status("Couldn’t save local settings to %s" % Prefs.file(Prefs.PREFERENCES))
+		return
+	if bridge.is_connected_to_brain():
+		bridge.save_setup(frame)
+		ask_account()
+	_render_usage()
+
+
+## The Settings page's Account corner, from the local account frame, preferences.json and service state.
 func account_view(prefs: Dictionary) -> Dictionary:
-	var si := sign_in.duplicate()
-	if si.get("state") == "preparing":
-		si.progress = sign_in_progress()
-	var view := SettingsPage.account_view(bridge.account, prefs.get("access"), _with_aura(), _service_line(), si)
+	var view := SettingsPage.account_view(bridge.account, _service_line(), Prefs.jev(prefs))
 	view.busy = active != null
 	view.connected = bridge.is_connected_to_brain()
 	return view
 
 
-## The agent service's line on the Settings page: {"text", "url", "action": "install" | "open_log" | ""} ({} with the
-## Aura app's agent service).
+## The agent service's line on the Settings page: {"text", "url", "action": "install" | "open_log" | ""}.
 func _service_line() -> Dictionary:
-	if _with_aura():
-		return {}
 	if bridge.is_connected_to_brain():
 		return {"text": "Agent service: running", "url": str(bridge.link.url), "action": ""}
 	match service.state:
@@ -3765,13 +3534,12 @@ func _service_line() -> Dictionary:
 	return {"text": "Agent service: not running", "url": "", "action": ""}
 
 
-## Ask the agent service for the account again (the dock's idea of it may be stale: after the setup, a sign-out, Use
-## with Aura changed, the Settings page opened). Nothing when not connected: the welcome's ask covers it.
+## Ask the agent service for the account again after local settings change or the Settings page opens.
 func ask_account() -> void:
 	bridge.request_account()
 
 
-## The setup or the Settings page shown again, after the sign-in or the agent service changed.
+## The setup or the Settings page shown again after agent-service state changes.
 func _render_pages() -> void:
 	if _setup and _setup.visible:
 		_setup.refresh()
@@ -3797,10 +3565,7 @@ func remove_from_computer(keep_memory: bool) -> void:
 		return
 	settings_open = false
 	onboarding = false
-	sign_in = {}
-	_sign_in_send = false
 	_connect_when_ready = false
-	bridge.forget_sign_in()
 	bridge.disconnect_from_brain()
 	if not keep_memory:
 		_forget_runs()
@@ -3840,12 +3605,11 @@ func setup_again() -> void:
 ## (service_setup_needed()).
 func _open_setup_at_service() -> void:
 	_open_setup()
-	var prefs := Prefs.load_preferences()
-	_setup.open_at_service(Prefs.share_data(prefs), str(prefs.get("access", "")))
+	prepare_service()
 
 
 ## Whether the setup opens at step 2 at start: set up before (preferences.json), the dock starting the agent service
-## itself (_auto_service(): never headless, nor with Use with Aura or another address), no Agent service command set,
+## itself (_auto_service(): never headless or with another address), no Agent service command set,
 ## none running (brain.json), and none to start (find()).
 func service_setup_needed() -> bool:
 	return (not removed() and Prefs.onboarded(Prefs.load_preferences()) and _auto_service()

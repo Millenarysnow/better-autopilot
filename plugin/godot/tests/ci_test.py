@@ -131,10 +131,8 @@ USAGE = {"type": "usage", "final": False, "models": [
     {"kind": "decision", "model": "test-decision", "calls": 50, "input": 5000, "output": 50}]}
 
 
-def media_and_share(c, port, name, args, prefs, want_share, want_research=None):
-    """A headless game: hello says `share`, and `research` only once chosen (want_research None: no `research`)
-    (preferences.json in a user settings folder of its own, -PlaytestShare and -PlaytestResearch over it) and no "media" (nothing is drawn headless); record and capture answer 409, record stop succeeds, and
-    usage frames are taken without trouble."""
+def media_and_research(c, port, name, args, prefs, want_research=None):
+    """A headless game omits the removed sharing field and sends research only when configured."""
     seen = {}
 
     def script(link, hello):
@@ -177,7 +175,7 @@ def media_and_share(c, port, name, args, prefs, want_share, want_research=None):
         shutil.rmtree(folder, ignore_errors=True)
     hello = seen.get("hello", {})
     c.check(f"{name}: exit code 0", code == 0, f"got {code}")
-    c.check(f"{name}: hello share {want_share}", hello.get("share") is want_share, str(hello.get("share")))
+    c.check(f"{name}: hello omits removed sharing field", "share" not in hello, str(hello))
     if want_research is None:
         c.check(f"{name}: hello has no research (not chosen)", "research" not in hello, str(hello.get("research")))
     else:
@@ -241,16 +239,15 @@ def main():
          "--playtest-report-dir={report}"], error="This brain doesn't take verify runs", want_code=1)
     refused_at_once(c, a.port + 7)
     connect_timeout(c, a.port + 8)
-    media_and_share(c, a.port + 9, "no preferences.json", [], None, True)
-    media_and_share(c, a.port + 10, "share_data and research_agent false", [],
-                    {"version": 1, "onboarded": True, "share_data": False, "research_agent": False}, False, False)
-    media_and_share(c, a.port + 11, "-PlaytestShare=1 -PlaytestResearch=1 over both false", ["-PlaytestShare=1", "-PlaytestResearch=1"],
-                    {"version": 1, "share_data": False, "research_agent": False}, True, True)
-    media_and_share(c, a.port + 12, "--playtest-research=0 over research_agent true", ["--playtest-research=0"],
-                    {"version": 1, "research_agent": True}, True, False)
-    media_and_share(c, a.port + 13, "research_agent not a boolean, --playtest-share=0", ["--playtest-share=0"],
-                    {"version": 1, "research_agent": "yes"}, False)
-    media_and_share(c, a.port + 14, "-PlaytestResearch=1, nothing chosen", ["-PlaytestResearch=1"], None, True, True)
+    media_and_research(c, a.port + 9, "no preferences.json", [], None)
+    media_and_research(c, a.port + 10, "research_agent false", [],
+                       {"version": 1, "onboarded": True, "research_agent": False}, False)
+    media_and_research(c, a.port + 11, "-PlaytestResearch=1 over saved false", ["-PlaytestResearch=1"],
+                       {"version": 1, "research_agent": False}, True)
+    media_and_research(c, a.port + 12, "--playtest-research=0 over saved true", ["--playtest-research=0"],
+                       {"version": 1, "research_agent": True}, False)
+    media_and_research(c, a.port + 13, "research_agent not a boolean", [], {"version": 1, "research_agent": "yes"})
+    media_and_research(c, a.port + 14, "-PlaytestResearch=1, no saved choice", ["-PlaytestResearch=1"], None, True)
     print(f"({time.monotonic() - t0:.0f}s)")
     sys.exit(0 if c.summary() else 1)
 

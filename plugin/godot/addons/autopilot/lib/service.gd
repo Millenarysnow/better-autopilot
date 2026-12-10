@@ -24,8 +24,7 @@
 ## Removing Autopilot from this computer (the Settings page's Uninstall, uninstall()): the command
 ## find() gives runs `<autopilot> uninstall --yes [--keep-memory] --log <log>` (autopilot/uninstall.py), in the
 ## temporary folder (never in a folder it removes), its output in <temp>/autopilot-uninstall-<yyyymmdd-hhmmss>.log;
-## with none found (not installed) the addon empties the settings folder itself, but for memory/ (its shared runs not
-## sent yet are sent by the agent service: shared run data is never removed) and the Aura app's aura-brain.json.
+## with none found (not installed) the addon empties the settings folder itself, while preserving memory/ when requested.
 ## The decisions are the static plan_start(), on_announced(), stoppable() and owner_check(). The dock owns one and polls it; the process
 ## launcher and the checks on processes can be replaced (tests).
 @tool
@@ -79,7 +78,7 @@ var _replace_tried := false  # (an older agent service running replaced by the a
 var _kept_said := false  # (that another one than the addon's runs, and is used, said once)
 
 const REMOVE_LOG := "autopilot-uninstall"
-const REMOVE_TIMEOUT := 600.0  # (s: shared runs not sent yet are sent first, which may take a while)
+const REMOVE_TIMEOUT := 600.0  # (s: allow the service to finish cleanup before it exits)
 const UNINSTALL_KEPT := 3  # autopilot uninstall's exit code: removed, but for what its log names
 const MEMORY := "memory"
 ## Removing Autopilot from this computer (uninstall()): "" (not asked), running, done, kept (done but for what the log
@@ -688,10 +687,10 @@ func end_removal() -> void:
 	changed.emit()
 
 
-## Without the agent service: the settings folder emptied but for aura-brain.json (and memory/ when keeping it was
-## asked), what was done written to the log; kept when a file was in use.
+## Without the agent service: the settings folder emptied but for memory/ when keeping it was asked, what was done
+## written to the log; kept when a file was in use.
 func remove_here() -> void:
-	var done := remove_settings(Prefs.settings_base(), [MEMORY, Prefs.AURA_BRAIN_FILE] if removal_keep else [Prefs.AURA_BRAIN_FILE])
+	var done := remove_settings(Prefs.settings_base(), [MEMORY] if removal_keep else [])
 	var lines := ["The agent service isn’t installed on this computer: Autopilot’s settings are removed here."]
 	for p in done.removed:
 		lines.append("Removed " + p)

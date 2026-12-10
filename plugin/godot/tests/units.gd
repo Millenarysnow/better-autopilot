@@ -1,5 +1,5 @@
 ## The addon's pure logic, without a game: preferences.json and autopilot.env (lib/prefs.gd), the Settings page's numbers, the
-## Autopilot bill (bill frames, the account's bill, money and dates as shown) and its file (ui/usage.gd), and the picture's scaling, encoding and message text (lib/media.gd). Run by units.py:
+## token usage, local Jev settings, and the picture's scaling, encoding and message text (lib/media.gd). Run by units.py:
 ##     godot --headless --path <test game> --script res://units.gd
 ## with LOCALAPPDATA / XDG_CONFIG_HOME / HOME pointing at an empty temporary folder (UNITS_DIR, the same folder):
 ## prints PASS / FAIL per check and exits 0 when all pass.
@@ -109,7 +109,6 @@ func _history_run(id: String, unix: float, result := {"verdict": "confirmed", "r
 	r.step_count = 48
 	r.usage = Usage.parse([{"kind": "llm", "model": "m", "calls": 3, "input": 1200, "output": 300}])
 	r.usage_final = true
-	r.bill = {"usd": 0.42, "billed": true}
 	return r
 
 
@@ -142,7 +141,7 @@ func history_tests(base: String) -> void:
 	check("history: the feed and findings, not a bug kept", b.feed.size() == 2 and b.feed[1].text == "Result: Confirmed"
 		and b.findings.size() == 1 and b.findings[0].summary == "Fell through the floor" and b.not_a_bug.has("s1")
 		and b.engine_findings().size() == 1, [b.feed, b.findings, b.not_a_bug])
-	check("history: usage and bill", b.usage == r.usage and b.usage_final and Usage.billed(b.bill) == 0.42, [b.usage, b.bill])
+	check("history: token usage", b.usage == r.usage and b.usage_final, b.usage)
 	check("history: no policy steps kept, how many came is", b.steps.is_empty() and b.step_count == 48
 		and "**Policy steps:** 48" in Model.report_markdown(b), b.step_count)
 	check("history: the same report as before it was saved", Model.report_markdown(b) == Model.report_markdown(r),
@@ -226,7 +225,7 @@ func history_tests(base: String) -> void:
 	check("history: the same id twice, a file each", History.file_for(twin, runs) == runs[0].id + "-2.json", History.file_for(twin, runs))
 
 
-## Aura's look (The Flatness, dark): its fonts read from the addon's files (IBM Plex Sans 400/500/600, IBM Plex Mono
+## The dark theme: its fonts read from the addon's files (IBM Plex Sans 400/500/600, IBM Plex Mono
 ## 400/500, JetBrains Mono for the symbols), its palette, 8 px plates and square controls, the switch's pill, the shadow
 ## only on floating panels, the 2 px accent marks, the verdict block square.
 func look_tests() -> void:
@@ -618,64 +617,69 @@ func prefs_tests(dir: String) -> void:
 	var path := Prefs.file(Prefs.PREFERENCES)
 	check("settings folder is Autopilot/ in the user settings folder (redirected here)",
 		path.replace("\\", "/").begins_with(dir.replace("\\", "/")) and path.ends_with("Autopilot/preferences.json"), path)
-	check("no preferences.json: not onboarded, sharing on", not Prefs.onboarded(Prefs.load_preferences()) and Prefs.share_data(Prefs.load_preferences()))
-	check("no preferences.json: share for a run is on", Prefs.share_for_run(""))
+	check("no preferences.json: not onboarded and Jev is unconfigured", not Prefs.onboarded(Prefs.load_preferences())
+		and Prefs.jev(Prefs.load_preferences()) == Prefs.JEV_DEFAULTS)
 	check("no preferences.json: the research agent not chosen, for a run neither", _choice(Prefs.research_agent(Prefs.load_preferences())) == "none"
 		and _choice(Prefs.research_for_run("")) == "none")
 	write(path, "{not json")
-	check("corrupt preferences.json: the defaults", Prefs.load_preferences() == {} and Prefs.share_data(Prefs.load_preferences())
+	check("corrupt preferences.json: the defaults", Prefs.load_preferences() == {} and Prefs.jev(Prefs.load_preferences()) == Prefs.JEV_DEFAULTS
 		and _choice(Prefs.research_agent(Prefs.load_preferences())) == "none")
-	write(path, JSON.stringify({"version": 1, "share_data": "no", "research_agent": "off", "other_engine": {"x": 1}}))
-	check("share_data not a boolean: sharing on", Prefs.share_data(Prefs.load_preferences()))
+	write(path, JSON.stringify({"version": 1, "research_agent": "off", "other_engine": {"x": 1}, "jev": "bad"}))
+	check("malformed Jev config reads as unconfigured", Prefs.jev(Prefs.load_preferences()) == Prefs.JEV_DEFAULTS)
 	check("research_agent not a boolean: not chosen", _choice(Prefs.research_agent(Prefs.load_preferences())) == "none"
 		and _choice(Prefs.research_agent({"research_agent": 0})) == "none" and _choice(Prefs.research_agent({"research_agent": 1.0})) == "none"
 		and _choice(Prefs.research_for_run("")) == "none")
-	check("save_preferences: OK", Prefs.save_preferences({"onboarded": true, "share_data": false, "access": "own_keys"}) == OK)
+	check("save_preferences: OK", Prefs.save_preferences({"onboarded": true}) == OK)
 	var p := Prefs.load_preferences()
 	check("save_preferences merges (other keys kept, version 1)", typeof(p.get("other_engine")) == TYPE_DICTIONARY and p.other_engine.get("x") == 1 and p.version == 1
-		and p.onboarded == true and p.share_data == false and p.access == "own_keys", p)
+		and p.onboarded == true, p)
 	check("no temporary file left", DirAccess.get_files_at(path.get_base_dir()).size() == 1, DirAccess.get_files_at(path.get_base_dir()))
-	check("share_data false: a run doesn't share", not Prefs.share_for_run(""))
-	check("-PlaytestShare=1 overrides the file", Prefs.share_for_run("1"))
-	Prefs.save_preferences({"share_data": true})
-	check("-PlaytestShare=0 overrides the file", not Prefs.share_for_run("0") and Prefs.share_for_run(""))
+	var jev := {"provider": "custom-jev", "base_url": "https://jev.example/v1/", "model": "jev-1", "api_key": "secret-jev-key"}
+	check("save_jev: valid configuration writes atomically", Prefs.save_jev(jev) == OK)
+	p = Prefs.load_preferences()
+	check("save_jev: normalized and merged with unknown keys", p.jev.base_url == "https://jev.example/v1"
+		and p.jev.api_key == "secret-jev-key" and p.other_engine.x == 1, p)
+	check("save_jev: blank key preserves the current key", Prefs.save_jev({"provider": "custom-jev", "base_url": "https://new.example",
+		"model": "jev-2", "api_key": ""}) == OK and Prefs.jev(Prefs.load_preferences()).api_key == "secret-jev-key")
+	check("save_jev: invalid URL and empty model are rejected", Prefs.validate_jev({"base_url": "ftp://jev.example",
+		"model": "jev", "api_key": "key"}) != "" and Prefs.validate_jev({"base_url": "https://jev.example",
+		"model": "", "api_key": "key"}) != "")
 	check("save_preferences: research_agent off, OK", Prefs.save_preferences({"research_agent": false}) == OK)
 	p = Prefs.load_preferences()
 	check("research_agent saved and read back, merged (other keys kept)", p.get("research_agent") == false
-		and _choice(Prefs.research_agent(p)) == "off" and p.share_data == true and p.access == "own_keys" and p.onboarded == true
+		and _choice(Prefs.research_agent(p)) == "off" and p.onboarded == true
 		and typeof(p.get("other_engine")) == TYPE_DICTIONARY and p.version == 1, p)
 	check("research_agent false: a run's choice is off", _choice(Prefs.research_for_run("")) == "off")
 	check("-PlaytestResearch=1 overrides the file", _choice(Prefs.research_for_run("1")) == "on" and _choice(Prefs.research_for_run("on")) == "on")
 	Prefs.save_preferences({"research_agent": true})
 	check("-PlaytestResearch=0 overrides the file", _choice(Prefs.research_for_run("0")) == "off"
 		and _choice(Prefs.research_for_run("false")) == "off" and _choice(Prefs.research_for_run("")) == "on")
-	check("research_agent true: chosen on, sharing as it was", _choice(Prefs.research_agent(Prefs.load_preferences())) == "on"
-		and Prefs.share_data(Prefs.load_preferences()))
+	check("research_agent true: chosen on", _choice(Prefs.research_agent(Prefs.load_preferences())) == "on")
 	Prefs.save_preferences({"research_agent": null})
 	check("not chosen: the command line still chooses", _choice(Prefs.research_for_run("")) == "none"
 		and _choice(Prefs.research_for_run("0")) == "off" and _choice(Prefs.research_for_run("1")) == "on"
 		and _choice(Prefs.research_for_run("maybe")) == "none")
-	# what the Settings page's switch shows: the choice, else on (the agent service's default, through the Aura app too)
+	# what the Settings page's switch shows: the choice, else on (the agent service's default)
 	check("research switch shows: not chosen: on", SettingsPage.research_shown(null))
 	check("research switch shows: not a boolean is not chosen: on", SettingsPage.research_shown("no"))
 	check("research switch shows: the choice", SettingsPage.research_shown(true) and not SettingsPage.research_shown(false))
-	check("merged: null removes a key", not Prefs.merged({"access": "aura", "a": 1}, {"access": null}).has("access"))
+	check("merged: null removes a key", not Prefs.merged({"obsolete": "value", "a": 1}, {"obsolete": null}).has("obsolete"))
 
 
 func env_tests(dir: String) -> void:
-	var text := "# my keys\nOTHER=1\nexport ANTHROPIC_API_KEY=old\nTYPESAFE_API_KEY=old2\nTYPESAFE_API_KEY=dup\n\nLAST=x"
-	var out := Prefs.merge_env(text, {"ANTHROPIC_API_KEY": "sk-new", "TYPESAFE_API_KEY": ""})
-	check("merge_env replaces the key's line, keeps the rest", out == "# my keys\nOTHER=1\nANTHROPIC_API_KEY=sk-new\nTYPESAFE_API_KEY=old2\nTYPESAFE_API_KEY=dup\n\nLAST=x\n", out.c_escape())
-	out = Prefs.merge_env("A=1\r\nTYPESAFE_API_KEY=a\r\nTYPESAFE_API_KEY=b\r\n", {"TYPESAFE_API_KEY": " ts ", "ANTHROPIC_API_KEY": "an"})
-	check("merge_env: one line per key, new keys added at the end", out == "A=1\nTYPESAFE_API_KEY=ts\nANTHROPIC_API_KEY=an\n", out.c_escape())
-	check("merge_env of nothing", Prefs.merge_env("", {"TYPESAFE_API_KEY": "x"}) == "TYPESAFE_API_KEY=x\n")
+	var text := "# my keys\nOTHER=1\nexport ANTHROPIC_API_KEY=old\n\nLAST=x"
+	var out := Prefs.merge_env(text, {"ANTHROPIC_API_KEY": "sk-new"})
+	check("merge_env replaces the coding-agent key and keeps the rest", out == "# my keys\nOTHER=1\nANTHROPIC_API_KEY=sk-new\n\nLAST=x\n", out.c_escape())
+	out = Prefs.merge_env("A=1\r\nANTHROPIC_API_KEY=a\r\nANTHROPIC_API_KEY=b\r\n", {"ANTHROPIC_API_KEY": " an ", "OPENAI_API_KEY": "sk"})
+	check("merge_env: one line per key, new keys added at the end", out == "A=1\nANTHROPIC_API_KEY=an\nOPENAI_API_KEY=sk\n", out.c_escape())
+	check("merge_env of nothing", Prefs.merge_env("", {"ANTHROPIC_API_KEY": "x"}) == "ANTHROPIC_API_KEY=x\n")
 	var path := Prefs.file(Prefs.ENV_FILE)
 	DirAccess.remove_absolute(path)
-	check("save_env_keys with no keys writes nothing", Prefs.save_env_keys({"TYPESAFE_API_KEY": "", "ANTHROPIC_API_KEY": " "}) == OK
+	check("save_env_keys with no keys writes nothing", Prefs.save_env_keys({"ANTHROPIC_API_KEY": " "}) == OK
 		and not FileAccess.file_exists(path))
 	write(path, "KEEP=me\nANTHROPIC_API_KEY=old\n")
-	check("save_env_keys: OK", Prefs.save_env_keys({"TYPESAFE_API_KEY": "ts-1", "ANTHROPIC_API_KEY": "an-1"}) == OK)
-	check("autopilot.env merged", FileAccess.get_file_as_string(path) == "KEEP=me\nANTHROPIC_API_KEY=an-1\nTYPESAFE_API_KEY=ts-1\n",
+	check("save_env_keys: OK", Prefs.save_env_keys({"ANTHROPIC_API_KEY": "an-1"}) == OK)
+	check("autopilot.env merged", FileAccess.get_file_as_string(path) == "KEEP=me\nANTHROPIC_API_KEY=an-1\n",
 		FileAccess.get_file_as_string(path).c_escape())
 	llm_provider_tests(path)
 
@@ -706,73 +710,70 @@ func llm_provider_tests(path: String) -> void:
 	check("env_value: the last line setting it, export allowed, comments not", Prefs.env_value(
 		"# AUTOPILOT_OPENCODE_PROVIDER=x\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\r\nexport AUTOPILOT_OPENCODE_PROVIDER = openai \nA=1", "AUTOPILOT_OPENCODE_PROVIDER") == "openai"
 		and Prefs.env_value("A=1", "AUTOPILOT_OPENCODE_PROVIDER") == "" and Prefs.env_value("K=a=b", "K") == "a=b")
-	write(path, "KEEP=me\nANTHROPIC_API_KEY=an-old\nTYPESAFE_API_KEY=ts-old\n")
+	write(path, "KEEP=me\nANTHROPIC_API_KEY=an-old\n")
 	check("saved_llm_provider: none named, anthropic", Prefs.saved_llm_provider() == "anthropic")
 	check("saved_coding_agent: none named, opencode", Prefs.saved_coding_agent() == "opencode")
-	check("save_byok OpenCode with OpenAI: OK", Prefs.save_byok("", "opencode", "openai", "sk-oa") == OK)
+	check("save_byok OpenCode with OpenAI: OK", Prefs.save_byok("opencode", "openai", "sk-oa") == OK)
 	var text := FileAccess.get_file_as_string(path)
-	check("save_byok OpenCode with OpenAI: the agent, the provider and OPENAI_API_KEY written, the Anthropic key and the decision key kept", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-old\nTYPESAFE_API_KEY=ts-old\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=openai\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
+	check("save_byok OpenCode with OpenAI: agent, provider and key written, the Anthropic key kept", text
+		== "KEEP=me\nANTHROPIC_API_KEY=an-old\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=openai\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
 	check("saved_llm_provider: openai", Prefs.saved_llm_provider() == "openai")
-	check("save_byok OpenCode with Anthropic, the keys empty: OK", Prefs.save_byok(" ", "opencode", "anthropic", "") == OK)
+	check("save_byok OpenCode with Anthropic, empty key: OK", Prefs.save_byok("opencode", "anthropic", "") == OK)
 	text = FileAccess.get_file_as_string(path)
 	check("save_byok with empty keys: still the agent and the provider, every key line kept", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-old\nTYPESAFE_API_KEY=ts-old\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
-	Prefs.save_byok("ts-2", "opencode", "anthropic", "an-2")
+		== "KEEP=me\nANTHROPIC_API_KEY=an-old\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
+	Prefs.save_byok("opencode", "anthropic", "an-2")
 	text = FileAccess.get_file_as_string(path)
 	check("save_byok OpenCode with Anthropic: ANTHROPIC_API_KEY replaced, the OpenAI key kept", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-2\nTYPESAFE_API_KEY=ts-2\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
-	Prefs.save_byok("", "opencode", "google", "gm-1")
+		== "KEEP=me\nANTHROPIC_API_KEY=an-2\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nOPENAI_API_KEY=sk-oa\n", text.c_escape())
+	Prefs.save_byok("opencode", "google", "gm-1")
 	text = FileAccess.get_file_as_string(path)
 	check("save_byok OpenCode with Gemini: AUTOPILOT_OPENCODE_PROVIDER=google, GEMINI_API_KEY", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-2\nTYPESAFE_API_KEY=ts-2\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
-	Prefs.save_byok("", "claude", "google", "an-3")
+		== "KEEP=me\nANTHROPIC_API_KEY=an-2\nAUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
+	Prefs.save_byok("claude", "google", "an-3")
 	text = FileAccess.get_file_as_string(path)
 	check("save_byok Claude Code: AUTOPILOT_AGENT=claude, the key under ANTHROPIC_API_KEY, OpenCode's provider line kept", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-3\nTYPESAFE_API_KEY=ts-2\nAUTOPILOT_AGENT=claude\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
+		== "KEEP=me\nANTHROPIC_API_KEY=an-3\nAUTOPILOT_AGENT=claude\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
 	check("saved_coding_agent: claude; saved_llm_provider still OpenCode's", Prefs.saved_coding_agent() == "claude" and Prefs.saved_llm_provider() == "google")
-	Prefs.save_byok("", "codex", "anthropic", "")
+	Prefs.save_byok("codex", "anthropic", "")
 	text = FileAccess.get_file_as_string(path)
 	check("save_byok Codex with the key empty: AUTOPILOT_AGENT=codex, every key line kept", text
-		== "KEEP=me\nANTHROPIC_API_KEY=an-3\nTYPESAFE_API_KEY=ts-2\nAUTOPILOT_AGENT=codex\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
+		== "KEEP=me\nANTHROPIC_API_KEY=an-3\nAUTOPILOT_AGENT=codex\nAUTOPILOT_OPENCODE_PROVIDER=google\nOPENAI_API_KEY=sk-oa\nGEMINI_API_KEY=gm-1\n", text.c_escape())
 	DirAccess.remove_absolute(path)
-	check("save_byok OpenCode with OpenAI, no autopilot.env and no keys: the agent and the provider written", Prefs.save_byok("", "opencode", "openai", "") == OK
+	check("save_byok OpenCode with OpenAI, no autopilot.env and no keys: the agent and the provider written", Prefs.save_byok("opencode", "openai", "") == OK
 		and FileAccess.get_file_as_string(path) == "AUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=openai\n", FileAccess.get_file_as_string(path).c_escape())
 	DirAccess.remove_absolute(path)
-	check("save_byok Codex, no autopilot.env: the agent and OPENAI_API_KEY, no provider line", Prefs.save_byok("", "codex", "", "sk-cx") == OK
+	check("save_byok Codex, no autopilot.env: the agent and OPENAI_API_KEY, no provider line", Prefs.save_byok("codex", "", "sk-cx") == OK
 		and FileAccess.get_file_as_string(path) == "AUTOPILOT_AGENT=codex\nOPENAI_API_KEY=sk-cx\n", FileAccess.get_file_as_string(path).c_escape())
 	DirAccess.remove_absolute(path)
-	check("save_byok of an unknown agent and provider: OpenCode with Anthropic", Prefs.save_byok("", "cursor", "gemini", "k-1") == OK
+	check("save_byok of an unknown agent and provider: OpenCode with Anthropic", Prefs.save_byok("cursor", "gemini", "k-1") == OK
 		and FileAccess.get_file_as_string(path) == "AUTOPILOT_AGENT=opencode\nAUTOPILOT_OPENCODE_PROVIDER=anthropic\nANTHROPIC_API_KEY=k-1\n",
 		FileAccess.get_file_as_string(path).c_escape())
 	DirAccess.remove_absolute(path)
 	check("saved_llm_provider and saved_coding_agent: no autopilot.env, anthropic and opencode", Prefs.saved_llm_provider() == "anthropic"
 		and Prefs.saved_coding_agent() == "opencode")
-	# the account frame's coding_agent and llm_provider, as the Settings page's Account corner keeps them
+	# the account frame's local agent, provider, masked keys, and Jev metadata
 	var keys := {"decision": "••••a91f", "llm": "••••3c2e"}
-	var v := SettingsPage.account_view({"type": "account", "mode": "own_keys", "keys": keys, "coding_agent": "opencode", "llm_provider": "openai"}, null, false)
-	check("account frame: OpenCode, llm_provider openai", v.kind == "own_keys" and v.coding_agent == "opencode" and v.llm_provider == "openai"
-		and v["keys"] == ["••••a91f", "••••3c2e"], v)
-	v = SettingsPage.account_view({"type": "account", "mode": "own_keys", "keys": keys}, null, false)
-	check("account frame without coding_agent or llm_provider (an older agent service): OpenCode, anthropic", v.coding_agent == "opencode"
+	var jev_frame := {"configured": true, "provider": "custom-jev", "base_url": "https://jev.example", "model": "jev-1", "api_key": "••••a91f"}
+	var frame := {"type": "account", "mode": "own_keys", "keys": keys, "coding_agent": "opencode", "llm_provider": "openai", "jev": jev_frame}
+	var v := SettingsPage.account_view(frame, {"text": "Agent service: running"}, Prefs.JEV_DEFAULTS)
+	check("account frame: OpenCode, LLM provider, masked keys and Jev configuration", v.mode == "own_keys"
+		and v.coding_agent == "opencode" and v.llm_provider == "openai" and v.keys == keys and v.jev == jev_frame, v)
+	v = SettingsPage.account_view({"type": "account", "mode": "none"}, {}, Prefs.JEV_DEFAULTS)
+	check("account frame without optional fields: coding-agent defaults", v.coding_agent == "opencode"
 		and v.llm_provider == "anthropic", v)
-	v = SettingsPage.account_view({"type": "account", "mode": "own_keys", "keys": keys, "coding_agent": "codex"}, null, false)
-	check("account frame: Codex without llm_provider: openai", v.coding_agent == "codex" and v.llm_provider == "openai", v)
-	v = SettingsPage.account_view({"type": "account", "mode": "own_keys", "keys": keys, "coding_agent": "cursor", "llm_provider": "mistral"}, null, false)
-	check("account frame: another coding_agent and llm_provider kept as they are", v.coding_agent == "cursor" and v.llm_provider == "mistral", v)
-	v = SettingsPage.account_view({"type": "account", "mode": "own_keys", "keys": keys, "coding_agent": 1, "llm_provider": 3}, null, false)
-	check("account frame: coding_agent and llm_provider not strings, opencode and anthropic", v.coding_agent == "opencode"
-		and v.llm_provider == "anthropic", v)
+	v = SettingsPage.account_view({"type": "account", "mode": "none", "jev": {"configured": false}}, {}, Prefs.JEV_DEFAULTS)
+	check("unconfigured account frame shows Jev setup required", not v.jev.configured and v.mode == "none", v)
 
 
 func announced_tests(dir: String) -> void:
-	var path := Prefs.file(Prefs.AURA_BRAIN_FILE)
+	var path := Prefs.file(Prefs.OWN_BRAIN_FILE)
 	write(path, JSON.stringify({"url": "ws://127.0.0.1:9123/v1/bridge", "pid": OS.get_process_id()}))
-	check("aura-brain.json of a running process: its url", Prefs.aura_service_url() == "ws://127.0.0.1:9123/v1/bridge")
+	check("brain.json of a running process: its url", Prefs.announced_url(Prefs.OWN_BRAIN_FILE) == "ws://127.0.0.1:9123/v1/bridge")
 	write(path, JSON.stringify({"url": "ws://example.com:9123/v1/bridge", "pid": OS.get_process_id()}))
-	check("an address not on this machine is ignored", Prefs.aura_service_url() == "")
+	check("an address not on this machine is ignored", Prefs.announced_url(Prefs.OWN_BRAIN_FILE) == "")
 	write(path, JSON.stringify({"url": "ws://127.0.0.1:9123/v1/bridge", "pid": 4000000}))
-	check("a process that ended is ignored", Prefs.aura_service_url() == "")
+	check("a process that ended is ignored", Prefs.announced_url(Prefs.OWN_BRAIN_FILE) == "")
 	check("brain.json missing: no url", Prefs.announced_url(Prefs.OWN_BRAIN_FILE) == "")
 	DirAccess.remove_absolute(path)
 
@@ -808,63 +809,7 @@ func usage_tests(dir: String) -> void:
 	check("save_runs: OK", Usage.save_runs(path, runs) == OK)
 	var back := Usage.load_runs(path)
 	check("saved runs load back", back.size() == 2 and back[1].id == "r1" and back[1].final and Usage.total([back[1].usage]).size() == 3, back)
-	check("a saved run from before bills loads with no bill", back[0].bill == {} and back[1].bill == {}, back)
-	bill_tests(dir)
-
-
-## The Autopilot bill (Aura only): the bill frame, the account frame's bill, the money and the dates as shown, kept with the
-## runs' usage.
-func bill_tests(dir: String) -> void:
-	var b := Usage.parse_bill({"type": "bill", "usd": 0.593177, "billed": true})
-	check("parse_bill", b == {"usd": 0.593177, "billed": true}, b)
-	check("parse_bill: billed false keeps its reason", Usage.parse_bill({"usd": 1, "billed": false, "reason": "later"})
-		== {"usd": 1.0, "billed": false, "reason": "later"})
-	check("parse_bill: no amount, not an object, or a negative", Usage.parse_bill({"billed": true}) == {} and Usage.parse_bill(null) == {}
-		and Usage.parse_bill({"usd": "1"}) == {} and Usage.parse_bill({"usd": -2, "billed": true}).usd == 0.0)
-	check("billed: the amount of a billed bill, -1 otherwise", Usage.billed(b) == 0.593177 and Usage.billed({}) < 0.0
-		and Usage.billed({"usd": 3, "billed": false}) < 0.0 and Usage.billed(null) < 0.0)
-	check("money: 2 decimals", Usage.money(0.593177) == "$0.59" and Usage.money(12.346) == "$12.35" and Usage.money(1.0) == "$1.00"
-		and Usage.money(0.01) == "$0.01" and Usage.money(1234567.891) == "$1,234,567.89",
-		[Usage.money(0.593177), Usage.money(12.346), Usage.money(1234567.891)])
-	check("money: below a cent", Usage.money(0.004) == "< $0.01" and Usage.money(0.0099) == "< $0.01" and Usage.money(0.0) == "$0.00")
-	var entries := [{"bill": {"usd": 0.5, "billed": true}}, {"bill": {"usd": 9.0, "billed": false}}, {"bill": {}}, {},
-		{"bill": {"usd": 0.25, "billed": true}}, "junk"]
-	var tot := Usage.bill_total(entries)
-	check("bill_total: billed bills only, and how many", absf(tot[0] - 0.75) < 1e-9 and tot[1] == 2, tot)
-	check("bill_total: none", Usage.bill_total([{}, {"bill": {}}]) == [0.0, 0])
-	var ab := Usage.parse_account_bill({"usd": 12.34, "runs": 38, "from": "2026-10-01", "to": "2026-10-31"})
-	check("parse_account_bill", ab == {"usd": 12.34, "runs": 38, "from": "2026-10-01", "to": "2026-10-31"}, ab)
-	check("parse_account_bill: null or no amount", Usage.parse_account_bill(null) == {} and Usage.parse_account_bill({"runs": 3}) == {})
-	var oc := Usage.parse_out_of_credits({"message": "Your team is out of Aura credits. Add credits at https://aura.example/account/pricing to keep playtesting.",
-		"url": "https://aura.example/account/pricing"})
-	check("parse_out_of_credits: Aura's words and the page", oc == {"message": "Your team is out of Aura credits. Add credits at https://aura.example/account/pricing to keep playtesting.",
-		"url": "https://aura.example/account/pricing"}, oc)
-	oc = Usage.parse_out_of_credits({"message": "Your team is out of Aura credits.", "url": null})
-	check("parse_out_of_credits: url null: no page", oc == {"message": "Your team is out of Aura credits.", "url": ""}, oc)
-	oc = Usage.parse_out_of_credits({"message": "Out.", "url": "file:///C:/x.exe"})
-	check("parse_out_of_credits: not a web page: not opened", oc == {"message": "Out.", "url": ""}, oc)
-	check("parse_out_of_credits: null, absent (an older agent service) or no words: none", Usage.parse_out_of_credits(null) == {}
-		and Usage.parse_out_of_credits({}.get("out_of_credits")) == {} and Usage.parse_out_of_credits({"url": "https://aura.example"}) == {}
-		and Usage.parse_out_of_credits({"message": "  "}) == {} and Usage.parse_out_of_credits("out") == {})
-	check("period_line: the billing period's dates and amount", Usage.period_line(ab) == "Billing period (Oct 1 – Oct 31): $12.34 USD"
-		and Usage.period_line({"usd": 0.001, "runs": 1}) == "Billing period: < $0.01 USD", Usage.period_line(ab))
-	check("period_dates", Usage.period_dates("2026-10-01", "2026-10-31") == "Oct 1 – Oct 31"
-		and Usage.period_dates("2026-12-15", "2027-01-14") == "Dec 15, 2026 – Jan 14, 2027"
-		and Usage.period_dates("2026-10-01T00:00:00Z", "2026-10-31") == "Oct 1 – Oct 31"
-		and Usage.period_dates("", "2026-10-31") == "" and Usage.period_dates("2026-13-01", "2026-10-31") == "",
-		[Usage.period_dates("2026-10-01", "2026-10-31"), Usage.period_dates("2026-12-15", "2027-01-14")])
-	# kept with the usage
-	var path := dir.path_join("usage-bill").path_join(Usage.FILE_NAME)
-	var runs := Usage.upsert([], {"id": "a", "started_unix": 1.0, "kind": "goal", "prompt": "x", "verdict": "GOAL HIT",
-		"usage": [], "final": true, "bill": b})
-	runs = Usage.upsert(runs, {"id": "k", "started_unix": 2.0, "kind": "goal", "prompt": "y", "verdict": "GOAL HIT",
-		"usage": Usage.parse([{"kind": "llm", "model": "m", "calls": 1, "input": 1, "output": 1}]), "final": true, "bill": {}})
-	check("save_runs with bills: OK", Usage.save_runs(path, runs) == OK)
-	var back := Usage.load_runs(path)
-	check("bills load back (none for a BYOK run)", back.size() == 2 and back[0].bill == b and back[1].bill == {}, back)
-	write(path, JSON.stringify({"version": 1, "runs": [{"id": "x", "bill": {"usd": "oops"}}, {"id": "y", "bill": "junk"}]}))
-	back = Usage.load_runs(path)
-	check("a bill that doesn't parse loads as none", back.size() == 2 and back[0].bill == {} and back[1].bill == {}, back)
+	check("saved runs retain token usage", back[0].usage == [] and back[1].usage.size() == 3, back)
 
 
 func media_tests() -> void:
@@ -998,12 +943,12 @@ func service_tests(dir: String) -> void:
 		"/home/u/.local/bin/autopilot", "uninstall", "--yes", "--log", "/tmp/u.log"]), ru)
 	var base := dir.path_join("settings_base")
 	for name in ["Autopilot/preferences.json", "Autopilot/autopilot.env", "Autopilot/.hidden", "Autopilot/logs/a.log",
-			"Autopilot/memory/Orchard/notes.md", "Autopilot/aura-brain.json"]:
+		"Autopilot/memory/Orchard/notes.md"]:
 		write(base.path_join(name), "x")
-	var gone := Service.remove_settings(base, ["memory", "aura-brain.json"])
-	check("removed here: all but memory/ and aura-brain.json", Service._names(base.path_join("Autopilot")) == ["aura-brain.json", "memory"]
+	var gone := Service.remove_settings(base, ["memory"])
+	check("removed here: memory kept when requested", Service._names(base.path_join("Autopilot")) == ["memory"]
 		and FileAccess.file_exists(base.path_join("Autopilot/memory/Orchard/notes.md"))
-		and gone.failed.is_empty() and gone.kept.size() == 2 and gone.removed.size() == 4, [gone, Service._names(base.path_join("Autopilot"))])
+		and gone.failed.is_empty() and gone.kept.size() == 1 and gone.removed.size() == 4, [gone, Service._names(base.path_join("Autopilot"))])
 	gone = Service.remove_settings(base, [])
 	check("removed here, nothing kept: the folder too", not DirAccess.dir_exists_absolute(base.path_join("Autopilot"))
 		and gone.failed.is_empty(), gone)
@@ -1349,18 +1294,14 @@ func service_tests(dir: String) -> void:
 
 ## The run box's Model dropdown, as the Unreal plugin's (the account frame's run_choices, autopilot/run_choice.py): read,
 ## the entry it starts on, and what a run sends. The frames are the agent service's (tests/test_run_choice.py has them).
-const AURA_LIST_FRAME := {"type": "account", "mode": "aura", "signed_in": true, "run_choices": {
-	"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Autopilot's own (Claude Opus 5.5)", "own": true}]}],
-	"models": [
-		{"id": "claude-opus-5-5", "label": "Autopilot's own (Claude Opus 5.5)", "agents": ["claude"], "playable": true, "own": true},
-		{"id": "auto", "label": "Auto", "agents": ["opencode", "claude"], "playable": true},
-		{"id": "opus-5.5", "label": "Claude Opus 5.5", "agents": ["claude"], "playable": true, "cost_multiplier": 3},
-		{"id": "gpt-6.1-sol", "label": "GPT-6.1 Sol", "agents": ["codex"], "playable": true, "cost_multiplier": 1.5},
-		{"id": "grok-9", "label": "Grok 9", "agents": [], "playable": false, "reason": "not available for Autopilot runs yet"}],
+const JEVC_ACCOUNT_FRAME := {"type": "account", "mode": "own_keys", "jev": {"configured": true,
+	"provider": "custom-jev", "base_url": "https://jev.example", "model": "jev-1", "api_key": "••••1234"}, "run_choices": {
+	"agents": [{"id": "opencode", "label": "OpenCode", "models": [{"id": "jev-agent", "label": "Jev Agent"},
+		{"id": "auto", "label": "Auto"}]}, {"id": "claude", "label": "Claude Code", "models": [
+		{"id": "claude-sonnet", "label": "Claude Sonnet", "own": true}]}], "chosen": {"agent": "opencode", "model": "jev-agent"}}}
+const JEV_ONE_ITEM_FRAME := {"type": "account", "mode": "own_keys", "jev": {"configured": false}, "run_choices": {
+	"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5", "own": true}]}],
 	"chosen": {"agent": "claude", "model": "claude-opus-5-5", "own": true}}}
-const AURA_ONE_ITEM_FRAME := {"type": "account", "mode": "aura", "signed_in": true, "run_choices": {
-	"agents": [{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]}],
-	"chosen": {"agent": "claude", "model": "claude-opus-5-5"}}}
 const OWN_KEYS_FRAME := {"type": "account", "mode": "own_keys", "run_choices": {"agents": [
 	{"id": "opencode", "label": "OpenCode", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]},
 	{"id": "claude", "label": "Claude Code", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]}],
@@ -1372,70 +1313,60 @@ func _pick(agent: String, model: String, own := false) -> Dictionary:
 
 
 func run_choice_tests() -> void:
-	# An older agent service (or Aura's own plugin's connection): nothing offered, no dropdown
+	# An older agent service: no run-choice frame, no dropdown
 	check("run choices: none in the frame, not offered", not Model.run_choices_of({"type": "account", "mode": "own_keys"}).offered)
-	var aura := Model.run_choices_of(AURA_LIST_FRAME)
-	check("run choices: Aura's list read, in its order, own first", aura.offered and aura.aura_list and not aura.command_line
-		and aura.items.size() == 5 and aura.items[0].own and aura.items[0].model == "claude-opus-5-5"
-		and aura.items[0].label == "Autopilot's own (Claude Opus 5.5)", aura)
-	check("run choices: Auto sent with its first agent, all its agents kept", aura.items[1].agent == "opencode" and aura.items[1].agents.size() == 2)
-	check("run choices: Aura's entries aren't own; greyed with why", not aura.items[2].own and not aura.items[4].playable
-		and aura.items[4].reason == "not available for Autopilot runs yet")
-	check("run choices: chosen own", aura.chosen.agent == "claude" and aura.chosen.own)
-	var one := Model.run_choices_of(AURA_ONE_ITEM_FRAME)
-	check("run choices: through Aura with no list, the one item is Autopilot's own", not one.aura_list and one.items.size() == 1
-		and one.items[0].own and one.chosen.own, one)
+	var choices := Model.run_choices_of(JEVC_ACCOUNT_FRAME)
+	check("run choices: available agent models read in order", choices.offered and not choices.command_line
+		and choices.items.size() == 3 and choices.items[0].model == "jev-agent" and choices.items[1].model == "auto", choices)
+	check("run choices: agent label disambiguates models", choices.items[2].label == "Claude Sonnet · Claude Code")
+	check("run choices: account frame includes configured Jev and selected model", JEVC_ACCOUNT_FRAME.jev.configured
+		and JEVC_ACCOUNT_FRAME.jev.provider == "custom-jev" and choices.chosen.agent == "opencode", choices)
+	var one := Model.run_choices_of(JEV_ONE_ITEM_FRAME)
+	check("run choices: local-only model choice is identified as own", one.items.size() == 1 and one.items[0].own and one.chosen.own, one)
 	var own := Model.run_choices_of(OWN_KEYS_FRAME)
 	check("run choices: own keys, labelled with the agent when more than one, never own", own.items.size() == 2
 		and own.items[0].label == "Claude Opus 5.5 · OpenCode" and not own.items[0].own and not own.chosen.own, own)
 	check("run choices: command_line read", Model.run_choices_of({"type": "account", "mode": "own_keys", "run_choices": {"agents": [],
 		"chosen": null, "command_line": true}}).command_line)
-	var many := [{"label": "no id"}]
+	var many := []
 	for i in Model.MAX_RUN_MODELS + 10:
-		many.append({"id": "m%d" % i, "agents": ["claude"], "playable": true})
-	var cut := Model.run_choices_of({"type": "account", "mode": "aura", "run_choices": {"agents": [], "models": many, "chosen": null}})
+		many.append({"id": "m%d" % i, "label": "Model %d" % i})
+	var cut := Model.run_choices_of({"type": "account", "mode": "own_keys", "run_choices": {"agents": [
+		{"id": "claude", "models": [{"label": "no id"}]}, {"id": "codex", "models": many}], "chosen": null}})
 	check("run choices: a list too long is cut, no id skipped, chosen null unset", cut.items.size() == Model.MAX_RUN_MODELS
 		and cut.items[0].model == "m0" and cut.chosen.is_empty(), cut.items.size())
 
 	# Where the box starts: the run box's pick > serve's --model > this project's pick > the agent service's choice
-	var s := Model.start_run_model(aura, {}, false)
-	check("start: no project pick, chosen (own)", s.index == 0 and not s.missing, s)
-	check("start: this project's pick", Model.start_run_model(aura, _pick("claude", "opus-5.5"), false).index == 2)
-	check("start: Auto by any of its agents", Model.start_run_model(aura, _pick("claude", "auto"), false).index == 1)
-	check("start: own and one of Aura's with one id are told apart", Model.find_run_model(aura, _pick("claude", "claude-opus-5-5", false)) == -1)
-	s = Model.start_run_model(aura, _pick("opencode", "grok-9"), false)
-	check("start: a greyed one is never started on (missing)", s.index == 0 and s.missing, s)
-	s = Model.start_run_model(aura, _pick("opencode", "gone-model"), false)
+	var s := Model.start_run_model(choices, {}, false)
+	check("start: no project pick uses the agent service choice", s.index == 0 and not s.missing, s)
+	check("start: this project's pick", Model.start_run_model(choices, _pick("claude", "claude-sonnet", true), false).index == 2)
+	s = Model.start_run_model(choices, _pick("opencode", "gone-model"), false)
 	check("start: not listed now: chosen, missing", s.index == 0 and s.missing, s)
 	s = Model.start_run_model(one, _pick("claude", "opus-5.5"), false)
 	check("start: before the list: own, missing", s.index == 0 and s.missing, s)
-	s = Model.start_run_model(aura, Model.pick_of(one.items[0]), false)
-	check("start: own kept before the list is own with it", s.index == 0 and not s.missing, s)
-	s = Model.start_run_model(aura, _pick("claude", "an-older-own-id", true), false)
-	check("start: own kept, another id now: own, not missing", s.index == 0 and not s.missing, s)
 	s = Model.start_run_model(one, _pick("claude", "claude-opus-5-5", false), false)
-	check("start: an Aura key with own's id kept, no list: own shown, missing", s.index == 0 and s.missing, s)
-	var flagged := Model.run_choices_of(AURA_LIST_FRAME)
+	check("start: project pick absent from current choices is missing", s.index == 0 and s.missing, s)
+	var flagged := Model.run_choices_of(JEVC_ACCOUNT_FRAME)
 	flagged.command_line = true
-	s = Model.start_run_model(flagged, _pick("claude", "opus-5.5"), false)
-	check("start: --model over this project's pick (not missing)", s.index == 0 and not s.missing, s)
-	check("start: the run box's pick over --model", Model.start_run_model(flagged, _pick("claude", "opus-5.5"), true).index == 2)
+	s = Model.start_run_model(flagged, _pick("claude", "claude-sonnet", true), false)
+	check("start: command-line model takes precedence over project pick", s.index == 0 and not s.missing, s)
+	check("start: run-box pick takes precedence over command line", Model.start_run_model(flagged, _pick("claude", "claude-sonnet", true), true).index == 2)
 	check("start: own keys, chosen", Model.start_run_model(own, {}, false).index == 1)
 	check("start: own keys, the agent counts", Model.start_run_model(own, _pick("opencode", "claude-opus-5-5"), false).index == 0)
 	s = Model.start_run_model(own, _pick("codex", "gpt-6.1-sol"), false)
 	check("start: own keys, an agent not offered: chosen, missing", s.index == 1 and s.missing, s)
-	check("start: nothing to pick", Model.start_run_model({"offered": true, "aura_list": false, "command_line": false, "items": [],
+	check("start: nothing to pick", Model.start_run_model({"offered": true, "command_line": false, "items": [],
 		"chosen": {}}, {}, false).index == -1)
 
-	# What a run sends: the agent, the model (Aura's key), and own with Aura's list or for the own entry
+	# A run sends its selected coding agent, model, and an own flag for a local-only entry
 	var run := {"kind": "auto"}
-	Model.add_run_pick(run, aura, aura.items[2])
-	check("run frame: agent, Aura's key, own false with the list", run.agent == "claude" and run.model == "opus-5.5" and run.own == false, run)
+	Model.add_run_pick(run, choices, choices.items[2])
+	check("run frame: selected agent model", run.agent == "claude" and run.model == "claude-sonnet" and run.own, run)
 	run = {}
 	Model.add_run_pick(run, own, own.items[0])
 	check("run frame: own keys, no own field", run.agent == "opencode" and not run.has("own"), run)
 	run = {}
 	Model.add_run_pick(run, one, one.items[0])
-	check("run frame: no list, own sent", run.own == true, run)
+	check("run frame: local model sends own", run.own == true, run)
 	check("run pick kept: a saved one read back, junk read as none", Model.run_pick_of({"agent": "claude", "model": "x", "own": true})
 		== _pick("claude", "x", true) and Model.run_pick_of("junk").is_empty() and Model.run_pick_of({"agent": "claude"}).is_empty())
