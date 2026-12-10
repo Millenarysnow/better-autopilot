@@ -10,12 +10,8 @@
 ##  - `record` is followed here: a recording goes on in the next play session of the same connection (each is a new
 ##    game process) unless the brain stopped it, `stop` is answered here, and the game's pictures come over the debugger
 ##    as JPEG bytes ("media" messages) that are made into `frame` messages and `capture` answers here;
-##  - the brain's `usage` (its token counts for the run) goes to the dock (usage_received), and its `bill` (what Autopilot
-##    was billed for a run through Aura, after the run and before its result) too (bill_received);
-##  - the account (docs/protocol.md "Account"): the brain's `account` frames (how runs go: Aura, BYOK, none) are kept
-##    in `account`, its `aura_sign_in` frames go to the dock (sign_in_frame); the dock asks for a sign-in (aura_sign_in)
-##    and the rest; a sign-in asked on a connection that closed is asked again on the next (_resume_sign_in). The addon
-##    never sees Aura's tokens: the agent service signs in.
+##  - the brain's `usage` (its token counts for the run) goes to the dock (usage_received), and its local `account`
+##    settings frame is kept in `account`.
 ## The dock (dock.gd) drives runs through it: start / stop / clear_memory, and shows status, findings and results.
 @tool
 extends Node
@@ -40,9 +36,7 @@ signal memory_changed  # a memory_state came: memory_known / memory_runs / memor
 signal instructions_received  # an instructions frame came: instructions changed (the Settings page's box)
 signal memory_cleared(ok: bool, message: String)  # a memory_cleared frame: Reset memory done, or not and why
 signal usage_received(models: Array, final: bool)  # a usage frame: the run's token counts so far, per model
-signal bill_received(frame: Dictionary)  # a bill frame: what Autopilot was billed for the run through Aura that just finished
 signal account_changed  # an account frame came (account)
-signal sign_in_frame(frame: Dictionary)  # an aura_sign_in frame: {"state": "waiting"|"signed_in"|"error", ...}
 
 const Link = preload("lib/link.gd")
 const Codex = preload("lib/codex.gd")
@@ -89,13 +83,9 @@ var instructions_draft = null
 var instructions_base := ""
 var instructions_dirty := false
 var instructions_awaited: Array = []
-## The account (docs/protocol.md "Account"): brain_account, the welcome's features had "account" (it can sign in to
-## Aura); account, its last account frame ({} until one came; kept after the connection closes).
-var brain_account := false
+## The local account frame from the agent service, kept after the connection closes.
 var account := {}
 var connection_serial := 0  # one more at every welcome
-var _sign_in_on := -1  # the connection a sign-in still going was asked on (-1: none)
-var _sign_in_another := false  # that sign-in is "Use another account"'s (asked again the same way)
 
 var _game_session := -1
 var _game_ready := false
@@ -146,9 +136,9 @@ func is_connected_to_brain() -> bool:
 	return link.connected and link.role != ""
 
 
-func connect_to_brain(url: String, token: String, with_aura := false) -> void:
-	link.open(url, token, with_aura)
-	status("Connecting to the agent service…" if with_aura else "Connecting to %s…" % link.url)
+func connect_to_brain(url: String, token: String) -> void:
+	link.open(url, token)
+	status("Connecting to %s…" % link.url)
 
 
 func disconnect_from_brain() -> void:
@@ -188,13 +178,11 @@ func _send_hello() -> void:
 		# `session` playing the `map` asked for; and what the game's own autoload does, relayed to it: a key hold with
 		# "seconds" let go in the game (timed_hold), `pointer`, `trace`
 		"features": ["media", "levels", "timed_hold", "pointer", "trace"],
-		# whether the user shares runs' data (Autopilot/preferences.json; read again at every connection)
-		"share": Prefs.share_data(prefs),
 		# how input reaches the games it starts (as the game's own hello says; the game's context says it for the game
 		# running, headless or not)
 		"input": Keys.input_caps(false)}
 	# whether the agent service runs its research agent, only once the user chose (preferences.json research_agent);
-	# left out, the agent service decides (on, the Aura app's and this plugin's own alike)
+	# left out, the agent service decides
 	var research = Prefs.research_agent(prefs)
 	if typeof(research) == TYPE_BOOL:
 		h.research = research
@@ -264,57 +252,20 @@ func clear_memory() -> void:
 	status("Resetting memory…")
 
 
-# --- the account -----------------------------------------------------------------------------------
-
-## Whether the agent service connected can sign in to Aura (its welcome said "account").
-func can_sign_in() -> bool:
-	return is_connected_to_brain() and brain_account
-
-
-## Ask the agent service to sign in to Aura (it opens the browser; aura_sign_in frames follow). Whether it was sent.
-## another_account: "Use another account", Aura's page asked to let the user pick the account (an older agent service
-## ignores it).
-func aura_sign_in(another_account := false) -> bool:
-	if not (can_sign_in() and link.send(_sign_in_frame(another_account))):
-		return false
-	_sign_in_on = connection_serial
-	_sign_in_another = another_account
-	return true
-
-
-func _sign_in_frame(another_account: bool) -> Dictionary:
-	return {"type": "aura_sign_in", "another_account": true} if another_account else {"type": "aura_sign_in"}
-
-
-func aura_sign_in_cancel() -> bool:
-	_sign_in_on = -1
-	return can_sign_in() and link.send({"type": "aura_sign_in_cancel"})
-
-
-## The dock let the sign-in go without cancelling it (the setup opened or finished): it isn't asked again.
-func forget_sign_in() -> void:
-	_sign_in_on = -1
-
-
-## A sign-in asked on a connection that has closed since: its answer may have gone with it. The agent service keeps it
-## going (asked again, it says where it is; started again, it starts one), or it ended while away: a kept sign-in says so.
-func _resume_sign_in(frame: Dictionary) -> void:
-	_sign_in_on = connection_serial
-	var email = frame.get("email")
-	if frame.get("signed_in") == true and typeof(email) == TYPE_STRING and email != "":  # (signed_in alone: maybe only the Aura app running)
-		_sign_in_on = -1
-		sign_in_frame.emit({"type": "aura_sign_in", "state": "signed_in", "email": email})
-	else:
-		link.send(_sign_in_frame(_sign_in_another))
-
-
-## Forget the Aura sign-in on this computer (every editor here): an account frame follows.
-func aura_sign_out() -> bool:
-	return can_sign_in() and link.send({"type": "aura_sign_out"})
-
-
 func request_account() -> bool:
-	return can_sign_in() and link.send({"type": "account"})
+	return is_connected_to_brain() and link.send({"type": "account"})
+
+
+func save_setup(frame: Dictionary) -> bool:
+	var request := frame.duplicate(true)
+	request["type"] = "save_setup"
+	return is_connected_to_brain() and link.send(request)
+
+
+func save_preferences(frame: Dictionary) -> bool:
+	var request := frame.duplicate(true)
+	request["type"] = "save_preferences"
+	return is_connected_to_brain() and link.send(request)
 
 
 func feedback(signature: String, verdict: String) -> void:
@@ -359,7 +310,7 @@ func typed_instructions(text: String) -> void:
 
 
 ## Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind it,
-## from Aura's box, a hand edit or the team's sync before a run).
+## from a hand edit before a run).
 func read_instructions() -> void:
 	if can_set_instructions() and link.send({"type": "instructions"}):
 		instructions_awaited.append(null)
@@ -485,7 +436,6 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			connection_serial += 1
 			brain_steers = false
 			brain_steer_modes = false
-			brain_account = false
 			brain_detectors = false
 			brain_instructions = false
 			_record = null
@@ -496,8 +446,6 @@ func _on_brain_frame(frame: Dictionary) -> void:
 						brain_steers = true
 					elif typeof(feature) == TYPE_STRING and feature == "steer_mode":
 						brain_steer_modes = true
-					elif typeof(feature) == TYPE_STRING and feature == "account":
-						brain_account = true
 					elif typeof(feature) == TYPE_STRING and feature == "detectors":
 						brain_detectors = true
 					elif typeof(feature) == TYPE_STRING and feature == "instructions":
@@ -507,8 +455,7 @@ func _on_brain_frame(frame: Dictionary) -> void:
 				run_changed.emit(true)
 			status("Connected to the agent service")
 			connection_changed.emit(true)
-			if brain_account:
-				request_account()  # (every connection: what the dock shows of the account may be stale)
+			request_account()  # (every connection: refresh local Jev and coding-agent settings)
 			_forget_instruction_answers()
 			read_instructions()  # (the project's Instructions for Autopilot, for the Settings' box)
 			# AUTOPILOT_PLAYTEST_START (a run as JSON, e.g. {"kind": "verify", "claim": "..."}): start it once connected, as
@@ -586,17 +533,9 @@ func _on_brain_frame(frame: Dictionary) -> void:
 			var models = frame.get("models", [])
 			if typeof(models) == TYPE_ARRAY:
 				usage_received.emit(models, frame.get("final", false) == true)
-		"bill":
-			bill_received.emit(frame)
 		"account":
 			account = frame
-			if _sign_in_on >= 0 and _sign_in_on != connection_serial:
-				_resume_sign_in(frame)
 			account_changed.emit()
-		"aura_sign_in":
-			if str(frame.get("state", "")) in ["signed_in", "error"]:
-				_sign_in_on = -1
-			sign_in_frame.emit(frame)
 		"memory_cleared":
 			var ok: bool = frame.get("ok", false) == true
 			if ok:

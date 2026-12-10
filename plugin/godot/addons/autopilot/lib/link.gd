@@ -1,8 +1,7 @@
 ## The connection out to the brain: one WebSocket (WebSocketPeer) carrying JSON text frames (docs/protocol.md).
 ## Polled every frame by its owner; reconnects with a backoff (1 s doubling to 15 s) while wanted.
 ## The address is looked up again at every attempt when it isn't given (the agent service running on this machine
-## announces where it listens, Autopilot/brain.json: one that restarts may have another port), and with Aura (Use with
-## Aura) it is always the agent service the Aura app announces (Autopilot/aura-brain.json), never brain.json's.
+## announces where it listens, Autopilot/brain.json: one that restarts may have another port).
 extends RefCounted
 
 const Prefs = preload("prefs.gd")
@@ -20,7 +19,6 @@ var problem_code := 0  # the code of the error frame the brain refused with (0: 
 var backoff := 1.0
 var next_try := 0.0
 var on_open: Callable  # called when the socket opens (send the hello)
-var with_aura := false  # Use with Aura: connect to the agent service the Aura app runs
 var auto_url := false  # no address given: the agent service this machine announces, else DEFAULT_URL
 
 
@@ -32,9 +30,8 @@ static func find_token(given: String) -> String:
 	return OS.get_environment("AUTOPILOT_PLAYTEST_TOKEN")
 
 
-func open(new_url: String, new_token: String, aura := false) -> void:
-	with_aura = aura
-	auto_url = not aura and (new_url == "" or new_url == DEFAULT_URL)
+func open(new_url: String, new_token: String) -> void:
+	auto_url = new_url == "" or new_url == DEFAULT_URL
 	url = new_url if new_url != "" else DEFAULT_URL
 	token = new_token
 	want = true
@@ -46,15 +43,7 @@ func open(new_url: String, new_token: String, aura := false) -> void:
 
 func _connect() -> void:
 	close_socket()
-	if with_aura:
-		url = Prefs.aura_service_url()
-		if url == "":  # (Aura's agent service isn't running: try again soon, it may be starting)
-			problem = ("Aura isn’t running on this machine. Autopilot connects once it starts."
-				if Prefs.aura_installed() else "Aura isn’t installed on this machine.")
-			problem_code = 0
-			next_try = Time.get_ticks_msec() / 1000.0 + 2.0
-			return
-	elif auto_url:
+	if auto_url:
 		var announced := Prefs.announced_url(Prefs.OWN_BRAIN_FILE)
 		url = announced if announced != "" else DEFAULT_URL
 	ws = WebSocketPeer.new()

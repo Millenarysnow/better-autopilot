@@ -196,52 +196,33 @@ static func run_of(text: String, time_limit: int) -> Dictionary:
 const MAX_RUN_MODELS := 250
 
 
-## The account frame's run_choices as the dropdown uses them: {"offered", "aura_list", "command_line", "items": [{"agent",
-## "agents", "model", "label", "own", "playable", "reason"}], "chosen": {"agent", "model", "own"} or {}}. Not offered (no
-## dropdown) without run_choices: an older agent service, or Aura's own plugin's connection. With Aura's list: its
-## entries in its order (Autopilot's own first); else each agent's models ("<model> · <agent>" when more than one agent
-## is offered). Through Aura with no list, the one item is Autopilot's own (its pair asks Aura for no model).
+## The account frame's run_choices as the dropdown uses them: {"offered", "command_line", "items": [{"agent",
+## "agents", "model", "label", "own", "playable", "reason"}], "chosen": {"agent", "model", "own"} or {}}. The
+## agent service lists each available agent and model ("<model> · <agent>" when more than one agent is offered).
 static func run_choices_of(account: Dictionary) -> Dictionary:
-	var out := {"offered": false, "aura_list": false, "command_line": false, "items": [], "chosen": {}}
+	var out := {"offered": false, "command_line": false, "items": [], "chosen": {}}
 	var rc = account.get("run_choices")
 	if typeof(rc) != TYPE_DICTIONARY:
 		return out
 	out.offered = true
 	out.command_line = rc.get("command_line") == true
-	var listed = rc.get("models")
-	out.aura_list = typeof(listed) == TYPE_ARRAY
-	if out.aura_list:
-		for e in listed:
-			if typeof(e) != TYPE_DICTIONARY or _text(e.get("id")) == "" or out.items.size() >= MAX_RUN_MODELS:
+	var agents: Array = rc.get("agents") if typeof(rc.get("agents")) == TYPE_ARRAY else []
+	agents = agents.filter(func(a): return typeof(a) == TYPE_DICTIONARY)
+	for a in agents:
+		var id := _text(a.get("id"))
+		var models: Array = a.get("models") if typeof(a.get("models")) == TYPE_ARRAY else []
+		for m in models:
+			if typeof(m) != TYPE_DICTIONARY or id == "" or _text(m.get("id")) == "" or out.items.size() >= MAX_RUN_MODELS:
 				continue
-			var agents := _texts(e.get("agents"))
-			var label := _text(e.get("label"))
-			out.items.append({"agent": agents[0] if not agents.is_empty() else "", "agents": agents, "model": _text(e.get("id")),
-				"label": label if label != "" else _text(e.get("id")), "own": e.get("own") == true,
-				"playable": e.get("playable") == true and not agents.is_empty(), "reason": _text(e.get("reason"))})
-	else:
-		var agents: Array = rc.get("agents") if typeof(rc.get("agents")) == TYPE_ARRAY else []
-		agents = agents.filter(func(a): return typeof(a) == TYPE_DICTIONARY)
-		for a in agents:
-			var id := _text(a.get("id"))
-			var models: Array = a.get("models") if typeof(a.get("models")) == TYPE_ARRAY else []
-			for m in models:
-				if typeof(m) != TYPE_DICTIONARY or id == "" or _text(m.get("id")) == "" or out.items.size() >= MAX_RUN_MODELS:
-					continue
-				var label := _text(m.get("label"))
-				label = label if label != "" else _text(m.get("id"))
-				if agents.size() > 1:
-					label += " · " + (_text(a.get("label")) if _text(a.get("label")) != "" else id)
-				out.items.append({"agent": id, "agents": [id], "model": _text(m.get("id")), "label": label,
-					"own": m.get("own") == true, "playable": true, "reason": ""})
+			var label := _text(m.get("label"))
+			label = label if label != "" else _text(m.get("id"))
+			if agents.size() > 1:
+				label += " · " + (_text(a.get("label")) if _text(a.get("label")) != "" else id)
+			out.items.append({"agent": id, "agents": [id], "model": _text(m.get("id")), "label": label,
+				"own": m.get("own") == true, "playable": true, "reason": ""})
 	var chosen = rc.get("chosen")
 	if typeof(chosen) == TYPE_DICTIONARY:
 		out.chosen = {"agent": _text(chosen.get("agent")), "model": _text(chosen.get("model")), "own": chosen.get("own") == true}
-	if account.get("mode") == "aura" and not out.aura_list:
-		for item in out.items:
-			item.own = true
-		if not out.chosen.is_empty():
-			out.chosen.own = true
 	return out
 
 
@@ -270,8 +251,7 @@ static func run_pick_of(value) -> Dictionary:
 	return {"agent": value.agent, "model": value.model, "own": value.get("own") == true}
 
 
-## The entry a pick is (-1: none). Autopilot's own kept is the own entry whatever its id now (as the agent service reads
-## it); the own entry and one of Aura's may share an id: the own flag tells them apart.
+## The entry a pick is (-1: none).
 static func find_run_model(choices: Dictionary, pick: Dictionary) -> int:
 	if pick.is_empty():
 		return -1
@@ -302,12 +282,11 @@ static func start_run_model(choices: Dictionary, project: Dictionary, picked_her
 	return {"index": at, "missing": missing}
 
 
-## The start frame's run with the entry shown: its agent and model (Aura's key), and own with Aura's list or for the own
-## entry (the agent service then asks Aura for no model).
+## The start frame's run with the entry shown: its agent and model, and own when the selected entry is local.
 static func add_run_pick(run: Dictionary, choices: Dictionary, item: Dictionary) -> void:
 	run.agent = item.agent
 	run.model = item.model
-	if choices.aura_list or item.own:
+	if item.own:
 		run.own = item.own
 
 
@@ -517,7 +496,6 @@ class Run:
 	var colors := {}  # action -> Color (by first appearance)
 	var usage := []  # the brain's latest `usage` models for this run (cumulative: each replaces the one before)
 	var usage_final := false
-	var bill := {}  # what Autopilot was billed for this run through Aura (the brain's `bill`, ui/usage.gd parse_bill(); {} for none)
 	var ended_why := ""  # why it has no result, when the dock knows ("" else): a saved run live when the editor closed
 	var history_file := ""  # its file in the saved history (ui/history.gd; "" until it is first saved)
 	## Who started the run when the tab didn't: the run_started frame's `by` (the user's own Claude Code or Codex, through
@@ -538,7 +516,7 @@ class Run:
 	## The run as the Settings page keeps it between editor sessions (ui/usage.gd).
 	func usage_record() -> Dictionary:
 		return {"id": id, "started_unix": started_unix, "kind": kind, "prompt": prompt, "verdict": verdict(),
-			"usage": usage, "final": usage_final, "bill": bill}
+			"usage": usage, "final": usage_final}
 
 	func elapsed() -> float:
 		var end := ended_ms if ended_ms >= 0 else Time.get_ticks_msec()
