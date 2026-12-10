@@ -23,10 +23,9 @@ warm start: what earlier runs learned, frozen, the same for every prompt), or --
 after another (notes.md, lib.py and earlier runs carry over). A brain (`python -m autopilot play`) listens on its own
 port; the game runs headless and connects to it. Results go to bench/results/<time>/summary.json.
 
-Each brain has its own empty settings folder (<prompt>/settings), so runs use the keys in .env and the environment:
-never this machine's first-run setup (an Aura choice would send every prompt through Aura, restoring and saving the
-team's memory and billing the account) nor its autopilot.env. On macOS the brain's settings folder can't be moved:
-sign out of Aura there first.
+Each brain has a private temporary settings folder containing the validated Jev configuration from this machine's
+preferences.json. The folder lives outside the benchmark results and is removed after the prompt, so API keys never
+become benchmark artifacts. An invalid or missing host Jev configuration stops the benchmark before it starts.
 
 Use a copy of your game, not the project you work in: runs write to the game's Saved folder, and the bench starts
 and stops the game. Headless games still use plenty of memory (several GB each): keep --parallel low.
@@ -41,12 +40,13 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
-from autopilot import engines, processes  # noqa: E402
+from autopilot import account, engines, processes  # noqa: E402
 
 PYTHON = sys.executable
 
@@ -58,6 +58,7 @@ def free_port():
 
 
 def run_one(item, args, root):
+    jev = account.jev_settings()
     work = os.path.join(root, item["id"])
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
@@ -78,8 +79,14 @@ def run_one(item, args, root):
     # bench waits for)
     env = dict(os.environ, PYTHONIOENCODING="utf-8", AUTOPILOT_MEMORY=memory,
                AUTOPILOT_TIMEOUT=str(int(args.minutes * 60)))
-    settings = os.path.join(work, "settings")  # (bridge.brain_file's base: the game keeps the real one, for its DDC)
-    os.makedirs(settings)
+    # Keep the credential-bearing preferences outside the archived benchmark tree.
+    settings_temp = tempfile.TemporaryDirectory(prefix="autopilot-bench-settings-")
+    settings = settings_temp.name
+    preferences = {"jev": jev}
+    with open(os.path.join(settings, "preferences.json"), "w", encoding="utf-8") as f:
+        json.dump(preferences, f)
+    if os.name != "nt":
+        os.chmod(os.path.join(settings, "preferences.json"), 0o600)
     if os.name == "nt" and os.environ.get("LOCALAPPDATA"):
         # (Roblox Studio's MCP server is started from the real one: %LOCALAPPDATA%\Roblox\mcp.bat)
         env.setdefault("AUTOPILOT_ROBLOX_LOCALAPPDATA", os.environ["LOCALAPPDATA"])
@@ -89,18 +96,19 @@ def run_one(item, args, root):
     if args.agent:
         env["AUTOPILOT_AGENT"] = args.agent
     brain_log = open(os.path.join(work, "brain.log"), "w", encoding="utf-8")
-    brain = subprocess.Popen([PYTHON, "-u", "-m", "autopilot", "play", item["prompt"], "--port", str(port),
-                              "--project", path],
-                             cwd=HERE, stdout=brain_log, stderr=subprocess.STDOUT, env=env, **processes.GROUP)
-    processes.track(brain)
-    time.sleep(2)
-    game = subprocess.Popen(
-        eng.launch_command(path, f"ws://127.0.0.1:{port}/v1/bridge", os.path.join(work, "game.log"), map=args.map,
-                           exe=args.engine) + fps_cap(eng, args.fps),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env if eng.name == "roblox-mcp" else None,
-        cwd=HERE if eng.name == "roblox-mcp" else None, **processes.GROUP)
-    processes.track(game)
+    brain, game = None, None
     try:
+        brain = subprocess.Popen([PYTHON, "-u", "-m", "autopilot", "play", item["prompt"], "--port", str(port),
+                                  "--project", path],
+                                 cwd=HERE, stdout=brain_log, stderr=subprocess.STDOUT, env=env, **processes.GROUP)
+        processes.track(brain)
+        time.sleep(2)
+        game = subprocess.Popen(
+            eng.launch_command(path, f"ws://127.0.0.1:{port}/v1/bridge", os.path.join(work, "game.log"), map=args.map,
+                               exe=args.engine) + fps_cap(eng, args.fps),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env if eng.name == "roblox-mcp" else None,
+            cwd=HERE if eng.name == "roblox-mcp" else None, **processes.GROUP)
+        processes.track(game)
         # (a run's budget starts once the game is up, over a minute from here: the wait has to outlast it, or a run
         # that ends at its time is killed while it writes its report)
         deadline = started + args.minutes * 60 + 180
@@ -109,8 +117,10 @@ def run_one(item, args, root):
         timed_out = brain.poll() is None
     finally:
         for p in (brain, game):
-            processes.kill(p)
+            if p is not None:
+                processes.kill(p)
         brain_log.close()
+        settings_temp.cleanup()
     reports = sorted(glob.glob(os.path.join(pdir, "runs", "*", "report.json")), key=os.path.getmtime)
     if not reports and not args.warm:
         # (the plugin named the project otherwise than its folder: this prompt's memory holds that project alone)

@@ -13,3 +13,5 @@
 
 - 2026-12-10 | 对齐 Roblox 与 Unreal 本地 Jev 重构测试 | 恢复 Roblox Instructions 和 Bug detectors 的跨插件文案与旧版服务状态处理，更新本地 Jev 设置页及移除 `share_data` 后的镜像断言。Unreal 运行模型解析补齐 `playable` 与 `reason`，保留项目级 `RunPickOwnKeys` 和点击/直接选择交互测试，移除过时的 Aura 专属断言。关联提交 `69fb13b`。
 
+- 2026-12-10 | 修复 Python 核心配置、沙箱超时与 Benchmark 设置隔离 | 移除 Jev 模型环境变量回退，account 帧返回不含密钥的配置错误并明确无效配置未就绪，沙箱代理继承配置超时，Benchmark 使用结果目录外临时 Jev 配置并拒绝无效宿主配置。关联提交为本次提交。
+

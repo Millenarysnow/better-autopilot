@@ -23,9 +23,11 @@ def test_account_reports_local_config_and_masks_keys(monkeypatch, write_jev):
         for name in account.llm_keys(provider):
             monkeypatch.delenv(name, raising=False)
     assert account.state()["mode"] == "none"
-    assert account.state()["jev"] == {
-        "configured": False, "provider": "", "base_url": "", "model": "", "api_key": None,
-    }
+    missing = account.state()
+    assert missing["mode"] == "none"
+    assert missing["jev"]["configured"] is False and missing["jev"]["api_key"] is None
+    assert str(account._preferences_path()) in missing["jev"]["error"]
+    assert "jev" in missing["jev"]["error"]
 
     raw = write_jev(provider="Lab Jev", base_url="https://jev.test/v1/", headers={"X-Team-Token": "sensitive"})
     frame = account.state()
@@ -33,10 +35,25 @@ def test_account_reports_local_config_and_masks_keys(monkeypatch, write_jev):
     assert frame["mode"] == "own_keys"
     assert frame["jev"] == {
         "configured": True, "provider": "Lab Jev", "base_url": "https://jev.test/v1",
-        "model": "jev-test", "api_key": "••••1234",
+        "model": "jev-test", "timeout": 1.5, "api_key": "••••1234", "error": "",
     }
     assert frame["keys"] == {"decision": "••••1234", "llm": None}
     assert raw["api_key"] not in str(frame) and "sensitive" not in str(frame)
+
+
+def test_invalid_jev_keeps_non_secret_values_and_does_not_claim_readiness(monkeypatch, own_preferences, tmp_path):
+    own_preferences.write_text(json.dumps({"jev": {"provider": "Lab", "base_url": "https://jev.test",
+                                                    "model": "", "timeout": 8,
+                                                    "api_key": "private-secret-1234"}}), encoding="utf-8")
+    user_env = tmp_path / "autopilot.env"
+    user_env.write_text("ANTHROPIC_API_KEY=llm-key-1234\n", encoding="utf-8")
+    frame = account.state()
+    assert frame["mode"] == "none"
+    assert frame["jev"] == {"provider": "Lab", "base_url": "https://jev.test", "model": "", "timeout": 8,
+                            "configured": False, "api_key": None,
+                            "error": f"{own_preferences}: jev.model must be a non-empty string"}
+    assert frame["keys"]["llm"] == "••••1234"
+    assert "private-secret-1234" not in str(frame)
 
 
 def test_removed_account_frames_are_left_unhandled():

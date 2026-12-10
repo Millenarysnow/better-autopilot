@@ -106,7 +106,7 @@ Jev is configured locally in `preferences.json` under the `jev` object. Its fiel
 
 Coding-agent settings and API keys are stored in `autopilot.env` next to `preferences.json`. In a source checkout, `.env` can hold development-only environment variables and keys. The process environment takes precedence over `.env`, while user settings are loaded for agent runs. Keep real keys out of commits.
 
-Common environment variables include `AUTOPILOT_AGENT` (`opencode`, `claude`, or `codex`), `AUTOPILOT_OPENCODE_PROVIDER`, provider-specific API keys, `AUTOPILOT_MODEL`, `AUTOPILOT_TIMEOUT`, `AUTOPILOT_SANDBOX`, `AUTOPILOT_MEMORY`, `AUTOPILOT_BUN`, and engine paths such as `AUTOPILOT_UNREAL`, `AUTOPILOT_UNITY`, and `AUTOPILOT_GODOT`. `.env.example` documents development values. `AUTOPILOT_JEV_MODEL` can override the locally configured model for a run.
+Common environment variables include `AUTOPILOT_AGENT` (`opencode`, `claude`, or `codex`), `AUTOPILOT_OPENCODE_PROVIDER`, provider-specific API keys, `AUTOPILOT_MODEL`, `AUTOPILOT_TIMEOUT`, `AUTOPILOT_SANDBOX`, `AUTOPILOT_MEMORY`, `AUTOPILOT_BUN`, and engine paths such as `AUTOPILOT_UNREAL`, `AUTOPILOT_UNITY`, and `AUTOPILOT_GODOT`. `.env.example` documents development values.
 
 ## Repository layout
 

@@ -197,6 +197,15 @@ def test_runtime_plays_harness_to_done(game, tmp_path):
     assert "open_crate" in text and "status=done" in text
 
 
+def test_runtime_inherits_configured_jev_decision_timeout(game, tmp_path):
+    client = types.SimpleNamespace(autopilot_timeout=8)
+    rt = runtime.Runtime(game, CrateHarness(), str(tmp_path / "timeout.jsonl"), client=client)
+    try:
+        assert rt.jev_timeout == 8
+    finally:
+        rt.trace.close()
+
+
 def test_the_harness_says_how_often_the_trace_keeps_its_observation(game, tmp_path):
     def observations(harness, name):
         path = tmp_path / name

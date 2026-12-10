@@ -18,7 +18,9 @@ and `setup` features in `welcome.features` advertise local configuration support
     "provider": "custom-jev",
     "base_url": "https://jev.example.com",
     "model": "jev-1.13.0",
-    "api_key": "••••1234"
+    "timeout": 1.5,
+    "api_key": "••••1234",
+    "error": ""
   },
   "run_choices": {
     "agents": [{"id": "opencode", "label": "OpenCode", "models": [{"id": "claude-opus-5-5", "label": "Claude Opus 5.5"}]}],
@@ -27,12 +29,11 @@ and `setup` features in `welcome.features` advertise local configuration support
 }
 ```
 
-`mode` is `own_keys` when Jev is configured or an LLM key is present, and `none` otherwise.
+`mode` is `own_keys` when Jev is valid and ready, and `none` otherwise. An LLM key may still appear in `keys.llm` when Jev is invalid.
 `coding_agent` is `opencode`, `claude`, or `codex`. `llm_provider` is `anthropic`,
 `openai`, `opencode`, `openrouter`, `deepseek`, or `google`. The decision mask appears
 in both `keys.decision` and `jev.api_key`. Keys shorter than eight characters appear as `null`.
-When Jev is unconfigured or invalid, `jev.configured` is false, the display strings are empty,
-and the decision key is `null`. Header values are kept in the local file.
+When Jev is unconfigured or invalid, `jev.configured` is false, the decision key is `null`, and `jev.error` identifies the preferences path and field to fix without exposing the key. Supplied non-sensitive `provider`, `base_url`, `model`, and `timeout` values are retained for editing. A valid configuration has an empty `jev.error`. Header values are kept in the local file.
 
 `run_choices.agents` lists locally available agent and model pairs. `chosen` can be `null`.
 When `command_line` is true, the picker starts on `chosen` because `serve --model` set the model.
@@ -90,7 +91,7 @@ On macOS, the directory is `~/Library/Application Support/Autopilot`. On Linux, 
 | --- | --- |
 | `base_url` | Required HTTP or HTTPS URL with a host. Trailing slashes are removed. |
 | `api_key` | Required non-empty printable ASCII string without whitespace, quotes, or `#`. |
-| `model` | Required non-empty string. `AUTOPILOT_JEV_MODEL` can temporarily override it or supply an omitted model for a run. |
+| `model` | Required non-empty string, read only from `preferences.json`. |
 | `provider` | Optional display name. Defaults to the empty string. |
 | `timeout` | Optional positive finite number of seconds. Defaults to 1.5. |
 | `headers` | Optional object with HTTP header names and ASCII string values. Defaults to an empty object. |

@@ -6,7 +6,7 @@ import types
 import pytest
 import typesafe_sdk
 
-from autopilot import account, cli, runtime
+from autopilot import account, cli, runtime, sandbox
 
 
 @pytest.mark.parametrize(("contents", "field"), [
@@ -98,15 +98,30 @@ def test_client_uses_only_the_documented_optional_defaults(write_jev):
         assert client._config.timeout == 1.5
 
 
-def test_model_override_is_temporary_and_cannot_cover_invalid_required_fields(monkeypatch, own_preferences, write_jev):
+def test_sandbox_remote_jev_uses_configured_timeout_for_ipc():
+    class Link:
+        def _ask(self, message, timeout):
+            assert message["type"] == "jev"
+            assert timeout == 25
+            return {"ok": True, "result": {"choices": {}, "nouls": {}, "scores": {}}}
+
+    client = types.SimpleNamespace(autopilot_timeout=8)
+    remote = sandbox.RemoteJev(Link(), timeout=client.autopilot_timeout)
+    remote.system_one({}, {})
+    assert remote.timeout == 8
+
+
+def test_model_environment_variable_cannot_override_or_supply_required_model(monkeypatch, own_preferences, write_jev):
     jev = write_jev(model="explicit-version")
     monkeypatch.setenv("AUTOPILOT_JEV_MODEL", "override")
     with runtime.jev_client(warm=False) as client:
-        assert client._config.default_model == "override"
+        assert client._config.default_model == "explicit-version"
     assert account.preferences()["jev"]["model"] == "explicit-version"
     del jev["model"]
     own_preferences.write_text(json.dumps({"jev": jev}), encoding="utf-8")
-    assert account.jev_settings()["model"] == "override"
+    with pytest.raises(account.JevConfigError) as error:
+        account.jev_settings()
+    assert str(own_preferences) in str(error.value) and "jev.model" in str(error.value)
     write_jev(model="")
     with pytest.raises(account.JevConfigError, match=r"jev\.model"):
         runtime.jev_client(warm=False)

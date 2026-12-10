@@ -112,6 +112,7 @@ class Sandbox:
                                      bufsize=0)
         self._write({"type": "init", "project": project, "prompt": prompt, "run_id": run_id,
                      "hello": getattr(link, "hello", None) or {}, "loopback": bool(getattr(link, "loopback", False)),
+                     "jev_timeout": getattr(client, "autopilot_timeout", None),
                      "level": level, "restart_in_place": bool(restart_in_place),
                      # (whether the child's runtime may look at the picture: why not, or None)
                      "watch": looker.available() if looker is not None else "no looker in this run"})
@@ -382,12 +383,14 @@ class ProxyLink:
 class RemoteJev:
     """A Jev client whose questions the parent asks (the child has no key)."""
 
-    def __init__(self, link):
+    def __init__(self, link, timeout=None):
         self.link = link
+        self.timeout = timeout or 1.5
 
     def system_one(self, state, questions):
         dumps = {k: q.model_dump(mode="json", exclude_none=True) for k, q in questions.items()}
-        r = self.link._ask({"type": "jev", "state": state, "questions": dumps}, timeout=10)
+        r = self.link._ask({"type": "jev", "state": state, "questions": dumps},
+                           timeout=max(10, self.timeout * 2.5 + 5))
         if not r.get("ok"):
             raise RuntimeError(r.get("error") or "Jev failed")
         res = r["result"]
@@ -476,7 +479,8 @@ def child_main():
     game = Game(link, codexmod.Codex.for_project(init["project"]))
     game.level = init.get("level")  # (the run's level: restarts start it over)
     game.restart_in_place = bool(init.get("restart_in_place"))  # (runs one after another in one game: kit.Game)
-    session = Session(game, init["project"], init["prompt"], init["run_id"], say=link.status, client=RemoteJev(link))
+    jev = RemoteJev(link, timeout=init.get("jev_timeout"))
+    session = Session(game, init["project"], init["prompt"], init["run_id"], say=link.status, client=jev)
     session.forward = lambda event: out({"type": "activity", "event": event})  # (the parent's feed has it)
     session.stop = stopped.is_set
     session.budget = 0  # (the run's time is the parent's: it closes play itself, and gives episodes their end)

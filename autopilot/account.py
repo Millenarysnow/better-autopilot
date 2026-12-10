@@ -51,7 +51,7 @@ def preferences():
         return {}
 
 
-def _validate_jev(values, path, *, model_override=""):
+def _validate_jev(values, path):
     from .runtime import JEV_TIMEOUT
 
     if not isinstance(values, dict):
@@ -73,7 +73,7 @@ def _validate_jev(values, path, *, model_override=""):
             or not key.isascii() or not key.isprintable()):
         raise _jev_error(path, "jev.api_key", "must be a non-empty ASCII key without whitespace, quotes or #")
 
-    model = values.get("model", model_override)
+    model = values.get("model")
     if not isinstance(model, str) or not model.strip():
         raise _jev_error(path, "jev.model", "must be a non-empty string")
     provider = values.get("provider", "")
@@ -96,7 +96,7 @@ def _validate_jev(values, path, *, model_override=""):
            or any(char != "\t" and not char.isprintable() for char in value)
            for name, value in headers.items()):
         raise _jev_error(path, "jev.headers", "must contain valid HTTP header names and ASCII values")
-    return dict(base_url=url, api_key=key, model=model_override or model.strip(),
+    return dict(base_url=url, api_key=key, model=model.strip(),
                 provider=provider, timeout=timeout, headers=headers)
 
 
@@ -104,8 +104,7 @@ def jev_settings():
     """The decision provider configuration, validated before constructing an SDK client."""
     path = _preferences_path()
     prefs = _read_preferences(path)
-    override = (os.environ.get("AUTOPILOT_JEV_MODEL") or "").strip()
-    return _validate_jev(prefs.get("jev"), path, model_override=override)
+    return _validate_jev(prefs.get("jev"), path)
 
 
 def _user_env_path():
@@ -245,14 +244,18 @@ def state(link=None):
     agent, provider = coding_agent(saved), llm_provider(saved)
     names = (*llm_keys(provider), "CODEX_API_KEY") if agent == "codex" else llm_keys(provider)
     llm_key = next((value for name in names if (value := saved.get(name) or os.environ.get(name))), None)
+    raw_jev = preferences().get("jev")
+    jev = dict(provider="", base_url="", model="")
+    if isinstance(raw_jev, dict):
+        jev.update({key: raw_jev[key] for key in ("provider", "base_url", "model", "timeout") if key in raw_jev})
     try:
         settings = jev_settings()
-    except JevConfigError:
-        jev = dict(configured=False, provider="", base_url="", model="", api_key=None)
+    except JevConfigError as error:
+        jev.update(configured=False, api_key=None, error=str(error))
     else:
-        jev = {k: settings[k] for k in ("provider", "base_url", "model")}
-        jev.update(configured=True, api_key=masked(settings["api_key"]))
-    return {"type": "account", "mode": "own_keys" if jev["configured"] or llm_key else "none",
+        jev.update({k: settings[k] for k in ("provider", "base_url", "model", "timeout")})
+        jev.update(configured=True, api_key=masked(settings["api_key"]), error="")
+    return {"type": "account", "mode": "own_keys" if jev["configured"] else "none",
             "coding_agent": agent, "llm_provider": provider,
             "keys": {"decision": jev["api_key"], "llm": masked(llm_key)},
             "jev": jev, "run_choices": run_choice.frame()}

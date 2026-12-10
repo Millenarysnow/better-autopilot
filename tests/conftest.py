@@ -37,7 +37,7 @@ def no_user_settings(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, "load_user_keys", lambda: None)
     monkeypatch.setattr(account, "_user_env_path", lambda: str(tmp_path / "autopilot.env"))
     monkeypatch.setattr(account, "_from_user_env", {})
-    for name in ("AUTOPILOT_AGENT", "AUTOPILOT_OPENCODE_PROVIDER", "AUTOPILOT_MODEL", "AUTOPILOT_JEV_MODEL"):
+    for name in ("AUTOPILOT_AGENT", "AUTOPILOT_OPENCODE_PROVIDER", "AUTOPILOT_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
 
