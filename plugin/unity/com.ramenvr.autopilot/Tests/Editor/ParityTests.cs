@@ -261,7 +261,7 @@ namespace Autopilot.Playtest.Tests
             var s = PlaytestSettings.Get();
             saved = new PlaytestSettings
             {
-                Url = s.Url, Token = s.Token, UseWithAura = s.UseWithAura, ServiceCommand = s.ServiceCommand, ExploreMinutes = s.ExploreMinutes,
+                Url = s.Url, Token = s.Token, ServiceCommand = s.ServiceCommand, ExploreMinutes = s.ExploreMinutes,
                 DesignBrief = s.DesignBrief, ShowPolicyLog = s.ShowPolicyLog,
             };
             path = PlaytestSettings.FilePath;
@@ -273,7 +273,6 @@ namespace Autopilot.Playtest.Tests
             var s = PlaytestSettings.Get();
             s.Url = saved.Url;
             s.Token = saved.Token;
-            s.UseWithAura = saved.UseWithAura;
             s.ServiceCommand = saved.ServiceCommand;
             s.ExploreMinutes = saved.ExploreMinutes;
             s.DesignBrief = saved.DesignBrief;
@@ -300,9 +299,9 @@ namespace Autopilot.Playtest.Tests
         public void ThePreferencesPageSavesWhereTheWindowReads()
         {
             var s = PlaytestSettings.Get();
-            Assert.IsTrue(AutopilotSettingsProvider.Apply(s, " ws://127.0.0.1:9999/v1/bridge ", "tok", false, @" C:\a\python.exe -m autopilot ", 900,
+            Assert.IsTrue(AutopilotSettingsProvider.Apply(s, " ws://127.0.0.1:9999/v1/bridge ", "tok", @" C:\a\python.exe -m autopilot ", 900,
                 "Three lives", s.ShowPolicyLog));
-            Assert.IsFalse(AutopilotSettingsProvider.Apply(s, "ws://127.0.0.1:9999/v1/bridge", "tok", false, @"C:\a\python.exe -m autopilot", 600, "Three lives", s.ShowPolicyLog),
+            Assert.IsFalse(AutopilotSettingsProvider.Apply(s, "ws://127.0.0.1:9999/v1/bridge", "tok", @"C:\a\python.exe -m autopilot", 600, "Three lives", s.ShowPolicyLog),
                 "nothing changed");
             var read = PlaytestSettings.Load(path);
             Assert.AreEqual("ws://127.0.0.1:9999/v1/bridge", read.Url);

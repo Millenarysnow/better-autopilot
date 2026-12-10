@@ -42,7 +42,7 @@ namespace Autopilot.Playtest.Tests
         static PlaytestClient Linked(Wire wire)
         {
             var client = new PlaytestClient(new Host());
-            client.ConnectLink("aura", wire.Send, wire.Close);
+            client.ConnectLink("host-test", wire.Send, wire.Close);
             client.Tick();
             return client;
         }
@@ -56,10 +56,9 @@ namespace Autopilot.Playtest.Tests
             {
                 Assert.IsTrue(client.Linked);
                 Assert.IsTrue(client.Connected);
-                Assert.AreEqual("aura", client.LinkedBy);
+                Assert.AreEqual("host-test", client.LinkedBy);
                 Assert.AreEqual("hello", Json.Str(wire.Sent[0], "type"));
                 Assert.AreEqual("unity", Json.Str(wire.Sent[0], "engine"));
-                Assert.AreEqual(Preferences.Share(), wire.Sent[0]["share"], "the user's sharing choice");
                 Assert.IsFalse(wire.Sent[0].ContainsKey("resume"));
                 client.LinkReceive(Welcome);
                 client.LinkReceive("{\"type\": \"request\", \"id\": 7, \"op\": \"ping\", \"args\": {}}");
@@ -81,9 +80,9 @@ namespace Autopilot.Playtest.Tests
         [Test]
         public void TheHelloSaysResearchOnlyOnceChosen()
         {
-            var folderWas = Aura.FolderOverride;
+            var folderWas = LocalPaths.FolderOverride;
             var folder = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "autopilot-hello-test-" + Guid.NewGuid().ToString("N"));
-            Aura.FolderOverride = folder;  // (never the user's own preferences.json)
+            LocalPaths.FolderOverride = folder;  // (never the user's own preferences.json)
             try
             {
                 Dictionary<string, object> Hello()
@@ -110,7 +109,7 @@ namespace Autopilot.Playtest.Tests
             }
             finally
             {
-                Aura.FolderOverride = folderWas;
+                LocalPaths.FolderOverride = folderWas;
                 if (System.IO.Directory.Exists(folder)) System.IO.Directory.Delete(folder, true);
             }
         }
@@ -125,7 +124,7 @@ namespace Autopilot.Playtest.Tests
             var state = client.SaveState();
             client.CloseForReload();
             Assert.AreEqual(1012, wire.Closes.Single().code);
-            Assert.AreEqual("aura", Json.Str(state, "linked_by"));
+            Assert.AreEqual("host-test", Json.Str(state, "linked_by"));
 
             // After the reload: the client waits for the link, and opens no socket of its own meanwhile
             var after = new PlaytestClient(new Host());
@@ -139,7 +138,7 @@ namespace Autopilot.Playtest.Tests
                 Assert.IsTrue(after.WantConnected);
                 Assert.IsFalse(after.Connected);
                 var next = new Wire();
-                after.ConnectLink("aura", next.Send, next.Close);
+                after.ConnectLink("host-test", next.Send, next.Close);
                 after.Tick();
                 Assert.IsTrue(after.Connected);
                 var hello = next.OfType("hello").Single();
@@ -215,7 +214,7 @@ namespace Autopilot.Playtest.Tests
             try
             {
                 client.LinkReceive(Welcome);
-                client.LinkReceive("{\"type\": \"run_started\", \"run\": {\"kind\": \"verify\", \"claim\": \"Verify it\", \"by\": \"aura\"}}");
+                client.LinkReceive("{\"type\": \"run_started\", \"run\": {\"kind\": \"verify\", \"claim\": \"Verify it\", \"by\": \"host-test\"}}");
                 client.Tick();
                 Assert.IsTrue(client.RunActive);
                 Dictionary<string, object> result = null;

@@ -1,6 +1,4 @@
-// The Settings page's model: reading `usage` messages, summing runs, the numbers as shown, the ledger and the run history
-// with and without usage; Autopilot's `bill` messages (runs through Aura): read by the client, kept with the run and in the
-// ledger, summed, and old records without them still loading.
+// Usage messages, model totals, the project ledger and run history, including legacy records.
 
 using System;
 using System.Collections.Generic;
@@ -18,8 +16,6 @@ namespace Autopilot.Playtest.Tests
             {""kind"": ""llm"", ""model"": ""claude-opus-5-5"", ""calls"": 12, ""input"": 30120, ""output"": 8211,
              ""cache_read"": 912000, ""cache_write"": 41000},
             {""kind"": ""decision"", ""model"": ""policy-v3"", ""calls"": 2310, ""input"": 1450000, ""output"": 4620}]}";
-
-        const string BillMessage = @"{""type"": ""bill"", ""usd"": 0.593177, ""billed"": true}";
 
         static Dictionary<string, object> Parse(string text) => Json.ParseObject(text);
 
@@ -150,136 +146,6 @@ namespace Autopilot.Playtest.Tests
             }
             finally
             {
-                if (Directory.Exists(dir)) Directory.Delete(dir, true);
-            }
-        }
-        [Test]
-        public void BillMessagesKeptAndRead()
-        {
-            var kept = Billing.Kept(Parse(BillMessage));
-            Assert.IsFalse(kept.ContainsKey("type"));
-            Assert.AreEqual(0.593177, Billing.RunUsd(kept).Value, 1e-9);
-            Assert.AreEqual("$0.59", Billing.Money(Billing.RunUsd(kept).Value));
-
-            // billed false (Aura bills it later, or didn't): kept with its reason, not shown as billed
-            var later = Billing.Kept(Parse(@"{""type"": ""bill"", ""usd"": 0.2, ""billed"": false, ""reason"": ""billed when the token expires""}"));
-            Assert.AreEqual("billed when the token expires", later["reason"]);
-            Assert.IsNull(Billing.RunUsd(later));
-            Assert.IsNull(Billing.RunUsd(null));  // (BYOK runs, and runs from before bills)
-            Assert.IsNull(Billing.RunUsd(Parse(@"{""billed"": true}")));
-            Assert.IsNull(Billing.RunUsd(Parse(@"{""billed"": true, ""usd"": ""lots""}")));
-            Assert.IsNull(Billing.Kept(null));
-        }
-
-        [Test]
-        public void TheClientTakesABillMessage()
-        {
-            var client = new PlaytestClient(EditorHost.Instance) { TestWire = _ => { } };
-            try
-            {
-                client.TestConnected(true);
-                client.TestReceive(@"{""type"": ""welcome"", ""role"": ""editor"", ""session"": ""usage-test"", ""features"": [""account""]}");
-                Dictionary<string, object> got = null;
-                client.OnBill += m => got = m;
-                client.TestReceive(BillMessage);
-                Assert.IsNotNull(got);
-                Assert.AreSame(got, client.LastBill);
-                Assert.AreEqual(0.593177, Json.Num(got, "usd", 0), 1e-9);
-            }
-            finally
-            {
-                client.Disconnect();
-                client.TestWire = null;
-            }
-        }
-
-        [Test]
-        public void RunsKeepBillsAndOldRunsStillLoad()
-        {
-            var run = new AutopilotRun { Id = "20261014-120000", Kind = "goal", Prompt = "Reach the gate", Started = 1790000000 };
-            run.Usage = AutopilotUsage.Kept(Parse(Message));
-            run.Bill = Billing.Kept(Parse(BillMessage));
-            var copy = AutopilotRun.Load(Json.ParseObject(Json.Write(run.Save(100))));
-            Assert.AreEqual(0.593177, Billing.RunUsd(copy.Bill).Value, 1e-9);
-            Assert.AreEqual(2, AutopilotUsage.Rows(copy.Usage).Count);
-
-            var old = AutopilotRun.Load(Json.ParseObject(@"{""id"": ""20250101-000000"", ""kind"": ""goal"", ""prompt"": ""p"", ""started"": 1, ""ended"": 2,
-                ""usage"": {""final"": true, ""models"": []}}"));
-            Assert.IsNull(old.Bill);
-            Assert.IsNotNull(old.Usage);
-        }
-
-        [Test]
-        public void TheLedgerKeepsBillsAndOldLedgersLoad()
-        {
-            var dir = Path.Combine(Path.GetTempPath(), "autopilot-bill-test-" + Guid.NewGuid().ToString("N"));
-            try
-            {
-                var path = Path.Combine(dir, "UserSettings", "AutopilotUsage.json");
-                // A ledger written before bills: its runs load, none billed
-                Directory.CreateDirectory(Path.GetDirectoryName(path));
-                File.WriteAllText(path, @"{""version"": 1, ""runs"": [{""id"": ""a"", ""started"": 10, ""kind"": ""verify"", ""prompt"": ""Verify that y"",
-                    ""usage"": {""final"": true, ""models"": [{""kind"": ""llm"", ""model"": ""m"", ""calls"": 1, ""input"": 10, ""output"": 5}]}}]}");
-                var list = AutopilotUsage.Load(path);
-                Assert.AreEqual(1, list.Count);
-                Assert.IsNull(list[0].Bill);
-                Assert.IsNull(list[0].Billed);
-                Assert.IsNull(AutopilotUsage.TotalBilled(list));
-
-                // Runs through Aura (one with only its bill so far), a BYOK run, a bill Aura sends later
-                var aura = new AutopilotRun { Id = "b", Kind = "goal", Started = 20, Usage = AutopilotUsage.Kept(Parse(Message)), Bill = Billing.Kept(Parse(BillMessage)) };
-                var billOnly = new AutopilotRun { Id = "c", Kind = "explore", Started = 30, Bill = Billing.Kept(Parse(@"{""usd"": 0.004, ""billed"": true}")) };
-                var byok = new AutopilotRun { Id = "d", Kind = "verify", Started = 40, Usage = AutopilotUsage.Kept(Parse(Message)) };
-                var later = new AutopilotRun { Id = "e", Kind = "verify", Started = 50, Bill = Billing.Kept(Parse(@"{""usd"": 9, ""billed"": false, ""reason"": ""later""}")) };
-                foreach (var r in new[] { aura, billOnly, byok, later }) AutopilotUsage.Upsert(list, r);
-                AutopilotUsage.Save(path, list);
-
-                var back = AutopilotUsage.Load(path);
-                Assert.AreEqual(new[] { "a", "b", "c", "d", "e" }, back.Select(e => e.Id).ToArray());
-                Assert.AreEqual(0.593177, back[1].Billed.Value, 1e-9);
-                Assert.AreEqual("< $0.01", Billing.Money(back[2].Billed.Value));
-                Assert.IsNull(back[2].Usage);
-                Assert.IsNull(back[3].Billed);
-                Assert.IsNull(back[4].Billed);
-                Assert.AreEqual("later", Json.Str(back[4].Bill, "reason"));
-                Assert.AreEqual(0.597177, AutopilotUsage.TotalBilled(back).Value, 1e-9);
-                Assert.AreEqual("$0.60", Billing.Money(AutopilotUsage.TotalBilled(back).Value));
-            }
-            finally
-            {
-                if (Directory.Exists(dir)) Directory.Delete(dir, true);
-            }
-        }
-
-        [Test]
-        public void TheSessionKeepsTheBillWithTheRunAndInTheLedger()
-        {
-            var dir = Path.Combine(Path.GetTempPath(), "autopilot-bill-session-" + Guid.NewGuid().ToString("N"));
-            var path = Path.Combine(dir, "AutopilotUsage.json");
-            var run = new AutopilotRun { Id = "usage-test-bill", Kind = "goal", Prompt = "Reach the gate", Started = AutopilotText.UnixNow - 30 };
-            var onBill = typeof(AutopilotSession).GetMethod("OnBill", BindingFlags.Static | BindingFlags.NonPublic);
-            Assert.IsNotNull(onBill, "AutopilotSession.OnBill");
-            AutopilotUsage.Flush();
-            AutopilotUsage.LedgerOverride = path;
-            AutopilotUsage.TestReload();
-            try
-            {
-                // (the run going now: the bill comes once it is finished, before its result)
-                AutopilotSession.Runs.Add(run);
-                onBill.Invoke(null, new object[] { Parse(BillMessage) });
-                Assert.AreEqual(0.593177, Billing.RunUsd(run.Bill).Value, 1e-9);
-                var entry = AutopilotUsage.Find(run.Id);
-                Assert.IsNotNull(entry, "the ledger has the run");
-                Assert.AreEqual(0.593177, entry.Billed.Value, 1e-9);
-                Assert.IsTrue(File.Exists(path), "a bill is written at once");
-                var saved = AutopilotUsage.Load(path).Single(e => e.Id == run.Id);
-                Assert.AreEqual(0.593177, saved.Billed.Value, 1e-9);
-            }
-            finally
-            {
-                AutopilotSession.Runs.Remove(run);
-                AutopilotUsage.LedgerOverride = null;
-                AutopilotUsage.TestReload();
                 if (Directory.Exists(dir)) Directory.Delete(dir, true);
             }
         }
