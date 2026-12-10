@@ -84,6 +84,7 @@ class Brain:
         except Exception:
             return
         self.hellos.append(hello)
+        check("local Jev credentials stay out of the bridge hello", "jev" not in hello and "api_key" not in hello)
         if self.require_token and auth != f"Bearer {self.require_token}":
             ws.send(json.dumps({"type": "error", "message": "This token isn't accepted here", "code": 401}))
             return

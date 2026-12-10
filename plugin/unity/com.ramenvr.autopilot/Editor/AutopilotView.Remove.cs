@@ -13,7 +13,7 @@ namespace Autopilot.Playtest.Editor
     public sealed partial class AutopilotView
     {
         public const string RemoveTitle = "Uninstall Autopilot";
-        public const string RemoveLine = "Removes the agent service, your keys, your Aura sign-in and your setup choices, for every project.";
+        public const string RemoveLine = "Removes the agent service, local configuration, and setup choices for every project.";
         public const string RemoveButton = "Uninstall";
         public const string RemoveQuestion = "Uninstall Autopilot from this computer?";
         public const string DeleteMemoryLabel = "[Optional] Delete Autopilot’s memories for all projects in this machine across all editors. I understand that this action is destructive and deletes Autopilot’s memories for my entire team.";
@@ -153,7 +153,7 @@ namespace Autopilot.Playtest.Editor
         const string ServiceCheckedKey = "Autopilot.ServiceGoneChecked";  // (once per editor session)
 
         /// <summary>Whether the window opens the first-run setup at its Agent service step: the setup was done, the window
-        /// starts the agent service (StartsWithConnect: automatic start on, not Use with Aura, the default URL), none is
+        /// starts the agent service (StartsWithConnect and the default URL), none is
         /// running, and the `autopilot` command isn't on this computer; never in batch mode or a command-line run, nor
         /// while the window is busy (removed from this computer, the setup open, connected).</summary>
         public static bool ServiceGone(bool onboarded, bool startsWithConnect, bool running, bool found, bool batch, bool busy)
@@ -173,10 +173,9 @@ namespace Autopilot.Playtest.Editor
             if (!ServiceGone(Preferences.Current.Onboarded, AgentService.StartsWithConnect(PlaytestSettings.Get()), AgentService.RunningUrl() != null,
                     AgentService.FindHere() != null, batch, busy))
                 return;
-            var access = Preferences.Current.Access;
             SetupOpen = true;
-            SetupAccess = access;
-            SetupChoice = access == Preferences.AccessOwnKeys ? ChoiceKeys : access == Preferences.AccessAura ? ChoiceAura : "";
+            SetupAccess = "";
+            SetupChoice = "";
             GoToStep(2);
         }
 

@@ -111,7 +111,6 @@ namespace Autopilot.Playtest.Tests
             run.Findings.Add(new Dictionary<string, object> { ["signature"] = "s1", ["summary"] = "Fell through the floor", ["source"] = "engine", ["detector"] = "fall", ["count"] = 3.0 });
             run.NotABug.Add("s1");
             run.Usage = new Dictionary<string, object> { ["final"] = true, ["models"] = new List<object>() };
-            run.Bill = new Dictionary<string, object> { ["usd"] = 0.42, ["billed"] = true };
             run.NoRecording = "No recording: it runs without rendering";
             run.AddStep(new Dictionary<string, object> { ["call"] = 1.0, ["t"] = 0.5 });
             AutopilotSession.Runs.Add(run);
@@ -135,7 +134,6 @@ namespace Autopilot.Playtest.Tests
             Assert.AreEqual(run.ReportDir, back.ReportDir);
             Assert.AreEqual("Fell through the floor", Json.Str(back.Findings.Single(), "summary"));
             CollectionAssert.Contains(back.NotABug, "s1");
-            Assert.AreEqual(0.42, Json.Num(back.Bill, "usd", 0), 1e-9);
             Assert.IsTrue(Json.Bool(back.Usage, "final", false));
             Assert.AreEqual(run.NoRecording, back.NoRecording);
             Assert.AreEqual("Starting the game", back.Feed.Single().Text);

@@ -1,6 +1,5 @@
 // Removing Autopilot from this computer (Editor/Uninstall.cs): the uninstall's command line, what its exit code (or its
-// log, after a script reload) says, the settings folder emptied here when the command isn't on this computer (the Aura
-// app's aura-brain.json kept, memory/ when asked), what the package keeps about the runs in the project deleted, the removed state stopping every start and connect,
+// log, after a script reload) says, the settings folder emptied here when the command isn't on this computer (with memory/ retained when requested), what the package keeps about the runs in the project deleted, the removed state stopping every start and connect,
 // and when the window opens the setup's Agent service step. And, on Windows, the
 // uninstall run for real with a stand-in command. Only temporary folders are touched.
 
@@ -114,7 +113,7 @@ namespace Autopilot.Playtest.Tests
             Directory.CreateDirectory(Path.Combine(folder, "logs"));
             Directory.CreateDirectory(Path.Combine(folder, "memory", "Orchard"));
             File.WriteAllText(Path.Combine(folder, "memory", "Orchard", "notes.md"), "what it learned");
-            foreach (var name in new[] { "preferences.json", "autopilot.env", "aura-session.json", "install.json", "brain.json", "aura-brain.json" })
+            foreach (var name in new[] { "preferences.json", "autopilot.env", "install.json", "brain.json" })
                 File.WriteAllText(Path.Combine(folder, name), "{}");
             var log = Path.Combine(folder, "logs", "agent-service-20261019-120000.log");
             File.WriteAllText(log, "log");
@@ -129,12 +128,12 @@ namespace Autopilot.Playtest.Tests
             var folder = Settings();
             // Not asked to keep it: memory/ goes with the rest
             Assert.IsFalse(Uninstall.RemoveFolder(folder, false, said.Add), "kept what wasn't asked to be kept");
-            CollectionAssert.AreEquivalent(new[] { "aura-brain.json" }, Names(folder));
+            CollectionAssert.IsEmpty(Names(folder));
 
             Directory.Delete(folder, true);
             folder = Settings();
             Assert.IsFalse(Uninstall.RemoveFolder(folder, true, said.Add), "kept as asked");
-            CollectionAssert.AreEquivalent(new[] { "aura-brain.json", "memory" }, Names(folder));
+            CollectionAssert.AreEquivalent(new[] { "memory" }, Names(folder));
             Assert.IsTrue(File.Exists(Path.Combine(folder, "memory", "Orchard", "notes.md")));
             Assert.IsTrue(said.Exists(l => l.StartsWith("Kept what Autopilot learned about your games in ", StringComparison.Ordinal)), string.Join("\n", said));
 
@@ -149,7 +148,7 @@ namespace Autopilot.Playtest.Tests
 
         static string[] Names(string folder)
         {
-            return Array.ConvertAll(Directory.GetFileSystemEntries(folder), Path.GetFileName);
+            return Directory.Exists(folder) ? Array.ConvertAll(Directory.GetFileSystemEntries(folder), Path.GetFileName) : new string[0];
         }
 
         [Test]
@@ -187,7 +186,7 @@ namespace Autopilot.Playtest.Tests
         {
             Assert.IsTrue(AutopilotView.ServiceGone(true, true, false, false, false, false));
             Assert.IsFalse(AutopilotView.ServiceGone(false, true, false, false, false, false), "not set up: the whole setup shows anyway");
-            Assert.IsFalse(AutopilotView.ServiceGone(true, false, false, false, false, false), "started by hand, or with Aura, or another URL");
+            Assert.IsFalse(AutopilotView.ServiceGone(true, false, false, false, false, false), "started by hand, or another URL");
             Assert.IsFalse(AutopilotView.ServiceGone(true, true, true, false, false, false), "one is running");
             Assert.IsFalse(AutopilotView.ServiceGone(true, true, false, true, false, false), "the command is there");
             Assert.IsFalse(AutopilotView.ServiceGone(true, true, false, false, true, false), "batch mode, a command-line run");
@@ -218,7 +217,7 @@ namespace Autopilot.Playtest.Tests
             Assert.IsFalse(Uninstall.AllowedNow(C($"\"{Path.Combine(venv, "autopilot.exe")}\"", "path")), "PATH's");
             Assert.IsFalse(Uninstall.AllowedNow(C($"{Path.Combine(venv, "python.exe")} -m autopilot", "setting")), "a setting outside the temporary folder");
             Assert.IsTrue(Uninstall.AllowedNow(C($"\"{Path.Combine(dir, "fake autopilot.cmd")}\"", "setting")), "the stand-in");
-            if (Aura.FolderOverride == null) Assert.IsFalse(Uninstall.AllowedNow(null), "the real settings folder never emptied");
+            if (LocalPaths.FolderOverride == null) Assert.IsFalse(Uninstall.AllowedNow(null), "the real settings folder never emptied");
             Uninstall.RealRunsBlocked = false;
             Assert.IsTrue(Uninstall.AllowedNow(C($"\"{Path.Combine(venv, "autopilot.exe")}\"", "path")), "outside tests: as before");
             Uninstall.RealRunsBlocked = true;

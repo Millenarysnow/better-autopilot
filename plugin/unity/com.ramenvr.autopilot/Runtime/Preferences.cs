@@ -1,14 +1,14 @@
-// The user's Autopilot choices, for every engine and project on the machine (docs/protocol.md, "Sharing a run's data"):
-// Autopilot/preferences.json in the user settings folder (Aura.Folder, beside brain.json):
+// The user's Autopilot preferences, shared by every project on the machine:
+// Autopilot/preferences.json in the local user settings folder, beside brain.json:
 //
-//     {"version": 1, "onboarded": true, "share_data": true, "research_agent": true, "access": "aura" | "own_keys"}
+//     {"version": 1, "onboarded": true, "research_agent": true, "jev": {...}}
 //
-// (research_agent only once the user flipped the Settings page's switch: until then the agent service decides)
+// (research_agent is omitted until the user makes a choice)
 //
 // and the first-run setup's own model keys, Coding Agent and LLM provider in Autopilot/autopilot.env (KEY=value lines), which `autopilot
 // serve` reads (docs/protocol.md, above "Account"). Both
 // are written atomically (a temporary file, then a rename) and merged with what is there (other keys and lines stay).
-// A missing or unreadable preferences.json is the defaults: not onboarded, sharing on, the research agent not chosen.
+// A missing or unreadable preferences.json uses defaults and leaves research_agent undecided.
 
 using System;
 using System.Collections.Generic;
@@ -18,24 +18,82 @@ using System.Text;
 
 namespace Autopilot.Playtest
 {
+    public sealed class JevConfig
+    {
+        public string Provider = "";
+        public string BaseUrl = "";
+        public string ApiKey = "";
+        public string Model = "";
+
+        public static JevConfig Read(string path = null)
+        {
+            path = path ?? Preferences.DefaultPath;
+            var raw = Preferences.ReadRaw(path);
+            if (!raw.TryGetValue("jev", out var value) || !(value is Dictionary<string, object> jev))
+                return new JevConfig();
+            return new JevConfig
+            {
+                Provider = Json.Str(jev, "provider"),
+                BaseUrl = Json.Str(jev, "base_url"),
+                ApiKey = Json.Str(jev, "api_key"),
+                Model = Json.Str(jev, "model"),
+            };
+        }
+
+        public bool Validate(out string error, string path = null)
+        {
+            path = path ?? Preferences.DefaultPath;
+            if (!Uri.TryCreate((BaseUrl ?? "").Trim(), UriKind.Absolute, out var uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) || string.IsNullOrEmpty(uri.Host))
+            {
+                error = path + ": jev.base_url must be a valid http:// or https:// URL";
+                return false;
+            }
+            if (string.IsNullOrWhiteSpace(Model))
+            {
+                error = path + ": jev.model is required";
+                return false;
+            }
+            var key = ApiKey ?? "";
+            if (key.Length == 0)
+            {
+                error = path + ": jev.api_key must be non-empty ASCII without whitespace, quotes or #";
+                return false;
+            }
+            foreach (var character in key)
+                if (character > 0x7f || char.IsWhiteSpace(character) || character == '\'' || character == '"' || character == '#')
+                {
+                    error = path + ": jev.api_key must be non-empty ASCII without whitespace, quotes or #";
+                    return false;
+                }
+            error = null;
+            return true;
+        }
+
+        public Dictionary<string, object> ToJson()
+        {
+            return new Dictionary<string, object>
+            {
+                ["provider"] = Provider ?? "",
+                ["base_url"] = (BaseUrl ?? "").Trim().TrimEnd('/'),
+                ["api_key"] = ApiKey ?? "",
+                ["model"] = Model ?? "",
+            };
+        }
+    }
+
     public sealed class Preferences
     {
         public const string FileName = "preferences.json";
-        public const string AccessAura = "aura";
         public const string AccessOwnKeys = "own_keys";
 
         /// <summary>The first-run setup was finished (or skipped).</summary>
         public bool Onboarded;
-        /// <summary>Runs' data is sent to the developers of Autopilot (absent: true).</summary>
-        public bool ShareData = true;
         /// <summary>Runs use the research agent, which reads the game's code while harnesses play: the user's choice,
-        /// or null when not chosen (absent, or not a boolean: the agent service decides, on for the Aura app's
-        /// Autopilot and this plugin's own agent service alike).</summary>
+        /// or null when not chosen, allowing the agent service to apply its default.</summary>
         public bool? ResearchAgent;
-        /// <summary>"aura", "own_keys" or "" (never chosen).</summary>
-        public string Access = "";
 
-        public static string DefaultPath => Path.Combine(Aura.Folder(), FileName);
+        public static string DefaultPath => Path.Combine(LocalPaths.Folder(), FileName);
 
         /// <summary>The file's object, or an empty one when it is missing or unreadable.</summary>
         public static Dictionary<string, object> ReadRaw(string path = null)
@@ -57,9 +115,7 @@ namespace Autopilot.Playtest
             var p = new Preferences();
             if (o == null) return p;
             p.Onboarded = o.TryGetValue("onboarded", out var ob) && ob is bool b && b;
-            p.ShareData = !(o.TryGetValue("share_data", out var sd) && sd is bool s) || s;
             p.ResearchAgent = o.TryGetValue("research_agent", out var ra) && ra is bool r ? r : (bool?)null;
-            p.Access = o.TryGetValue("access", out var a) && a is string text ? text : "";
             return p;
         }
 
@@ -84,7 +140,6 @@ namespace Autopilot.Playtest
             {
                 Files.WriteAtomic(path, Json.Pretty(o) + "\n");
                 cached = null;
-                UnsavedShare = null;
                 UnsavedResearch = null;
                 return true;
             }
@@ -92,14 +147,58 @@ namespace Autopilot.Playtest
             {
                 UnityEngine.Debug.LogWarning($"[Autopilot] Couldn't write {path}: {e.Message}");
                 LastError = e.HResult & 0xFFFF;
-                if (changes.TryGetValue("share_data", out var share) && share is bool b) UnsavedShare = b;
                 if (changes.TryGetValue("research_agent", out var research) && research is bool r) UnsavedResearch = r;
                 return false;
             }
         }
 
-        /// <summary>The user's sharing choice when preferences.json couldn't be written (this process only).</summary>
-        public static bool? UnsavedShare;
+        public static bool SaveJev(JevConfig config, out string error, string path = null)
+        {
+            path = path ?? DefaultPath;
+            if (config == null)
+            {
+                error = path + ": jev must be configured";
+                return false;
+            }
+            Dictionary<string, object> raw;
+            try
+            {
+                raw = ReadRawStrict(path);
+            }
+            catch (Exception e)
+            {
+                error = path + ": couldn't read jev settings: " + e.Message;
+                return false;
+            }
+            var existing = raw.TryGetValue("jev", out var existingValue) ? existingValue as Dictionary<string, object> : null;
+            var previous = JevConfig.Read(path);
+            if (string.IsNullOrEmpty(config.ApiKey)) config.ApiKey = previous.ApiKey;
+            if (!config.Validate(out error, path)) return false;
+            var jev = existing == null ? new Dictionary<string, object>() : new Dictionary<string, object>(existing);
+            foreach (var pair in config.ToJson()) jev[pair.Key] = pair.Value;
+            raw["jev"] = jev;
+            raw["version"] = 1L;
+            try
+            {
+                Files.WriteAtomic(path, Json.Pretty(raw) + "\n");
+                error = null;
+                return true;
+            }
+            catch (Exception e)
+            {
+                error = path + ": couldn't write jev settings: " + e.Message;
+                return false;
+            }
+        }
+
+        static Dictionary<string, object> ReadRawStrict(string path)
+        {
+            if (!File.Exists(path)) return new Dictionary<string, object>();
+            var parsed = Json.Parse(File.ReadAllText(path)) as Dictionary<string, object>;
+            if (parsed == null) throw new InvalidDataException("preferences.json must contain a JSON object");
+            return parsed;
+        }
+
         /// <summary>The user's research agent choice when preferences.json couldn't be written (this process only).</summary>
         public static bool? UnsavedResearch;
 
@@ -134,9 +233,6 @@ namespace Autopilot.Playtest
             }
         }
 
-        /// <summary>-PlaytestShare=0|1 (also false|true): null when the command line doesn't say.</summary>
-        public static bool? CommandLineShare() => CommandLineSwitch("PlaytestShare");
-
         /// <summary>-PlaytestResearch=0|1 (also false|true): null when the command line doesn't say.</summary>
         public static bool? CommandLineResearch() => CommandLineSwitch("PlaytestResearch");
 
@@ -146,13 +242,6 @@ namespace Autopilot.Playtest
             if (v == "0" || v == "false" || v == "no" || v == "off") return false;
             if (v == "1" || v == "true" || v == "yes" || v == "on") return true;
             return null;
-        }
-
-        /// <summary>What every hello says as "share": -PlaytestShare when given, else preferences.json's share_data
-        /// (true when it doesn't say).</summary>
-        public static bool Share()
-        {
-            return CommandLineShare() ?? UnsavedShare ?? Load().ShareData;
         }
 
         /// <summary>What every hello says as "research": -PlaytestResearch when given, else preferences.json's
@@ -169,7 +258,6 @@ namespace Autopilot.Playtest
     public static class AutopilotEnv
     {
         public const string FileName = "autopilot.env";
-        public const string TypeSafeKey = "TYPESAFE_API_KEY";
         public const string AnthropicKey = "ANTHROPIC_API_KEY";
         public const string OpenAIKey = "OPENAI_API_KEY";
         public const string OpenCodeKey = "OPENCODE_API_KEY";
@@ -181,7 +269,7 @@ namespace Autopilot.Playtest
         /// <summary>The LLM provider OpenCode uses (LlmProviders.All).</summary>
         public const string ProviderKey = "AUTOPILOT_OPENCODE_PROVIDER";
 
-        public static string DefaultPath => Path.Combine(Aura.Folder(), FileName);
+        public static string DefaultPath => Path.Combine(LocalPaths.Folder(), FileName);
 
         /// <summary>The key an LLM provider's API key is saved as (Anthropic's for none or another).</summary>
         public static string LlmKeyOf(string provider)
@@ -197,17 +285,13 @@ namespace Autopilot.Playtest
             }
         }
 
-        /// <summary>What the setup's Use my keys saves: always the Coding Agent; OpenCode's LLM provider when OpenCode is
-        /// the agent (for Claude Code and Codex that line is left as it is); the LLM key under the name of the provider
-        /// the agent uses (Claude Code: Anthropic's, Codex: OpenAI's); and the decision key. An empty key keeps its
-        /// line; other providers' key lines are kept.</summary>
-        public static Dictionary<string, string> ByokKeys(string decisionKey, string agent, string provider, string llmKey)
+        /// <summary>The setup's Coding Agent, OpenCode provider and LLM key environment values.</summary>
+        public static Dictionary<string, string> ByokKeys(string agent, string provider, string llmKey)
         {
             agent = CodingAgents.Normalize(agent);
             var uses = CodingAgents.ProviderOf(agent) ?? LlmProviders.Normalize(provider);
             var keys = new Dictionary<string, string>
             {
-                [TypeSafeKey] = decisionKey ?? "",
                 [AgentKey] = agent,
             };
             if (agent == CodingAgents.OpenCode) keys[ProviderKey] = uses;

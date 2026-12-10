@@ -1,4 +1,4 @@
-/* Autopilot in The Flatness (Aura's flatness-dark theme): no shadows, no gradients, one amber; hierarchy from 1 px rules
+/* Autopilot in The Flatness (flat dark theme): no shadows, no gradients, one amber; hierarchy from 1 px rules
    and a mono micro-label scale. Dark only.
    Surfaces: ground #121316, history rail #0f1013 (its rows alternate #0f1013 / #121316), plate #181a1e, menu / popup
    #15171b, hover #1d2026, selected row #2a1b10 (+ a 2 px #f0873a rule on its left), well (prompt, inputs, video,
@@ -380,7 +380,7 @@
     -unity-text-align: middle-right;
 }
 
-/* a switch: Aura's pill (off #2c2f36, on #f0873a, its knob #ffffff), the words after it (AutopilotUI.Switch) */
+/* a switch: pill (off #2c2f36, on #f0873a, its knob #ffffff), the words after it (AutopilotUI.Switch) */
 .autopilot .switch { margin: 0; }
 .autopilot .switch > .unity-toggle__input { align-items: center; flex-shrink: 1; min-width: 0; }
 .autopilot .switch .unity-toggle__checkmark,
@@ -482,10 +482,6 @@
 .autopilot .minutes-field { width: 52px; }
 .autopilot .run-button { margin-left: 8px; padding: 0 18px; }
 .autopilot .busy-line { font-size: 12px; color: #8b8f98; }
-/* out of Aura credits: the red alert's tint over the box (radius 8, as the box), Aura's words, Add credits under them */
-.autopilot .credits { border-radius: 8px; }
-.autopilot .credits > .credits-words { font-size: 12px; }
-.autopilot .credits > .btn { align-self: flex-start; margin-top: 8px; }
 /* the composer's foot: the link and Disconnect on one row at the right; the address gives up its room first */
 .autopilot .link-row { flex-wrap: nowrap; border-top-width: 1px; border-top-color: #24262b; padding-top: 10px; margin-top: 8px; }
 .autopilot .link-row > .link { flex-shrink: 0; }
@@ -842,8 +838,6 @@
 .autopilot .account-line > .btn { margin-left: 8px; }
 .autopilot .account-line > .account-url { -unity-font-definition: url("Fonts/IBMPlexMono-Regular.ttf"); font-size: 10px; color: #8b8f98; margin-left: 8px; }
 .autopilot .account-line > .account-words { font-size: 12px; color: #a4a8b0; }
-.autopilot .bill-row { flex-direction: row; flex-wrap: wrap; align-items: flex-end; }
-.autopilot .bill-row > .bill-amount { margin-left: 4px; }
 .autopilot .keys-line { -unity-font-definition: url("Fonts/IBMPlexMono-Regular.ttf"); font-size: 11px; color: #a4a8b0; }
 /* a setting's card (Share runs, Research agent, Bug detectors, Autopilot in Claude Code & Codex): its title, the line
    under it (as the sharing text), its control; the same gaps in each (AutopilotView.SettingCard) */
@@ -855,8 +849,7 @@
 .autopilot .setting-control > .next { margin-top: 6px; }
 /* under the bug detectors switch, why it can't be flipped (an agent service older than the plugin) */
 .autopilot .setting-control > .detectors-why { align-self: stretch; margin-top: 6px; white-space: normal; }
-/* the sharing, research agent and bug detectors switches: their words (Data sharing on/off, Research agent on/off,
-   Bug detectors on/off) 8 px from the pill, checked or not */
+/* the Research agent and Bug detectors switches, 8 px from the pill */
 .autopilot .switch.share-toggle .unity-toggle__checkmark,
 .autopilot .switch.share-toggle .unity-toggle__input:checked > .unity-toggle__checkmark,
 .autopilot .switch.share-toggle:checked .unity-toggle__checkmark,
@@ -869,13 +862,10 @@
 /* the first-run setup's Minutes */
 .autopilot .time-limit-field { width: 56px; }
 
-/* -- usage: This project's runs (Time, Prompt, Billed) -------------------------------------------------------- */
+/* -- usage: This project's runs ------------------------------------------------------------------------------ */
 
 .autopilot .usage-head { flex-direction: row; align-items: flex-end; flex-wrap: wrap; padding: 9px 14px; }
 .autopilot .usage-head > .lbl { flex-grow: 1; flex-shrink: 1; margin-right: 10px; }
-.autopilot .usage-total { flex-direction: row; align-items: flex-end; }
-.autopilot .usage-total > .unity-label { font-size: 12px; }
-.autopilot .usage-total > .mono { margin-left: 4px; }
 .autopilot .usage-body { border-top-width: 1px; border-top-color: #24262b; padding: 4px 8px 8px 8px; }
 .autopilot .urow {
     flex-direction: row;
@@ -891,9 +881,7 @@
 .autopilot .ucell-when { width: 96px; flex-shrink: 1; min-width: 0; margin-right: 8px; }
 .autopilot .ucell-name { flex-grow: 1; flex-shrink: 1; min-width: 30px; margin-right: 8px; font-size: 12.5px; }
 .autopilot .urow.head > .ucell-name { font-size: 10px; }
-.autopilot .ucell-bill { width: 90px; flex-shrink: 1; min-width: 0; -unity-text-align: middle-right; }
 .autopilot.narrow .ucell-when { width: 78px; }
-.autopilot.narrow .ucell-bill { width: 64px; }
 .autopilot.narrow .usage-head { padding: 9px 10px; }
 .autopilot.narrow .usage-body { padding: 4px 4px 8px 4px; }
 .autopilot.narrow .urow .lbl { letter-spacing: 0.3px; }

@@ -204,14 +204,13 @@ namespace Autopilot.Playtest.Editor
 
         void Tick()
         {
-            DriveSignIn();
             // (removed from this computer: how it went, built again when it changes)
             if (Uninstall.Holds || removedShown) dirty |= Uninstall.Holds != removedShown || RemovedKey() != builtKey;
             else if (ShowsSetup != setupShown) dirty = true;
             else if (setupShown && EditorApplication.timeSinceStartup >= nextSetupCheck)
             {
                 nextSetupCheck = EditorApplication.timeSinceStartup + 0.5;
-                dirty = true;  // (the sign-in, the agent service, Aura installed meanwhile: built again when they changed)
+                dirty = true;
             }
             else if (!setupShown && Page == "settings" && SettingsKey() != builtKey) dirty = true;
             else if (!setupShown && connectShown && ConnectServiceKey() != connectServiceKey) dirty = true;
@@ -553,7 +552,7 @@ namespace Autopilot.Playtest.Editor
 
         public const string AccountBusyTip = "Finish or stop the run first";
         public const string RerunSetupLabel = "Rerun setup";
-        public const string RerunSetupTip = "The first-run setup again: your account (Aura or BYOK), the agent service, your privacy settings";
+        public const string RerunSetupTip = "Open the local configuration setup again.";
 
         /// <summary>Rerun setup (the Settings page's Account card): the first-run setup from
         /// its first step. While a run goes it is greyed and opens nothing, its tooltip saying why (greyed by a class
@@ -848,14 +847,14 @@ namespace Autopilot.Playtest.Editor
             var card = Box("connect-body stack-10");
             plate.Add(card);
 
-            // What this is and where it runs: Autopilot's own agent service (autopilot serve), or the Aura app's
+            // What this is and where it runs: Autopilot's own agent service (autopilot serve).
             var head = Row("wrap");
             head.Add(L("Agent service", "big"));
             var tag = Tag("Not connected", "muted");
             tag.style.marginLeft = 8;
             head.Add(tag);
             card.Add(head);
-            card.Add(s.UseWithAura ? Para(AuraServiceLine, "small t-sec2 connect-where") : ServeLine());
+            card.Add(ServeLine());
 
             var batch = Application.isBatchMode || !string.IsNullOrEmpty(PlaytestClient.Arg("Playtest"));
             // (about to connect by itself: as good as trying)
@@ -915,22 +914,6 @@ namespace Autopilot.Playtest.Editor
                 // The agent service refused the connection (an error frame): its words, as it sent them
                 card.Add(Problem("red", client != null && (client.ProblemCode == 401 || client.ProblemCode == 403) ? RefusedLine : AutopilotText.Scrub(problem)));
                 buttons.Add(Btn("Try again", EditorHost.Connect, "primary btn-space"));
-            }
-            else if (want && !string.IsNullOrEmpty(problem) && client != null && client.WithAura)
-            {
-                // With Aura: it isn't running (or isn't installed) on this machine
-                var installed = Aura.IsInstalled();
-                card.Add(installed
-                    ? Problem("amber", "Aura isn’t running on this machine.", "Autopilot connects once it starts.")
-                    : Problem("amber", "Aura isn’t installed on this machine."));
-                if (installed)
-                    buttons.Add(Btn("Start Aura", () =>
-                    {
-                        if (!Aura.Launch()) AutopilotStatus.Say(AutopilotStatus.AuraDidntStart);
-                    }, "btn-space"));
-                else buttons.Add(Btn("Get Aura", () => Application.OpenURL(Aura.DownloadUrl), "btn-space"));
-                buttons.Add(Btn("Try now", EditorHost.Connect, "primary btn-space"));
-                buttons.Add(Btn("Stop", EditorHost.Disconnect, "quiet"));
             }
             else if (want && !string.IsNullOrEmpty(problem))
             {
@@ -1006,7 +989,6 @@ namespace Autopilot.Playtest.Editor
         public const string RefusedLine = "The agent service refused the connection: the access token is wrong.";
         public const string AgentUrlTip = "Empty: ws://127.0.0.1:8765/v1/bridge, the agent service on this computer. You may use your own endpoint.";
         public const string AgentCommandTip = @"The command that runs the agent service, without “serve”: e.g. C:\autopilot\.venv\Scripts\python.exe -m autopilot";
-        public const string AuraServiceLine = "Start the Aura app: it runs the agent service.";
 
         /// <summary>"Start the agent service with `autopilot serve`", the command in the code style.</summary>
         static VisualElement ServeLine()
@@ -1129,11 +1111,6 @@ namespace Autopilot.Playtest.Editor
             prompt.AddToClassList("prompt-input");
             composer.Add(prompt);
             composer.Add(runRow);
-            // Over the box: Aura's words while the team has no credits left for a run, with Add credits when Aura names
-            // where (Run stays: Aura checks again when a run starts); gone once an account frame says none
-            var credits = Box("credits-slot");
-            string creditsShown = null;
-            page.Add(credits);
             page.Add(composer);
 
             var hint = L(BusyLine, "busy-line");
@@ -1141,15 +1118,6 @@ namespace Autopilot.Playtest.Editor
             composerTick = () =>
             {
                 var c = EditorHost.Client;
-                var notice = CreditsNotice(c?.Account);
-                var said = notice == null ? "" : notice.Message + "\n" + notice.Url;
-                if (said != creditsShown)
-                {
-                    creditsShown = said;
-                    credits.Clear();
-                    if (notice != null) credits.Add(OutOfCredits(notice));
-                    credits.style.display = notice != null ? DisplayStyle.Flex : DisplayStyle.None;
-                }
                 var busy = c != null && c.RunActive;
                 // (an empty box: Run disabled; not connected or a run going: greyed but pressable, the status line saying why)
                 runButton.SetEnabled(!string.IsNullOrWhiteSpace(s.Prompt));
@@ -1174,15 +1142,6 @@ namespace Autopilot.Playtest.Editor
             foot.Add(L(AutopilotText.Short(clientUrl, 60), "mono tiny t-muted nowrap link-url"));
             foot.Add(Btn("Disconnect", EditorHost.Disconnect, "quiet small"));
             page.Add(foot);
-        }
-
-        /// <summary>The red callout over the composer: Aura's words, and Add credits under them when Aura names where.</summary>
-        static VisualElement OutOfCredits(AccountCredits credits)
-        {
-            var p = Box("problem red credits");
-            p.Add(Para(AutopilotText.Breakable(credits.Message), "credits-words"));
-            if (credits.Url.Length > 0) p.Add(AddCreditsButton(credits.Url, "small"));
-            return p;
         }
 
         /// <summary>The first run's Minutes: at most 600 minutes.</summary>
@@ -1243,24 +1202,22 @@ namespace Autopilot.Playtest.Editor
         }
 
         /// <summary>The run box's Model dropdown (the account frame's run_choices, as the Unreal, Godot and Roblox
-        /// plugins'): Autopilot's own first, then Aura's chat models when signed in, or each agent's models with your
-        /// own keys. A pick is kept for this project only (UserSettings, beside the Time limit, one for each way runs
+        /// plugins'): the agent service's available model entries. A pick is kept for this project only (UserSettings, beside the Time limit, one for each way runs
         /// go) and never sent to the agent service; a pick made here wins over serve's --model until the editor
         /// closes (kept in SessionState: every run enters Play mode, which reloads the scripts).</summary>
         public const string RunModelTip = "The model this run plays with (kept for this project)";
         internal const string PickedHereKey = "Autopilot.RunPickedHere.";
 
-        static string Way(bool aura) => aura ? AccountInfo.ModeAura : AccountInfo.ModeOwnKeys;
-        static bool PickedHere(bool aura) => SessionState.GetBool(PickedHereKey + Way(aura), false);
+        static string Way(bool local) => AccountInfo.ModeOwnKeys;
+        static bool PickedHere(bool local) => SessionState.GetBool(PickedHereKey + Way(local), false);
 
         /// <summary>Forget the picks made in this run box (tests; the editor closing does it too).</summary>
         internal static void ForgetRunPicksHere()
         {
             SessionState.EraseBool(PickedHereKey + Way(true));
-            SessionState.EraseBool(PickedHereKey + Way(false));
         }
 
-        static bool ThroughAura(AccountInfo account) => account != null && account.Mode == AccountInfo.ModeAura;
+        static bool UsesLocalConfiguration(AccountInfo account) => account == null || account.Mode == AccountInfo.ModeOwnKeys;
 
         /// <summary>The entry the box shows (null: none offered, no dropdown); <paramref name="missing"/>: this
         /// project's pick isn't offered now (Run says so).</summary>
@@ -1269,8 +1226,8 @@ namespace Autopilot.Playtest.Editor
             missing = false;
             var choices = account?.RunChoices;
             if (choices == null || !choices.Offered) return null;
-            var aura = ThroughAura(account);
-            var at = choices.Start(s.PickFor(aura), PickedHere(aura), out missing);
+            var local = UsesLocalConfiguration(account);
+            var at = choices.Start(s.PickFor(local), PickedHere(local), out missing);
             if (at < 0)
             {
                 missing = false;
@@ -1285,11 +1242,10 @@ namespace Autopilot.Playtest.Editor
         {
             if (item == null) return "";
             if (!item.Playable) return item.Label + ": " + (item.Reason.Length > 0 ? item.Reason : "can't be picked here");
-            var aura = ThroughAura(account);
-            if (aura) s.RunPickAura = RunPick.Of(item);
-            else s.RunPickOwnKeys = RunPick.Of(item);
+            var local = UsesLocalConfiguration(account);
+            s.RunPickDefault = RunPick.Of(item);
             s.Save();
-            SessionState.SetBool(PickedHereKey + Way(aura), true);
+            SessionState.SetBool(PickedHereKey + Way(local), true);
             return "";
         }
 
@@ -1309,7 +1265,7 @@ namespace Autopilot.Playtest.Editor
             var item = ShownRunModel(account, s, out var missing);
             if (item == null) return "";
             account.RunChoices.AddTo(run, item);
-            return missing ? "This project's model " + s.PickFor(ThroughAura(account)).Model + " isn't offered now: this run plays " + item.Label : "";
+            return missing ? "This project's model " + s.PickFor(UsesLocalConfiguration(account)).Model + " isn't offered now: this run plays " + item.Label : "";
         }
 
         void OpenRunModels(VisualElement anchor)
@@ -1416,7 +1372,6 @@ namespace Autopilot.Playtest.Editor
         public const string CopiedReport = "Copied the report";
         public const string Copied = "Copied";
         public const string FeedbackOffline = "Not connected: connect to send feedback";
-        public const string AuraDidntStart = "Couldn’t start Aura";
         public const string RunOffline = "Not connected: connect first";
         public const string RunBusy = "A run is going: wait for its result, or stop it";
         public const string ResetOffline = "Not connected: connect first to reset the memory";

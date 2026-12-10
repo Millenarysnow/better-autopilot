@@ -1,4 +1,4 @@
-// UI Toolkit pieces of the Autopilot window (The Flatness: Aura's flatness-dark look): the colours, the controller
+// UI Toolkit pieces of the Autopilot window (The Flatness visual style): the colours, the controller
 // icon, the buttons' glyphs, the spinner, the tick, stacked probability bars and the stage track, drawn with Painter2D;
 // and small element builders.
 
@@ -253,7 +253,7 @@ namespace Autopilot.Playtest.Editor
             return f;
         }
 
-        /// <summary>A switch (Aura's pill: off #2c2f36, on #f0873a, a white knob) with its words after it.</summary>
+        /// <summary>A switch (pill: off #2c2f36, on #f0873a, a white knob) with its words after it.</summary>
         public static Toggle Switch(string text, bool value)
         {
             var t = new Toggle { text = text, value = value };

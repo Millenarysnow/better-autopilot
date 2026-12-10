@@ -154,7 +154,7 @@ namespace Autopilot.Playtest.Editor
             // The agent service on this computer: the one running, else started now (AgentService.cs); the client
             // finds it in brain.json once it is up (ServiceReady connects again at once)
             if (AgentService.StartsWithConnect(s)) AgentService.Start();
-            Ensure().Connect(s.Url, s.Token, s.UseWithAura);
+            Ensure().Connect(s.Url, s.Token);
         }
 
         static double nextServiceCheck;
@@ -166,7 +166,7 @@ namespace Autopilot.Playtest.Editor
             if (client == null || !client.WantConnected || client.Connected || client.Linked || Uninstall.Holds) return;
             var s = PlaytestSettings.Get();
             if (!AgentService.StartsWithConnect(s)) return;
-            client.Connect(s.Url, s.Token, s.UseWithAura);
+            client.Connect(s.Url, s.Token);
         }
 
         /// <summary>A client trying to connect with no agent service running (the editor that started it closed, and
@@ -264,7 +264,7 @@ namespace Autopilot.Playtest.Editor
                     client.Resume(Json.Str(state, "url"), Json.Str(state, "token"), string.IsNullOrEmpty(session) ? null : session,
                         Json.Bool(state, "run_active", false), Json.Bool(state, "sent_run", false),
                         Json.Num(state, "connect_timeout", 0), Json.Num(state, "connect_since", 0), Json.Bool(state, "welcomed", false),
-                        Json.Bool(state, "with_aura", false), Json.Str(state, "linked_by"));
+                        Json.Str(state, "linked_by"));
                     // (a script reload while the project index was written before play mode: written again, then play)
                     foreach (var w in waits.Where(w => w.Action == "start" && w.Stage < 0).ToList())
                         EnterPlayMode(client, w);

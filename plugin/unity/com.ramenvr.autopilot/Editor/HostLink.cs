@@ -1,10 +1,10 @@
-// Autopilot driven by another editor plugin: Aura's, so that the runs Aura's chat asks for play in this editor. That
+// Autopilot driven by another editor plugin, so that runs requested by a host plugin play in this editor. That
 // plugin carries Autopilot's connection to the brain in place of the window's WebSocket, frame for frame (the frames
 // are the protocol's, docs/protocol.md), over a connection of its own; the window shows those runs as its own. While
 // it does, the editor neither connects by itself nor starts an agent service (EditorHost), and the first-run setup
 // isn't shown.
 //
-// The other plugin can't reference this package (the package may not be installed, and Aura's plugin is compiled
+// The other plugin can't reference this package (the package may not be installed, and its plugin is compiled
 // before any project has it), so it finds this class by name, Autopilot.Playtest.Editor.HostLink in the assembly
 // Autopilot.Playtest.Editor, and calls it through reflection. What it takes and returns are .NET's own types only,
 // and they stay as they are: a later version only adds (Version counts the additions).
@@ -27,7 +27,7 @@ namespace Autopilot.Playtest.Editor
         public static string PackageVersion => PlaytestClient.PluginVersion;
 
         /// <summary>
-        /// Carry Autopilot's connection. <paramref name="by"/> names the plugin ("aura"). <paramref name="send"/> gets
+        /// Carry Autopilot's connection. <paramref name="by"/> names the host plugin. <paramref name="send"/> gets
         /// every frame Autopilot sends, as JSON text, on the main thread: a hello begins a new connection to the brain,
         /// everything else goes on the one going. <paramref name="close"/> (code, reason) ends the connection to the
         /// brain: 1012 when a script reload follows (the brain keeps the session for the next hello to resume), 1000
@@ -67,11 +67,11 @@ namespace Autopilot.Playtest.Editor
         /// <summary>Whether the link is open: Autopilot has sent its hello on it, and hasn't been told it closed.</summary>
         public static bool IsConnected => EditorHost.Client is PlaytestClient c && c.Linked && c.Connected;
 
-        /// <summary>The plugin's name as the window says it ("aura": Aura).</summary>
+        /// <summary>The host plugin's name as the window says it.</summary>
         internal static string DisplayName(string by)
         {
             if (string.IsNullOrEmpty(by)) return "the plugin that links Autopilot";
-            return by == "aura" ? "Aura" : by;
+            return by;
         }
     }
 }

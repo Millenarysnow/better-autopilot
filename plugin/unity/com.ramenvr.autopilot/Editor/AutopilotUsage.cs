@@ -1,8 +1,6 @@
 // The Settings page's model: the tokens each run's models used (the brain's `usage` messages, docs/protocol.md), as rows
-// per model, summed over the project's runs, and what Autopilot billed for each run through Aura (its `bill` message). A
-// run's last usage and its bill are kept with it in the run history (across script reloads) and in the project's usage
-// ledger, UserSettings/AutopilotUsage.json (per user, kept across editor restarts), which the page's "This project"
-// and run list read.
+// per model, summed over the project's runs. Usage is retained with run history and in the project's ledger at
+// UserSettings/AutopilotUsage.json, which the Settings page reads.
 
 using System;
 using System.Collections.Generic;
@@ -51,14 +49,7 @@ namespace Autopilot.Playtest.Editor
         public string Prompt = "";
         /// <summary>{"final": bool, "models": [...]} as the last `usage` message said.</summary>
         public Dictionary<string, object> Usage;
-        /// <summary>{"usd", "billed", "reason"?} as the `bill` message said (runs through Aura; null otherwise, and in
-        /// entries kept before bills).</summary>
-        public Dictionary<string, object> Bill;
-
         public List<UsageRow> Rows => AutopilotUsage.Rows(Usage);
-
-        /// <summary>What Autopilot billed for the run, in dollars (null: not billed, or not through Aura).</summary>
-        public double? Billed => Billing.RunUsd(Bill);
     }
 
     public static class AutopilotUsage
@@ -146,18 +137,6 @@ namespace Autopilot.Playtest.Editor
             return (i, o);
         }
 
-        /// <summary>The sum of the runs' bills (null when none of them was billed).</summary>
-        public static double? TotalBilled(IEnumerable<UsageEntry> runs)
-        {
-            double? total = null;
-            foreach (var e in runs ?? Enumerable.Empty<UsageEntry>())
-            {
-                var usd = e?.Billed;
-                if (usd != null) total = (total ?? 0) + usd.Value;
-            }
-            return total;
-        }
-
         /// <summary>12,345,678.</summary>
         public static string Thousands(long v)
         {
@@ -224,7 +203,6 @@ namespace Autopilot.Playtest.Editor
                     {
                         Id = id, Started = Json.Num(e, "started", 0), Kind = Json.Str(e, "kind", "run"), Prompt = Json.Str(e, "prompt"),
                         Usage = Json.Obj(e, "usage"),
-                        Bill = Json.Obj(e, "bill"),  // (absent in entries kept before bills)
                     });
                 }
             }
@@ -239,7 +217,7 @@ namespace Autopilot.Playtest.Editor
         {
             var runs = list.Select(e => (object)new Dictionary<string, object>
             {
-                ["id"] = e.Id, ["started"] = e.Started, ["kind"] = e.Kind, ["prompt"] = e.Prompt, ["usage"] = e.Usage, ["bill"] = e.Bill,
+                ["id"] = e.Id, ["started"] = e.Started, ["kind"] = e.Kind, ["prompt"] = e.Prompt, ["usage"] = e.Usage,
             }).ToList();
             Files.WriteAtomic(path, Json.Write(new Dictionary<string, object> { ["version"] = 1L, ["runs"] = runs }));
         }
@@ -258,22 +236,21 @@ namespace Autopilot.Playtest.Editor
             e.Kind = run.Kind;
             e.Prompt = run.Prompt ?? "";
             e.Usage = run.Usage;
-            e.Bill = run.Bill;
             // (sorted once its start is known: a new entry used to be sorted with no start yet, before the older ones)
             if (added) list.Sort((a, b) => a.Started.CompareTo(b.Started));
             while (list.Count > MaxEntries) list.RemoveAt(0);
             return e;
         }
 
-        /// <summary>A run's usage or bill came (or its result): kept in the ledger (written now when final or billed,
+        /// <summary>A run's usage came (or its result): kept in the ledger (written now when final,
         /// else within 10 s).</summary>
         public static void Record(AutopilotRun run)
         {
-            if (run == null || (run.Usage == null && run.Bill == null) || string.IsNullOrEmpty(run.Id)) return;
+            if (run == null || run.Usage == null || string.IsNullOrEmpty(run.Id)) return;
             Upsert(Entries, run);
             dirty = true;
             ++Version;
-            if (Json.Bool(run.Usage, "final", false) || run.Bill != null || !run.Active) Flush();
+            if (Json.Bool(run.Usage, "final", false) || !run.Active) Flush();
         }
 
         /// <summary>The ledger emptied and its file deleted (Autopilot removed from this computer, memories not kept).</summary>

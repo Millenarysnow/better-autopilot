@@ -1,10 +1,8 @@
 // Uninstall Autopilot from this computer (the Settings page's Uninstall): the agent service's own
 // `autopilot uninstall --yes [--keep-memory] --log <log>` (autopilot/uninstall.py) stops the agent services, sends the
-// shared runs not sent yet, signs out of Aura, and removes the settings folder and the `autopilot` command; shared run
-// data is never removed. It runs with no window from the system's temporary folder (Windows can't remove a folder that is a
+// removes the settings folder and the `autopilot` command. It runs with no window from the system's temporary folder (Windows can't remove a folder that is a
 // process's current one), its output appended to <temp>/autopilot-uninstall-<time>.log. When the command isn't on this
-// computer, the settings folder's contents are removed here instead, but the Aura app's aura-brain.json (and memory/
-// when Keep is checked).
+// computer, the settings folder's contents are removed here instead, with memory/ kept when requested.
 //
 // From Remove until Set up again (or the editor's restart) the window is in the removed state (Holds): nothing starts,
 // installs or connects to the agent service, the first-run setup isn't shown, and the window shows how the removal went.
@@ -41,7 +39,7 @@ namespace Autopilot.Playtest.Editor
         }
 
         public const int KeptCode = 3;
-        public const double Timeout = 600.0;  // (uploads of shared runs not sent yet can take a while)
+        public const double Timeout = 600.0;
         public const string LogPrefix = "autopilot-uninstall";
         public const string MemoryFolder = "memory";
 
@@ -98,7 +96,7 @@ namespace Autopilot.Playtest.Editor
 
         /// <summary>
         /// The removal without the agent service (its command isn't on this computer): what is in <paramref name="folder"/>
-        /// removed but aura-brain.json (the Aura app's) and, when <paramref name="keepMemory"/>, memory/, then the folder
+        /// removed, keeping memory/ when <paramref name="keepMemory"/>, then the folder
         /// itself when nothing is left. Each line of what was done goes to <paramref name="say"/>. Returns whether
         /// something was kept that the user didn't ask to keep (a file in use).
         /// </summary>
@@ -109,7 +107,6 @@ namespace Autopilot.Playtest.Editor
             foreach (var path in Directory.GetFileSystemEntries(folder).OrderBy(p => p, StringComparer.Ordinal))
             {
                 var name = Path.GetFileName(path);
-                if (name == Aura.AuraBrainFile) continue;
                 if (name == MemoryFolder && keepMemory)
                 {
                     say($"Kept what Autopilot learned about your games in {path}");
@@ -177,7 +174,7 @@ namespace Autopilot.Playtest.Editor
         /// <summary>Tests: while set, the uninstall never runs for real. Only a command from the Agent service command
         /// setting inside the temporary folder (a stand-in) is run; the agent service on this computer, PATH's or the
         /// installed one, never is, nor is the settings folder emptied unless it is a temporary one
-        /// (Aura.FolderOverride).</summary>
+        /// (LocalPaths.FolderOverride).</summary>
         internal static bool RealRunsBlocked;
 
         /// <summary>Whether a run with <paramref name="command"/> (null: emptying the settings folder here) is only a
@@ -186,7 +183,7 @@ namespace Autopilot.Playtest.Editor
         {
             if (!RealRunsBlocked) return true;
             var temp = Path.GetFullPath(Path.GetTempPath());
-            if (command == null) return Path.GetFullPath(Aura.Folder()).StartsWith(temp, StringComparison.OrdinalIgnoreCase);
+            if (command == null) return Path.GetFullPath(LocalPaths.Folder()).StartsWith(temp, StringComparison.OrdinalIgnoreCase);
             return command.Source == "setting" && command.Text.Trim().Trim('"').StartsWith(temp, StringComparison.OrdinalIgnoreCase);
         }
 
@@ -249,7 +246,7 @@ namespace Autopilot.Playtest.Editor
             var kept = false;
             void Say(string text) => Write(log, text);
             Say("The autopilot command isn't on this computer: removing Autopilot's settings folder here");
-            kept |= RemoveFolder(Aura.Folder(), keepMemory, Say);
+            kept |= RemoveFolder(LocalPaths.Folder(), keepMemory, Say);
             Say("Shared run data already sent stays where it is.");
             Set(kept ? Phase.RemovedButSome : Phase.Removed);
         }
@@ -347,7 +344,7 @@ namespace Autopilot.Playtest.Editor
             {
                 // (no longer ours to ask)
             }
-            return Aura.Running(pid);
+            return LocalPaths.Running(pid);
         }
 
         static void Forget()

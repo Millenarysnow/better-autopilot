@@ -2,7 +2,7 @@
 // window, its output appended to a log, its brain.json announcement (written by a descendant: Windows' venv python.exe
 // starts the real python) found and taken; a second Start uses it instead of starting another; it ending is noticed. And
 // the replace path's stop: only the process that wrote brain.json (it started before brain.json's "started").
-// Everything happens in a temporary folder (Aura.FolderOverride), never the user's Autopilot folder. Ignored unless
+// Everything happens in a temporary folder (LocalPaths.FolderOverride), never the user's Autopilot folder. Ignored unless
 // RG_PYTHON names a Python to run the fake with.
 
 using System;
@@ -38,7 +38,7 @@ namespace Autopilot.Playtest.Tests
             var settings = PlaytestSettings.Get();
             var saved = settings.ServiceCommand;
             var announced = 0;
-            Aura.FolderOverride = dir;
+            LocalPaths.FolderOverride = dir;
             Environment.SetEnvironmentVariable("AUTOPILOT_TEST_FOLDER", dir);
             settings.ServiceCommand = $"\"{python}\" \"{fake}\"";  // (not saved)
             try
@@ -49,7 +49,7 @@ namespace Autopilot.Playtest.Tests
                 yield return Until(() => AgentService.Current != AgentService.Phase.Starting, "the announcement", 35);
                 Assert.AreEqual(AgentService.Phase.Running, AgentService.Current, AgentService.Problem);
                 StringAssert.StartsWith("ws://127.0.0.1:", AgentService.Url);
-                Assert.IsNotNull(Aura.Announced(Aura.OwnBrainFile, out announced));
+                Assert.IsNotNull(LocalPaths.Announced(LocalPaths.OwnBrainFile, out announced));
 
                 // the log: in the temporary folder, the command line first, then what the process wrote (UTF-8)
                 StringAssert.StartsWith(Path.Combine(dir, "logs", "agent-service-"), AgentService.LogPath);
@@ -95,7 +95,7 @@ namespace Autopilot.Playtest.Tests
                     }
                 }
                 settings.ServiceCommand = saved;
-                Aura.FolderOverride = null;
+                LocalPaths.FolderOverride = null;
                 Environment.SetEnvironmentVariable("AUTOPILOT_TEST_FOLDER", null);
                 try
                 {
@@ -122,7 +122,7 @@ namespace Autopilot.Playtest.Tests
             var stop = typeof(AgentService).GetMethod("StopOlder", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
             Assert.IsNotNull(stop);
             Directory.CreateDirectory(dir);
-            Aura.FolderOverride = dir;
+            LocalPaths.FolderOverride = dir;
             Process launched = null, standIn = null;
             var announced = 0;
             try
@@ -137,18 +137,18 @@ namespace Autopilot.Playtest.Tests
                 info.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
                 launched = Process.Start(info);
                 var end = DateTime.UtcNow.AddSeconds(20);
-                while (Aura.Announced(Aura.OwnBrainFile, out announced) == null)
+                while (LocalPaths.Announced(LocalPaths.OwnBrainFile, out announced) == null)
                 {
                     if (DateTime.UtcNow > end) Assert.Fail("the stand-in didn't announce itself");
                     System.Threading.Thread.Sleep(100);
                 }
-                var path = Path.Combine(dir, Aura.OwnBrainFile);
+                var path = Path.Combine(dir, LocalPaths.OwnBrainFile);
                 var own = File.ReadAllText(path);
                 var o = Json.ParseObject(own);
                 var started = Json.Num(o, "started", 0);
                 Assert.Greater(started, 0, "the stand-in says when it started");
                 System.Threading.Thread.Sleep(500);
-                Assert.IsTrue(Aura.Running(announced), "the stand-in keeps running");
+                Assert.IsTrue(LocalPaths.Running(announced), "the stand-in keeps running");
                 using (var p = Process.GetProcessById(announced))
                 {
                     Assert.IsTrue(AgentService.IsAgentServiceExe(p.ProcessName), $"pid {announced} is the stand-in's python, not {p.ProcessName}");
@@ -198,7 +198,7 @@ namespace Autopilot.Playtest.Tests
                     }
                     p.Dispose();
                 }
-                Aura.FolderOverride = null;
+                LocalPaths.FolderOverride = null;
                 try
                 {
                     Directory.Delete(dir, true);
