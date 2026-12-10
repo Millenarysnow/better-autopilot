@@ -27,21 +27,17 @@ local function has(list: { string }, x: string): boolean
 	return table.find(list, x) ~= nil
 end
 
--- The account frame's run_choices as the dropdown uses them: { offered, auraList, commandLine, items = {{ agent, agents,
--- model, label, own, playable, reason }}, chosen = { agent, model, own } or nil }. Not offered (no dropdown) without
--- run_choices: an older agent service, or Aura's own plugin's connection. With Aura's list: its entries in its order
--- (Autopilot's own first); else each agent's models ("<model> · <agent>" when more than one agent is offered). Through
--- Aura with no list, the one item is Autopilot's own (its pair asks Aura for no model).
+-- The account frame's run_choices: the locally available agents and models, plus the selected pair.
 function M.of(account: any): any
-	local out: any = { offered = false, auraList = false, commandLine = false, items = {}, chosen = nil }
+	local out: any = { offered = false, modelList = false, commandLine = false, items = {}, chosen = nil }
 	local rc = if type(account) == "table" then account.run_choices else nil
 	if type(rc) ~= "table" then
 		return out
 	end
 	out.offered = true
 	out.commandLine = rc.command_line == true
-	out.auraList = type(rc.models) == "table"
-	if out.auraList then
+	out.modelList = type(rc.models) == "table"
+	if out.modelList then
 		for _, e in ipairs(rc.models) do
 			if type(e) == "table" and text(e.id) ~= "" and #out.items < M.MAX then
 				local agents = texts(e.agents)
@@ -79,14 +75,6 @@ function M.of(account: any): any
 	if type(rc.chosen) == "table" then
 		out.chosen = { agent = text(rc.chosen.agent), model = text(rc.chosen.model), own = rc.chosen.own == true }
 	end
-	if account.mode == "aura" and not out.auraList then
-		for _, item in ipairs(out.items) do
-			item.own = true
-		end
-		if out.chosen then
-			out.chosen.own = true
-		end
-	end
 	return out
 end
 
@@ -103,8 +91,7 @@ function M.kept(value: any): any
 	return { agent = value.agent, model = value.model, own = value.own == true }
 end
 
--- The entry a pick is (nil: none). Autopilot's own kept is the own entry whatever its id now (as the agent service reads
--- it); the own entry and one of Aura's may share an id: the own flag tells them apart.
+-- The entry a pick identifies (nil: none).
 function M.find(choices: any, pick: any): number?
 	if pick == nil then
 		return nil
@@ -142,12 +129,11 @@ function M.start(choices: any, project: any, pickedHere: boolean): (number?, boo
 	return at, missing
 end
 
--- The start frame's run with the entry shown: its agent and model (Aura's key), and own with Aura's list or for the own
--- entry (the agent service then asks Aura for no model).
+-- The start frame's run with the locally selected agent and model.
 function M.addTo(run: any, choices: any, item: any)
 	run.agent = item.agent
 	run.model = item.model
-	if choices.auraList or item.own then
+	if choices.modelList or item.own then
 		run.own = item.own
 	end
 end

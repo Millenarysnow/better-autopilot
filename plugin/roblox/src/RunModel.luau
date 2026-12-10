@@ -212,7 +212,6 @@ function M.newRun(kind: string, prompt: string): any
 	r.stopAsked = false
 	r.lostConnection = false
 	r.usage = nil
-	r.bill = nil
 	r.origin = ""
 	r.lastActivityId = 0
 	r.colors = {}
@@ -769,7 +768,7 @@ function Run:saved(): any
 	return { id = self.id, kind = self.kind, prompt = self.prompt, request = self.request, started = self.started,
 		seconds = math.floor(self:elapsed() * 10) / 10, result = self.result, findings = self.findings,
 		notABug = self.notABug, feed = feed, attempts = self.attempts, stage = self.stage, stageSecs = stageSecs,
-		stepCount = self.stepCount, stopAsked = self.stopAsked, usage = self.usage, bill = self.bill,
+		stepCount = self.stepCount, stopAsked = self.stopAsked, usage = self.usage,
 		origin = self.origin, project = self.project, tested = self.tested, lostConnection = self.lostConnection }
 end
 
@@ -795,7 +794,6 @@ function M.fromSaved(t: any): any
 	r.stepCount = tonumber(t.stepCount) or 0
 	r.stopAsked = t.stopAsked == true
 	r.usage = t.usage
-	r.bill = t.bill
 	r.origin = if type(t.origin) == "string" then t.origin else ""
 	r.project = t.project
 	r.tested = t.tested == true
@@ -884,7 +882,7 @@ function M.reportMarkdown(r: any): string
 	return table.concat(lines, "\n") .. "\n"
 end
 
--- --- usage and bills --------------------------------------------------------------------------------------------------
+-- --- usage -----------------------------------------------------------------------------------------------------------
 
 -- A usage frame's models, whole numbers only.
 function M.usageRows(models: any): { any }
@@ -902,71 +900,6 @@ function M.usageRows(models: any): { any }
 		end
 	end
 	return rows
-end
-
--- The amount a run's bill shows (-1: none, or one Aura didn't bill).
-function M.billed(b: any): number
-	if type(b) ~= "table" or type(b.usd) ~= "number" or b.billed ~= true then
-		return -1
-	end
-	return math.max(0, b.usd)
-end
-
-function M.thousands(n: number): string
-	local s = tostring(math.floor(math.abs(n)))
-	local out = ""
-	while #s > 3 do
-		out = "," .. string.sub(s, -3) .. out
-		s = string.sub(s, 1, -4)
-	end
-	return (if n < 0 then "-" else "") .. s .. out
-end
-
-function M.money(usd: number): string
-	if usd > 0 and usd < 0.01 then
-		return "< $0.01"
-	end
-	local cents = math.floor(math.max(0, usd) * 100 + 0.5)
-	return string.format("$%s.%02d", M.thousands(cents // 100), cents % 100)
-end
-
-local function date(s: any): { number }?
-	local y, mo, d = string.match(tostring(s or ""), "^(%d%d%d%d)%-(%d%d)%-(%d%d)")
-	if not y then
-		return nil
-	end
-	local m, dd = tonumber(mo) :: number, tonumber(d) :: number
-	if m < 1 or m > 12 or dd < 1 or dd > 31 then
-		return nil
-	end
-	return { tonumber(y) :: number, m, dd }
-end
-
--- "Billing period (Oct 1 – Oct 31): $12.34 USD".
-function M.periodLine(b: any): string
-	local a, z = date(b.from), date(b.to)
-	local dates = ""
-	if a and z then
-		if a[1] ~= z[1] then
-			dates = string.format("%s %d, %d – %s %d, %d", MONTHS[a[2]], a[3], a[1], MONTHS[z[2]], z[3], z[1])
-		else
-			dates = string.format("%s %d – %s %d", MONTHS[a[2]], a[3], MONTHS[z[2]], z[3])
-		end
-	end
-	return string.format("Billing period%s: %s USD", if dates ~= "" then " (" .. dates .. ")" else "",
-		M.money(tonumber(b.usd) or 0))
-end
-
--- The account frame's out_of_credits: {message, url}; nil while the team has credits.
-function M.outOfCredits(o: any): any
-	if type(o) ~= "table" or type(o.message) ~= "string" or M.trim(o.message) == "" then
-		return nil
-	end
-	local url = if type(o.url) == "string" then M.trim(o.url) else ""
-	if not (string.sub(url, 1, 8) == "https://" or string.sub(url, 1, 7) == "http://") then
-		url = ""
-	end
-	return { message = M.trim(o.message), url = url }
 end
 
 return M

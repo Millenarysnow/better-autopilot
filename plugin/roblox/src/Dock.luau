@@ -5,7 +5,7 @@
 -- the user's Disconnect); compose a run (one prompt box: the agent service reads what kind
 -- of run the words ask for), follow it live (its stages, what the agent does now, the harness attempts, the feed, the
 -- Policy log) and read its result; the runs in a run history (a rail when the dock is wide, a dropdown when narrow;
--- kept in the plugin's settings), the gear (the Settings page: the account, the runs' bills, data sharing, the research
+-- kept in the plugin's settings), the gear (the Settings page: local keys, the research
 -- agent, the Design brief, Show Policy Log), the ⋮ menu (Connect or Disconnect, Settings, Rerun setup, Reset memory…),
 -- the Memory row (Reset memory) and, until the user went through it, the first-run setup in place of everything else.
 -- It is pure UI over the editor's link to the agent service (Editor.luau); the pages are RunPage, PolicyLog,
@@ -79,10 +79,8 @@ function Dock.new(plugin: Plugin, editor: any, options: any?)
 	self.reset = "" -- Reset memory: "" | "ask" | "working" | "done" | "failed"
 	self.resetWhy = ""
 	self.resetUntil = 0
-	self.signIn = nil -- the Aura sign-in asked for here: {state, url, email, message}
 	self.statusUntil = 0
 	self.pendingUsage = nil
-	self.pendingBill = nil
 	self:_loadHistory()
 
 	-- the widget (or the mount)
@@ -647,14 +645,6 @@ function Dock:_buildComposer()
 	cons.Parent = v
 	T.list(v, 10)
 	self.cColumn = v
-	-- out of Aura credits: Aura's words over the box (Run stays: Aura checks again as a run starts)
-	local credits = T.frame(v, "Credits", C.redFill)
-	T.stroke(credits, C.redLine)
-	T.pad(credits, 11, 9, 11, 9)
-	T.list(credits, 6)
-	self.cCreditsText = T.label(credits, "", "body", { color = C.redFg })
-	self.cCreditsUrl = T.selectable(credits, "", { height = 24, size = 11 })
-	self.cCredits = credits
 	-- the prompt box: the words, then (one row, at the right) the Model, the Time limit and Run
 	local well = T.plate(v, { bg = C.well, border = C.line, pad = { 12, 11, 12, 9 }, gap = 8, name = "Prompt" })
 	self.cPrompt = T.input(well, { multiline = true, height = 100, bare = true, placeholder = PROMPT_PLACEHOLDER,
@@ -729,17 +719,15 @@ function Dock:_onRun()
 	end
 end
 
--- The run box's Model dropdown (the account frame's run_choices, as the Unreal and Godot plugins'): Autopilot's own
--- first, then Aura's chat models when signed in, or each agent's models with your own keys. A pick is kept for this
+-- The run box's Model dropdown (the account frame's run_choices): each agent's locally available models. A pick is kept for this
 -- place only (the plugin's settings, under the place's id, one for each way runs go) and never sent to the agent
 -- service; a pick made here wins over serve's --model until the dock closes. None offered: no dropdown.
 local function placeKey(): string
 	return if game.PlaceId ~= 0 then tostring(game.PlaceId) else "file:" .. game.Name
 end
 
--- "aura" or "own_keys": the way runs go now.
 function Dock:runWay(): string
-	return if (self.editor.account or {}).mode == "aura" then "aura" else "own_keys"
+	return "own_keys"
 end
 
 -- This place's pick for the way runs go now (nil for none).
@@ -882,13 +870,6 @@ function Dock:_renderComposer()
 	self:_renderRunModel()
 	self.cNote.Text = if self.active ~= nil then RUN_NOTE else ""
 	self.cNote.Visible = self.cNote.Text ~= ""
-	local credits = self:outOfCredits()
-	self.cCredits.Visible = credits ~= nil
-	if credits then
-		self.cCreditsText.Text = credits.message
-		self.cCreditsUrl.Text = credits.url
-		self.cCreditsUrl.Visible = credits.url ~= "" and not string.find(credits.message, credits.url, 1, true)
-	end
 	self.cLinkUrl.Text = if self.conn == "connected" then tostring(ed.link.url) else ""
 	-- (28 × 20 around the column; 16 × 12 in a narrow dock)
 	local p = if self.wide then { 20, 28, 20, 20 } else { 12, 16, 12, 12 }
@@ -897,15 +878,6 @@ function Dock:_renderComposer()
 	T.pad(self.cHead:FindFirstChild("Inner") :: Instance, hp[1], hp[2], hp[1], hp[2])
 	local l = self.cLinkRow:FindFirstChildOfClass("UIListLayout") :: UIListLayout
 	l.HorizontalAlignment = if self.wide then Enum.HorizontalAlignment.Right else Enum.HorizontalAlignment.Left
-end
-
--- Aura's out-of-credits notice from the agent service's last account frame (nil while the team has credits).
-function Dock:outOfCredits(): any
-	local acc = self.editor.account or {}
-	if acc.mode ~= "aura" then
-		return nil
-	end
-	return M.outOfCredits(acc.out_of_credits)
 end
 
 -- The composer shown with these words in its box ("": what was typed there stays).
@@ -1195,32 +1167,11 @@ function Dock:_listen()
 		self.setupChecked = true
 		self:render()
 	end)
-	on("sign_in", function(f)
-		self:_onSignIn(f)
-	end)
 	on("setup_saved", function(f)
 		if not f.ok then
 			self:status("Not saved: " .. M.scrub(tostring(f.message or "")))
 		end
 		ed:askAccount()
-	end)
-	on("bill", function(f)
-		if type(f.usd) ~= "number" then
-			return
-		end
-		local b = { usd = math.max(0, f.usd), billed = f.billed == true }
-		local r = self.active
-		if r == nil then
-			local last = self.runs[1]
-			if last and not last:live() and last.result and last.bill == nil then
-				last.bill = b
-				self:save()
-			else
-				self.pendingBill = b
-			end
-			return
-		end
-		r.bill = b
 	end)
 	on("playing", function()
 		self:liveChanged()
@@ -1287,10 +1238,7 @@ function Dock:_onResult(result: any)
 			r.usage = M.usageRows(self.pendingUsage)
 		end
 	end
-	if self.pendingBill and r.bill == nil then
-		r.bill = self.pendingBill
-	end
-	self.pendingUsage, self.pendingBill = nil, nil
+	self.pendingUsage = nil
 	r.result = result
 	if r.prompt == "" then
 		r.prompt = tostring(result.claim or result.goal or "")
@@ -1360,73 +1308,6 @@ function Dock:_setRunsAside()
 	self:render()
 end
 
--- --- the Aura sign-in (asked of the agent service) ------------------------------------------------------------------
-
-function Dock:beginSignIn()
-	local ed = self.editor
-	if not ed:connected() then
-		self.signIn = { state = "no_service" }
-	elseif not ed.brainAccount then
-		self.signIn = { state = "error", message = "This agent service can’t sign in to Aura: update it, then try again." }
-	elseif ed:signIn() then
-		self.signIn = { state = "preparing" }
-	else
-		self.signIn = { state = "error", message = "The sign-in didn’t start. Try again." }
-	end
-	self:renderPages()
-end
-
-function Dock:cancelSignIn()
-	local s = self.signIn
-	if s and (s.state == "waiting" or s.state == "preparing") then
-		self.editor:signInCancel()
-	end
-	self.signIn = nil
-	self:renderPages()
-end
-
--- Use another account: sign out, then sign in again with Aura's page asked to let the user pick the account (an older
--- agent service ignores that and signs in as before). "another" stays with the sign-in while it waits: the setup says
--- what to do if the page shows the wrong account.
-function Dock:anotherAccount()
-	self.editor:signOut()
-	self.signIn = { state = "preparing", another = true }
-	task.delay(0.5, function()
-		if self.signIn and self.signIn.state == "preparing" then
-			self.editor:signIn(true)
-		end
-	end)
-	self:renderPages()
-end
-
-local SIGN_IN_WORDS = { denied = "Sign-in was cancelled in the browser.",
-	timeout = "Nothing came back from the browser in 5 minutes.",
-	unreachable = "Couldn’t reach Aura. Check your connection and try again." }
-
-function Dock:_onSignIn(f: any)
-	if self.signIn == nil then
-		return -- (not asked here, or cancelled)
-	end
-	local state = tostring(f.state or "")
-	if state == "waiting" then
-		self.signIn = { state = "waiting", url = tostring(f.url or ""), another = self.signIn.another }
-	elseif state == "signed_in" then
-		-- (in the setup: Continue; on the Settings page the account frame that follows shows it)
-		self.signIn = if self.setupOpen then { state = "signed_in", email = tostring(f.email or "") } else nil
-		self.editor:askAccount()
-	elseif state == "error" then
-		local reason = tostring(f.reason or "")
-		if reason == "cancelled" then
-			self.signIn = nil
-		else
-			local message = SIGN_IN_WORDS[reason] or M.scrub(tostring(f.message or ""))
-			self.signIn = { state = "error", message = if message ~= "" then message
-				else "The sign-in didn’t finish. Try again." }
-		end
-	end
-	self:renderPages()
-end
-
 -- --- the first-run setup --------------------------------------------------------------------------------------------
 
 function Dock:openSetup()
@@ -1440,7 +1321,6 @@ function Dock:openSetup()
 	end
 	self.setupOpen = true
 	self.settingsOpen = false
-	self.signIn = nil
 	self:closePopup()
 	SetupPage.open(self)
 	self.editor:askAccount()
