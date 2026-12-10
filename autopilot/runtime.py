@@ -17,6 +17,7 @@ from collections import Counter, defaultdict, deque
 
 from typesafe_sdk import Choice, RetryPolicy
 
+from . import account
 from .kit.geom import Vec, wrap
 from .kit.harness import Harness, Option, Status, Step
 
@@ -29,10 +30,6 @@ DEFAULT_INSTRUCTIONS = (
 )
 MAX_IN_FLIGHT = 2
 MIN_ASK_GAP = 0.08  # seconds between two questions
-# Jev's version, by its exact id rather than an alias (jev-latest moves when TypeSafe ships one): play only changes
-# when this does, and Aura prices each id (an id it has no price for has its runs' bills refused). AUTOPILOT_JEV_MODEL
-# overrides it, e.g. to evaluate a newer version
-JEV_MODEL = "jev-1.13.0"
 JEV_TIMEOUT = 1.5
 KEEPALIVE = 120.0  # seconds an idle connection to Jev is kept
 WARM_EVERY = 15.0  # seconds Jev may be idle before a keep-warm call
@@ -69,26 +66,28 @@ def jev_client(warm=True):
     """Jev's client. Its connection is kept open across idle stretches (the agent thinking between episodes, a long
     option), and while warm, a light call (the model list) is made at once and whenever Jev has been idle for
     WARM_EVERY: a decision made after an idle stretch, a dodge, never waits on a new connection or a server waking.
-    Bodies go uncompressed: the SDK zstd-compresses them wherever zstd is importable (Python 3.14+), and Aura's relay
-    doesn't pass Content-Encoding on to TypeSafe."""
+    Bodies are uncompressed so custom endpoints can read them without zstd support."""
     import httpx2
-    from dotenv import load_dotenv
     from typesafe_sdk import TypeSafeClient
 
-    load_dotenv()
+    config = account.jev_settings()
+    timeout = config["timeout"]
     used = [time.monotonic()]
-    http = httpx2.Client(timeout=1.0, limits=httpx2.Limits(keepalive_expiry=KEEPALIVE),
+    http = httpx2.Client(timeout=timeout, limits=httpx2.Limits(keepalive_expiry=KEEPALIVE),
                          event_hooks={"request": [lambda request: used.__setitem__(0, time.monotonic())]})
-    client = TypeSafeClient(timeout=1.0, retry=RetryPolicy(max_retries=1, backoff_initial=0.05, timeout=JEV_TIMEOUT),
-                            http_client=http, compression=False, model=jev_model())
+    try:
+        client = TypeSafeClient(api_key=config["api_key"], base_url=config["base_url"], model=config["model"],
+                                timeout=timeout, headers=config["headers"],
+                                retry=RetryPolicy(max_retries=1, backoff_initial=0.05, timeout=timeout),
+                                http_client=http, compression=False)
+    except Exception:
+        http.close()
+        raise
+    client.autopilot_timeout = timeout
     if warm:
         threading.Thread(target=_keep_warm, args=(weakref.ref(client), http, used), name="jev-warm",
                          daemon=True).start()
     return client
-
-
-def jev_model():
-    return (os.environ.get("AUTOPILOT_JEV_MODEL") or "").strip() or JEV_MODEL
 
 
 def _keep_warm(ref, http, used):
@@ -208,7 +207,7 @@ class Runtime:
         self.watcher = None
         self.deaths = 0
         self.last_obs = None
-        # The run's telemetry folder when its data is shared (autopilot/telemetry.py): each decision is kept whole
+        # The run's local telemetry folder (autopilot/telemetry.py): each decision is kept whole
         # there, decisions<n>.jsonl beside trace<n>.jsonl, and stills of the game are taken (autopilot/media.py)
         self.telemetry = telemetry
         self.episode = os.path.splitext(os.path.basename(trace_path))[0]
@@ -223,6 +222,7 @@ class Runtime:
         self.log_before = game.log  # given back when the episode ends (probes after it log there)
         self.game.log = self.log
         self.client = client
+        self.jev_timeout = getattr(client, "autopilot_timeout", JEV_TIMEOUT)
         self.max_seconds = max_seconds
         self.say = say or (lambda text: None)  # progress in words (the Autopilot tab's status line)
         self.stop = stop or (lambda: False)  # an outside request to stop
@@ -307,7 +307,7 @@ class Runtime:
         for item in self.pending:
             fut = item[0]
             if not fut.done():
-                if time.monotonic() - item[1] > JEV_TIMEOUT * 2.5:
+                if time.monotonic() - item[1] > self.jev_timeout * 2.5:
                     self.trace("jev_error", error="no answer in time", t=self.game.t, call=item[5]["call"])
                     self.keep_call(item, error="no answer in time")
                     continue  # forget it

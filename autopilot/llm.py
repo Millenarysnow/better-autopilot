@@ -2,15 +2,14 @@
 questions over files it doesn't want in its own context) and the background researcher (agents/researcher.py), which
 reads what the export brings and what each episode raises while the agent plays.
 
-    Model       one route to a text model: the agent's provider's (Aura's relay in a run through Aura), as
+    Model       one route to a text model: the agent's provider's, as
                 describe_frames has (vision.route), with the run's usage counted. ask() a question; turn() one step
                 of a conversation with tools (the researcher's).
     Jobs        llm_map's background work: one question over many files, each file's answer kept whole in a results
                 file of the run, the agent collecting them when it likes (Job.result()).
 
-The model is the agent's own in a run through Aura (Aura's relay serves the run's model, whatever
-AUTOPILOT_HELPER_MODEL says); otherwise the provider's cheaper one (HELPER) unless AUTOPILOT_HELPER_MODEL names
-another. One the provider (or Aura's relay) refuses gives way to the agent's own for the rest of the run.
+The model comes from AUTOPILOT_HELPER_MODEL, the provider's default helper (HELPER), or the agent's own model.
+If the provider refuses the helper model, the agent's own model is used for the rest of the run.
 """
 
 import concurrent.futures as futures
@@ -21,7 +20,7 @@ import time
 
 import requests
 
-from . import aura, vision
+from . import vision
 
 # The cheaper model of each provider's family that reads code well enough to answer about it (None: the agent's own)
 HELPER = {"anthropic": "claude-sonnet-5-5", "opencode": "claude-sonnet-5-5",
@@ -46,9 +45,8 @@ class Model:
             self.route, self.unavailable = None, f"reading doesn't speak {provider}'s API ({self.route[0]})"
         if self.route is not None:
             wire, root, key, _, path = self.route
-            chosen = agent_model if aura.enabled() and agent_model else \
-                (os.environ.get("AUTOPILOT_HELPER_MODEL") or "").strip() or HELPER.get(provider) or agent_model
-            self.route = (wire, root, key, chosen or agent_model, path)
+            chosen = (os.environ.get("AUTOPILOT_HELPER_MODEL") or "").strip() or HELPER.get(provider) or agent_model
+            self.route = (wire, root, key, chosen, path)
         self.usage = usage
         self.proxied = proxied
         self.lock = threading.Lock()

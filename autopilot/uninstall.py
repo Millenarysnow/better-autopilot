@@ -1,44 +1,12 @@
-"""Remove Autopilot from this computer: `autopilot uninstall` (each plugin's Remove Autopilot from this computer, on its
-Settings page, runs it).
+"""Remove Autopilot from this computer.
 
     autopilot uninstall [--keep-memory] [--yes]
 
-What it removes, in this order:
-1. the agent services running: the one brain.json names and any other started from the installed `autopilot` command
-   (never the Aura app's, which says where it is in aura-brain.json, nor this process or what started it);
-2. the Aura sign-in Autopilot kept (aura-session.json), ended on Aura's side too;
-3. the settings folder (Autopilot/ in the user settings folder: autopilot/bridge.py brain_file): the first-run setup's
-   choices, the keys, the logs, this machine's upload id, and what Autopilot learned about each game (memory/, unless
-   --keep-memory). memory/ is this computer's one memory: the Aura app's Autopilot uses it too, so its runs start
-   over as well, and what it has open there while it runs is left and named (in use);
-4. with the memory, what each game's plugin keeps in its project about the runs (the run history, report files,
-   recordings and the codex export: autopilot/engines, plugin_data), for every project memory/ says where it is, and
-   Claude Code's logs of those runs in its cache folder (agent_logs); and each of those games' memory kept with Aura
-   (erase_stored_memory): the team's, which goes for everyone on the team (the plugins' Delete Autopilot's memories box
-   says so), and this install's own (runs with the user's own keys), each with its reset copies;
-5. what runs that were cut short left in the temporary folder, and what `autopilot connect` set up in the user's own
-   Claude Code and Codex (their autopilot MCP server, skill and frame describer: autopilot/connect.py; files of the
-   user's own by those names stay);
-6. the `autopilot` command (`uv tool uninstall autopilot`). On Windows,
-   when this process runs from that command, after it has ended: a program's files can't be removed while it runs.
-   And the copies of it earlier updates set aside and haven't deleted yet (install.ps1, Windows: the environments in
-   autopilot-previous beside uv's tool folder, the commands autopilot.exe.<time>.old beside the command); what a
-   program still runs from (another session's `autopilot mcp`, say) is named (in use).
+Stops the installed agent services and removes local settings, logs and Autopilot's command. Unless --keep-memory
+is set, removes local project memory, plugin run artifacts, and Autopilot's Claude Code logs for those projects.
+Also removes abandoned temporary files and the integrations installed by autopilot connect.
 
-Shared run data is never removed: what was sent stays. With --keep-memory the memory kept with Aura stays too (a later
-install gets it back); without it, it is deleted with the memory, while this computer is still signed in to Aura (an
-Aura sign-in kept here, or the Aura app's): a game whose team copy can't be reached (not signed in) is named, and its
-copy stays. Shared runs not sent yet (autopilot/training.py) are sent first, while sharing is on, as the next run would
-send them. One that can't be sent now (a run through Aura is sent only with a run through Aura) is removed with the
-rest of the memory folder, and this says so.
-
-Never removed either: the Aura app's own file (aura-brain.json), a repository checkout's own files (its memory/, .env
-and .venv: delete the checkout for those, or AUTOPILOT_MEMORY's folder), and uv and Bun, which other programs may use
-(this says how to remove them). The plugins themselves and their settings in each project stay until the plugin is
-removed from it (each plugin's README says what they are).
-
-Exit codes: 0 all of it removed (or, the command, being removed once this ends), 3 removed but for what it names
-(files in use, the command), 1 nothing removed (not confirmed).
+Exit codes: 0 removed or scheduled for removal, 3 some files remain in use, 1 removal declined.
 """
 
 import json
@@ -52,35 +20,22 @@ import sys
 import tempfile
 import time
 
-import requests
-
-from . import account, aura, aura_login, aura_memory, bridge, codex, engines, processes, retry, training
+from . import bridge, codex, engines, processes
 
 KEPT = 3
 WINDOWS = sys.platform == "win32"
 TOOLS = ("autopilot",)  # (uv tools: Autopilot's)
-AURA_FILE = "aura-brain.json"  # (the Aura app's: it writes it again whenever its agent service starts)
 MEMORY = "memory"
 # What runs leave in the temporary folder, removed when they end; a run that was killed leaves them
 TEMP_PREFIXES = ("autopilot-opencode-", "autopilot-codex-", "autopilot-system-", "autopilot-selftest-",
-                 "autopilot-upload-", "autopilot_codex.lock")
+                 "autopilot_codex.lock")
 ASIDE = "autopilot-previous"  # (install.ps1: where an update moves the installed environment, beside uv's tool folder)
 ASIDE_COMMAND = re.compile(r"autopilot\.exe\.\d{8}-\d{6}\.old")  # (and the command, beside it)
 WAIT_SECONDS = 120.0  # how long the command's removal waits for the processes running it to end
-ERASE_TIMEOUT = 130  # seconds for Aura to erase a game's memory (it stops starting deletes after 90 s)
 
 
 def settings_folder():
     return os.path.dirname(bridge.brain_file())
-
-
-# -- shared run data -------------------------------------------------------------------------------------------------
-
-def sharing():
-    """Whether runs are shared now (the first-run setup's Privacy choice, and AUTOPILOT_SHARE)."""
-    if (os.environ.get("AUTOPILOT_SHARE") or "").strip() == "0":
-        return False
-    return account.preferences().get("share_data", True) is not False
 
 
 def projects(memory):
@@ -89,129 +44,6 @@ def projects(memory):
         return []
     return [os.path.join(memory, name) for name in sorted(os.listdir(memory))
             if not name.startswith(".") and os.path.isdir(os.path.join(memory, name))]
-
-
-def project_key(folder):
-    """The key a project's data is stored under with this machine's install token, as a run gives it
-    (autopilot/cli.py): its id, else its name."""
-    try:
-        with open(os.path.join(folder, "project.json"), encoding="utf-8") as f:
-            info = json.load(f)
-        if isinstance(info, dict) and info.get("project_id"):
-            return str(info["project_id"])
-    except (OSError, ValueError):
-        pass
-    return os.path.basename(folder)
-
-
-def send_unsent(memory, say=print, upload=training.upload):
-    """Send each project's shared runs not sent yet, with this machine's install token, while sharing is on (a run
-    through Aura goes only with a run through Aura). Returns {project folder: how many shared runs are still unsent}
-    for the projects that have some."""
-    left = {}
-    for folder in projects(memory):
-        unsent = training.unsent(folder)
-        if not unsent:
-            continue
-        if sharing() and any(not m.get("through_aura") for _, m in unsent):
-            say(f"Sending {os.path.basename(folder)}'s shared runs not sent yet")
-            upload(folder, project_key(folder))
-            unsent = training.unsent(folder)
-        if unsent:
-            left[folder] = len(unsent)
-    return left
-
-
-# -- the memory kept with Aura -------------------------------------------------------------------------------------
-
-class EraseError(Exception):
-    """An erase Aura refused or failed. passing: whether trying again soon may work (retry.STATUSES)."""
-
-    def __init__(self, message, passing=False):
-        super().__init__(message)
-        self.passing = passing
-
-
-def erase(url, token, project, http=requests):
-    """Aura's memory endpoint deletes a game's memory and its reset copies (op erase): whose copy, the token's (the
-    user's Aura session: their team's; an install token: the install's). Returns how many files it deleted; raises
-    EraseError."""
-    r = http.post(url, json={"op": "erase", "project": project}, headers={"Authorization": f"Bearer {token}"},
-                  timeout=ERASE_TIMEOUT)
-    if r.status_code != 200:
-        try:
-            message = (r.json() or {}).get("error") or r.text[:200]
-        except ValueError:
-            message = r.text[:200]
-        raise EraseError(f"HTTP {r.status_code}: {message}", passing=r.status_code in retry.STATUSES)
-    return int((r.json() or {}).get("deleted") or 0)
-
-
-def aura_sessions(memory, http=requests):
-    """This computer's Aura sign-ins, as [(Aura's memory endpoint, an access token)]: each kept here (aura_login), and
-    the Aura app's when it answers (for its server)."""
-    found = {}
-    for server in aura_login.servers():
-        token = aura_login.access_token(server, http)
-        if token:
-            found.setdefault(token, server)
-    places = [_project_path(folder) for folder in projects(memory)]
-    _, token = aura.client_session(next((p for p in places if p), None), http)
-    if token:
-        found.setdefault(token, aura.api_url() or aura.default_url())
-    return [(f"{server.rstrip('/')}/api/autopilot/memory", token) for token, server in found.items()]
-
-
-def install_copy(folder):
-    """This install's own memory copy (runs with the user's own keys, aura_memory.install_memory): (its memory
-    endpoint, the install token), or None when this computer never registered one."""
-    try:
-        with open(os.path.join(folder, training.INSTALL_FILE), encoding="utf-8") as f:
-            saved = json.load(f)
-    except (OSError, ValueError):
-        return None
-    token = saved.get("token") if isinstance(saved, dict) else None
-    if not token:
-        return None
-    url = (os.environ.get("AUTOPILOT_MEMORY_URL") or "").strip()
-    return url or (saved.get("url") or training.endpoint()).rsplit("/", 1)[0] + "/memory", token
-
-
-def erase_stored_memory(folder, memory, say=print, http=requests, sleep=None):
-    """Delete each game's memory this computer kept with Aura (memory/'s games, by their keys): the team's (the game
-    synced by runs through Aura: aura_memory.SYNC_FILE) with each Aura sign-in on this computer, and this install's own
-    (aura_memory.INSTALL_SYNC_FILE) with its install token, each with its reset copies; shared run data is never
-    touched. Returns what is left, for the summary: a game whose copy couldn't be deleted, or whose team copy can't be
-    reached here (nobody is signed in)."""
-    def synced(game, sync_file):
-        return os.path.exists(os.path.join(game, sync_file))
-
-    games = [g for g in projects(memory)
-             if synced(g, aura_memory.SYNC_FILE) or synced(g, aura_memory.INSTALL_SYNC_FILE)]
-    if not games:
-        return []
-    teams = aura_sessions(memory, http) if any(synced(g, aura_memory.SYNC_FILE) for g in games) else []
-    own = install_copy(folder)
-    left = []
-    for game in games:
-        name = os.path.basename(game)
-        copies = [(url, token, "your Aura team") for url, token in teams] if synced(game, aura_memory.SYNC_FILE) else []
-        if own and synced(game, aura_memory.INSTALL_SYNC_FILE):
-            copies.append((own[0], own[1], "Aura for this computer"))
-        for url, token, whose in copies:
-            try:
-                deleted = retry.call(lambda url=url, token=token, key=project_key(game): erase(url, token, key, http),
-                                     f"deleting {name}'s memory kept with {whose}", 2, sleep=sleep, say=say)
-            except Exception as e:  # noqa: BLE001 - said, and named in the summary
-                say(f"Couldn't delete {name}'s memory kept with {whose}: {e}")
-                left.append(f"{name}'s memory kept with {whose}")
-                continue
-            if deleted:
-                say(f"Deleted {name}'s memory kept with {whose} ({deleted} file{'s' if deleted != 1 else ''})")
-        if not teams and synced(game, aura_memory.SYNC_FILE):
-            say(f"{name}'s memory kept with your Aura team stays: this computer isn't signed in to Aura")
-            left.append(f"{name}'s memory kept with your Aura team (not signed in)")
-    return left
 
 
 def _project_path(folder):
@@ -530,7 +362,7 @@ def plan(folder, exe):
     tools = installed(exe) if exe else {}
     lines = []
     if os.path.isdir(folder):
-        lines.append(f"{folder}: your keys, Aura sign-in, first-run setup choices and logs, and what Autopilot learned "
+        lines.append(f"{folder}: your keys, setup choices and logs, and what Autopilot learned "
                      "about each game")
     if tools:
         lines.append("The autopilot command (" + ", ".join(env for env, _ in tools.values() if env) + ")")
@@ -540,7 +372,7 @@ def plan(folder, exe):
     return lines, tools
 
 
-def uninstall(folder=None, keep_memory=False, say=print, exe=None, log=None, upload=training.upload, http=requests):
+def uninstall(folder=None, keep_memory=False, say=print, exe=None, log=None):
     """Remove Autopilot from this computer (the module's docstring says what goes and what stays). Returns the exit
     code."""
     folder = folder or settings_folder()
@@ -554,25 +386,15 @@ def uninstall(folder=None, keep_memory=False, say=print, exe=None, log=None, upl
         say(f"Stopping the agent service (pid {pid})")
         end(pid)
 
-    keep = {AURA_FILE}
+    keep = set()
     memory = os.path.join(folder, MEMORY)
     in_projects = []
     if keep_memory:
         keep.add(MEMORY)
         say(f"Kept what Autopilot learned about your games in {memory}")
     else:
-        why = "they can't be sent now" if sharing() else "sharing is off"
-        for project, count in send_unsent(memory, say=say, upload=upload).items():
-            say(f"Removing {count} shared run{'s' if count != 1 else ''} of {os.path.basename(project)} not sent yet"
-                f" ({why})")
         in_projects = project_data(memory)  # (read before memory/ goes: its project.json files say where they are)
         in_projects += agent_logs(memory)
-        # (before the sign-out and the settings folder go: the sign-ins and the install token are what reach it)
-        kept += erase_stored_memory(folder, memory, say=say, http=http)
-
-    for server in aura_login.servers():
-        if aura_login.sign_out(server):
-            say(f"Signed out of Aura ({server})")
 
     if os.path.isdir(folder):
         failed = remove_folder(folder, keep)
@@ -613,8 +435,6 @@ def uninstall(folder=None, keep_memory=False, say=print, exe=None, log=None, upl
         say(f"Not removed: this repository checkout ({here}); delete it to remove it, its memory/ and .env with it")
     elif os.environ.get("AUTOPILOT_MEMORY") and os.path.isdir(os.environ["AUTOPILOT_MEMORY"]):
         say(f"Not removed: AUTOPILOT_MEMORY's folder ({os.environ['AUTOPILOT_MEMORY']})")
-    say("Shared run data already sent and the memory kept with Aura stay where they are." if keep_memory else
-        "Shared run data already sent stays where it is.")
     if kept:
         say("Autopilot is removed from this computer, but for: " + "; ".join(kept))
         return KEPT
@@ -624,7 +444,6 @@ def uninstall(folder=None, keep_memory=False, say=print, exe=None, log=None, upl
 
 def main(args):
     os.chdir(tempfile.gettempdir())  # (a folder that is the current one can't be removed on Windows)
-    account.load_user_settings()  # (the Aura server autopilot.env names: where its sign-in and shared run data go)
     folder = settings_folder()
     exe = uv()
     lines, _ = plan(folder, exe)
@@ -638,11 +457,7 @@ def main(args):
         if args.keep_memory:
             print("  What Autopilot learned about your games is kept (--keep-memory).")
         else:
-            print("  What Autopilot learned about your games, for all projects on this computer across all editors, "
-                  "here and kept with Aura: memories are shared by your team, so deleting them deletes them for your "
-                  "entire team, and the Aura app's Autopilot on this computer uses the same memory, so it starts over "
-                  "too (keep them: --keep-memory).")
-        print("Shared runs not sent yet are sent first; shared run data already sent stays where it is.")
+            print("  Local Autopilot memory and run artifacts for all projects on this computer are removed.")
         if not sys.stdin or not sys.stdin.isatty():
             print("Run it with --yes to remove without asking.")
             return 1

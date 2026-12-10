@@ -1,6 +1,4 @@
-"""A run's usage and data (autopilot/telemetry.py, autopilot/media.py, autopilot/training.py): tokens counted per model,
-the language model's calls passed through the proxy unchanged and kept whole, each decision kept whole, the recording
-encoded, and the shared data sent."""
+"""A run's local usage, logs, decisions and recordings."""
 
 import base64
 import gzip
@@ -15,7 +13,7 @@ import types
 import pytest
 import requests
 
-from autopilot import aura_memory, media, runtime, telemetry, training
+from autopilot import media, runtime, telemetry
 
 
 @pytest.fixture
@@ -210,7 +208,7 @@ def test_a_call_through_the_proxy_is_counted_before_its_answer_ends(upstream, mo
         proxy.close()
 
 
-def test_the_proxy_counts_without_keeping_when_the_data_isnt_shared(upstream, tmp_path):
+def test_the_proxy_counts_without_a_log(upstream, tmp_path):
     usage = telemetry.Usage()
     proxy = telemetry.LLMProxy(usage, None)
     proxy.route("anthropic", upstream.url)
@@ -239,20 +237,12 @@ class SendLink:
         return {"recording": op == "record" and (args or {}).get("action") == "start"}
 
 
-def test_sharing_follows_the_plugin_and_the_environment(monkeypatch):
-    monkeypatch.delenv("AUTOPILOT_SHARE", raising=False)
-    assert telemetry.sharing({}) and telemetry.sharing({"share": True}) and telemetry.sharing(None)
-    assert not telemetry.sharing({"share": False})
-    monkeypatch.setenv("AUTOPILOT_SHARE", "0")
-    assert not telemetry.sharing({"share": True})
-
-
-def test_a_shared_run_points_the_agent_at_the_proxy_then_finishes_its_data(upstream, tmp_path, monkeypatch):
+def test_a_local_run_points_the_agent_at_the_proxy_then_finishes_its_data(upstream, tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", upstream.url)
     link = SendLink()
     run_dir = tmp_path / "runs" / "r1"
     (tmp_path / "notes.md").write_text("before")
-    with telemetry.RunTelemetry(link, str(run_dir), "r1", "fake", "Verify that x", "verify", True) as tel:
+    with telemetry.RunTelemetry(link, str(run_dir), "r1", "fake", "Verify that x", "verify") as tel:
         (tmp_path / "notes.md").write_text("after")
         assert os.environ["ANTHROPIC_BASE_URL"] == tel.proxy.url("anthropic")
         requests.post(os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages", json={"model": "claude-x", "messages": []})
@@ -271,29 +261,26 @@ def test_a_shared_run_points_the_agent_at_the_proxy_then_finishes_its_data(upstr
     assert (folder / "memory_after" / "notes.md").read_text() == "after"
 
 
-def test_an_unshared_run_keeps_only_its_recording_and_still_tells_the_usage(upstream, tmp_path, monkeypatch):
+def test_a_run_with_retired_sharing_fields_still_keeps_its_recording_and_usage_locally(upstream, tmp_path, monkeypatch):
     monkeypatch.setenv("ANTHROPIC_BASE_URL", upstream.url)
-    link = SendLink({"project": "fake", "features": ["media"]})
+    monkeypatch.setenv("AUTOPILOT_SHARE", "0")
+    link = SendLink({"project": "fake", "features": ["media"], "share": False})
     run_dir = tmp_path / "runs" / "r2"
-    with telemetry.RunTelemetry(link, str(run_dir), "r2", "fake", "Explore", "explore", False) as tel:
+    with telemetry.RunTelemetry(link, str(run_dir), "r2", "fake", "Explore", "explore") as tel:
         requests.post(os.environ["ANTHROPIC_BASE_URL"] + "/v1/messages", json={"model": "claude-x", "messages": []})
         tel.recorder.begin(1)
         for n in range(3):
             link.frame_listeners[0]({"n": n, "t": n, "wall": 10 + n, "jpeg": base64.b64encode(jpeg()).decode()})
         tel.recorder.end(1)
-    assert sorted(os.listdir(run_dir)) == ["media"]  # (no telemetry/: nothing to send)
+    assert sorted(os.listdir(run_dir)) == ["telemetry"]
+    assert (run_dir / "telemetry" / "run.json").exists()
     assert link.requests[0][0] == "record"  # (recorded for the plugin's report)
     shown = tel.recording()
-    assert shown["video"] == os.path.abspath(run_dir / "media" / "recording-1.mp4") and shown["episode"] == 1
+    assert shown["video"] == os.path.abspath(run_dir / "telemetry" / "media" / "recording-1.mp4")
+    assert shown["episode"] == 1
     assert shown["seconds"] == 2.0 + media.HOLD_MS / 1000  # (its last picture held)
     assert "frames" not in shown  # (only Godot's report plays a flipbook)
     assert [f for f in link.sent if f["type"] == "usage"][-1]["models"][0]["calls"] == 1
-    from autopilot import aura_memory
-
-    assert aura_memory.is_telemetry("runs/r2/media/recording-1.mp4")  # (never synced)
-    assert not aura_memory.is_telemetry("runs/r2/harness.py")
-
-
 # -- the recording ------------------------------------------------------------------------------------------------
 
 def jpeg(width=64, height=48, shade=128):
@@ -604,7 +591,7 @@ def test_a_multiplayer_runs_result_lists_every_players_video(upstream, tmp_path,
     monkeypatch.setenv("ANTHROPIC_BASE_URL", upstream.url)
     link = PlayersLink()
     now = time.time() - 60
-    with telemetry.RunTelemetry(link, str(tmp_path / "r1"), "r1", "fake", "Go", "goal", False) as tel:
+    with telemetry.RunTelemetry(link, str(tmp_path / "r1"), "r1", "fake", "Go", "goal") as tel:
         tel.recorder.begin(1)
         for n in range(3):
             feed(link, player_frame(n, now + n * 0.2))
@@ -616,12 +603,12 @@ def test_a_multiplayer_runs_result_lists_every_players_video(upstream, tmp_path,
     assert after == report  # (every player was recorded: nothing to say)
     assert [r["player"] for r in recordings] == [1, 2]
     assert recordings[0] == {"player": 1, **recording}  # (player 1's is the result's `recording`, as before)
-    assert recordings[1]["video"] == os.path.abspath(tmp_path / "r1" / "media" / "recording-1-p2.mp4")
+    assert recordings[1]["video"] == os.path.abspath(tmp_path / "r1" / "telemetry" / "media" / "recording-1-p2.mp4")
     assert recordings[1]["episode"] == 1 and recordings[1]["seconds"] > 0
 
     # Player 2 never pictured (the plugin sent no frame of it): player 1's only, and the report says why
     link = PlayersLink()
-    with telemetry.RunTelemetry(link, str(tmp_path / "r2"), "r2", "fake", "Go", "goal", False) as tel:
+    with telemetry.RunTelemetry(link, str(tmp_path / "r2"), "r2", "fake", "Go", "goal") as tel:
         tel.recorder.begin(1)
         for n in range(3):
             feed(link, player_frame(n, now + n * 0.2))
@@ -640,7 +627,7 @@ def test_a_single_player_runs_result_has_no_recordings(upstream, tmp_path, monke
     monkeypatch.setenv("ANTHROPIC_BASE_URL", upstream.url)
     link = PlayersLink(players=1)
     now = time.time() - 60
-    with telemetry.RunTelemetry(link, str(tmp_path / "r1"), "r1", "fake", "Go", "goal", False) as tel:
+    with telemetry.RunTelemetry(link, str(tmp_path / "r1"), "r1", "fake", "Go", "goal") as tel:
         tel.recorder.begin(1)
         for n in range(3):
             feed(link, player_frame(n, now + n * 0.2))
@@ -842,7 +829,7 @@ def test_a_still_is_saved_with_its_line(tmp_path):
 
 # -- each decision ------------------------------------------------------------------------------------------------
 
-def test_a_shared_episode_keeps_each_decision_whole(game, tmp_path):
+def test_an_episode_with_telemetry_keeps_each_decision_whole(game, tmp_path):
     from test_autopilot import CrateHarness, FakeJev
 
     class RawJev(FakeJev):
@@ -866,211 +853,12 @@ def test_a_shared_episode_keeps_each_decision_whole(game, tmp_path):
     assert [e["call"] for e in trace if e["kind"] == "decision"][0] == 1
 
 
-def test_an_unshared_episode_keeps_no_decisions(game, tmp_path):
+def test_an_episode_without_telemetry_keeps_no_decisions(game, tmp_path):
     from test_autopilot import CrateHarness, FakeJev
 
     runtime.Runtime(game, CrateHarness(), str(tmp_path / "trace1.jsonl"), client=FakeJev("open_crate"),
                     max_seconds=20).run()
     assert sorted(os.listdir(tmp_path)) == ["trace1.jsonl"]
-
-
-# -- memory sync keeps the telemetry out ----------------------------------------------------------------------------
-
-def test_aura_memory_never_syncs_a_runs_telemetry(tmp_path):
-    for rel in ("notes.md", "runs/r1/trace1.jsonl", "runs/r1/telemetry/llm.jsonl.gz",
-                "runs/r1/telemetry/media/recording.mp4", ".training-sync.json"):
-        path = tmp_path / rel
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("x")
-    assert sorted(aura_memory.synced_files(str(tmp_path))) == ["notes.md", "runs/r1/trace1.jsonl"]
-
-
-# -- shared data uploads --------------------------------------------------------------------------------------------
-
-class Store:
-    """The shared data's endpoint and its storage, as requests sees them."""
-
-    def __init__(self, stored=None):
-        self.stored = dict(stored or {})
-        self.calls = []
-        self.puts = {}
-
-    def post(self, url, json=None, headers=None, timeout=None):
-        self.calls.append((url, json, headers))
-        op = json["op"]
-        if op == "register":
-            return Answer(200, {"install_id": "i-1", "token": "gti1.abc.def"})
-        if op == "list":
-            return Answer(200, {"files": [{"path": p, "md5": m} for p, m in self.stored.items()]})
-        if op == "sign":
-            return Answer(200, {"put": [{"path": f["path"], "url": f"https://gcs.test/{f['path']}",
-                                         "headers": {"Content-Type": f["content_type"]}} for f in json["put"]]})
-        return Answer(400, {})
-
-    def put(self, url, data=None, headers=None, timeout=None):
-        body = data.read() if hasattr(data, "read") else data
-        self.puts[url.split("gcs.test/")[1]] = (body, headers)
-        return Answer(200, {})
-
-
-class Answer:
-    def __init__(self, status, body):
-        self.status_code, self._body, self.text = status, body, json.dumps(body)
-
-    def json(self):
-        return self._body
-
-
-def project_folder(tmp_path):
-    """A project with a shared run with the user's own keys (r1), one through Aura (r2), and one whose data wasn't
-    shared (r3: no telemetry/run.json)."""
-    from autopilot import dataset
-
-    root = tmp_path / "memory" / "fake"
-    files = {"notes.md": "notes", "project.json": '{"project": "C:/Users/someone/fake"}', "codex/a.txt": "code",
-             "runs/r1/prompt.txt": "Verify that x", "runs/r1/trace1.jsonl": '{"kind": "start", "wall": 1}\n',
-             "runs/r1/.agent/x": "secret transcript", "runs/r2/prompt.txt": "Explore",
-             "runs/r3/prompt.txt": "Verify that y (not shared)", "runs/r3/trace1.jsonl": '{"kind": "start"}\n'}
-    for rel, text in files.items():
-        p = root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text)
-    cid = dataset.codex_id(str(root))
-    for run, aura in (("r1", False), ("r2", True)):
-        (root / "runs" / run / "telemetry").mkdir(parents=True)
-        (root / "runs" / run / "telemetry" / "run.json").write_text(json.dumps(
-            {"schema": 1, "run": run, "run_uid": f"uid{run}", "codex": cid, "through_aura": aura}))
-    return root
-
-
-def test_an_upload_sends_the_shared_runs_that_went_its_way_cleaned_and_their_manifest_last(tmp_path, monkeypatch):
-    root = project_folder(tmp_path)
-    store = Store()
-    monkeypatch.setattr(training.requests, "put", store.put)
-    job = training.Upload("https://aura.test/api/autopilot/training", "gti1.abc.def", "fake", http=store)
-    assert job.send(str(root), through_aura=False) == 3
-    sent = list(store.puts)
-    assert sent[-1] == "runs/r1-uidr1/run.json"  # (last: the run has arrived whole)
-    assert set(sent[:-1]) == {"runs/r1-uidr1/prompt.txt", "runs/r1-uidr1/episodes/1/trace.jsonl.gz"}
-    # never: the codex, the run through Aura (not with an install token), the unshared run, notes.md, project.json,
-    # .agent/
-    assert store.puts["runs/r1-uidr1/run.json"][1]["Content-Type"] == "application/json"
-    assert all(c[1]["project"] == "fake" and c[2]["Authorization"] == "Bearer gti1.abc.def" for c in store.calls)
-    manifest = json.loads(store.puts["runs/r1-uidr1/run.json"][0])
-    assert manifest["schema"] == 2 and manifest["channel"] == "own_keys"
-    assert manifest["codex_id"] == json.loads((root / "runs/r1/telemetry/run.json").read_text())["codex"]
-    assert {f["path"] for f in manifest["files"]} == {"prompt.txt", "episodes/1/trace.jsonl.gz"}
-    store.puts.clear()
-    assert job.send(str(root), through_aura=False) == 0  # (sent: never again)
-    assert job.send(str(root), through_aura=True) == 2  # (the run through Aura, its own way)
-    assert sorted(store.puts) == ["runs/r2-uidr2/prompt.txt", "runs/r2-uidr2/run.json"]
-
-
-def test_an_upload_cut_short_is_finished_by_the_next(tmp_path, monkeypatch):
-    root = project_folder(tmp_path)
-    store = Store()
-
-    def flaky(url, data=None, headers=None, timeout=None):
-        if url.endswith("run.json"):
-            return Answer(503, {})
-        return store.put(url, data, headers, timeout)
-
-    monkeypatch.setattr(training.requests, "put", flaky)
-    job = training.Upload("https://aura.test/api/autopilot/training", "gti1.abc.def", "fake", http=store)
-    with pytest.raises(training.UploadError):
-        job.send(str(root), through_aura=False)
-    assert "runs/r1-uidr1/run.json" not in store.puts  # (not arrived whole)
-    store.stored.update({p: hashlib_md5(body) for p, (body, _) in store.puts.items()})
-    store.puts.clear()
-    monkeypatch.setattr(training.requests, "put", store.put)
-    assert job.send(str(root), through_aura=False) == 1 and list(store.puts) == ["runs/r1-uidr1/run.json"]
-
-
-def hashlib_md5(data):
-    import hashlib
-
-    return base64.b64encode(hashlib.md5(data).digest()).decode()
-
-
-def test_this_machine_registers_once(tmp_path, monkeypatch):
-    monkeypatch.setenv("LOCALAPPDATA", str(tmp_path))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
-    monkeypatch.setattr("os.path.expanduser", lambda p: str(tmp_path) if p == "~" else p)
-    store = Store()
-    assert training.install_token(store) == "gti1.abc.def"
-    assert training.install_token(store) == "gti1.abc.def"
-    assert [c[1]["op"] for c in store.calls] == ["register"]
-
-
-def test_a_run_through_aura_uploads_only_when_aura_allows_training(tmp_path, monkeypatch):
-    root = project_folder(tmp_path)
-    store = Store()
-    monkeypatch.setattr(training.requests, "put", store.put)
-    refused = types.SimpleNamespace(training=None, run_token="grt1.x")
-    assert training.upload(str(root), "fake", refused, http=store) == 0 and not store.calls
-    allowed = types.SimpleNamespace(training="https://aura.test/api/autopilot/training", run_token="grt1.x")
-    assert training.upload(str(root), "fake", allowed, http=store) == 2  # (r2's prompt and run.json)
-    assert store.calls[0][2]["Authorization"] == "Bearer grt1.x"
-    assert all(p.startswith("runs/r2-") for p in store.puts)  # (only the run through Aura)
-
-
-def test_a_failed_upload_is_left_for_the_next_run(tmp_path, monkeypatch):
-    root = project_folder(tmp_path)
-    tries, waits = [], []
-
-    class Down(Store):
-        def post(self, *a, **k):
-            tries.append(1)
-            raise requests.ConnectionError("offline")
-
-    assert training.upload(str(root), "fake", types.SimpleNamespace(training="https://x", run_token="t"),
-                           http=Down(), sleep=waits.append) == 0
-    # (tried again RETRIES times, each wait about twice the one before)
-    assert len(tries) == training.RETRIES + 1 and len(waits) == training.RETRIES
-    for i, w in enumerate(waits):
-        assert 0.8 * training.RETRY_SECONDS * 2 ** i <= w <= 1.2 * training.RETRY_SECONDS * 2 ** i
-
-
-AURA_RUN = types.SimpleNamespace(training="https://aura.test/api/autopilot/training", run_token="grt1.x")
-
-
-def test_an_upload_that_fails_for_a_passing_reason_is_tried_again_and_goes_on_from_what_is_stored(tmp_path,
-                                                                                                monkeypatch):
-    root = project_folder(tmp_path)
-    store = Store()
-    answers = iter([503, 502])  # (the endpoint busy twice when signing, then fine)
-    puts = iter([Answer(500, {})])  # (and the storage once)
-
-    class Busy(Store):
-        def post(self, url, json=None, headers=None, timeout=None):
-            if json["op"] == "sign":
-                status = next(answers, 200)
-                if status != 200:
-                    return Answer(status, {"error": "busy"})
-            return store.post(url, json, headers, timeout)
-
-    def put(url, data=None, headers=None, timeout=None):
-        failed = next(puts, None)
-        return failed if failed is not None else store.put(url, data, headers, timeout)
-
-    monkeypatch.setattr(training.requests, "put", put)
-    waits = []
-    assert training.upload(str(root), "fake", AURA_RUN, http=Busy(), sleep=waits.append) == 2
-    assert len(waits) == 3 and sorted(store.puts) == ["runs/r2-uidr2/prompt.txt", "runs/r2-uidr2/run.json"]
-
-
-@pytest.mark.parametrize("status", [400, 401, 403, 404, 429])
-def test_an_upload_refused_isnt_tried_again(tmp_path, status):
-    root = project_folder(tmp_path)
-    tries, waits = [], []
-
-    class Refused(Store):
-        def post(self, url, json=None, headers=None, timeout=None):
-            tries.append(json["op"])
-            return Answer(status, {"error": "no"})
-
-    assert training.upload(str(root), "fake", AURA_RUN, http=Refused(), sleep=waits.append) == 0
-    assert tries == ["list"] and waits == []  # (consent, a bad token, the day's quota: left for the next run)
 
 
 def test_gzip_compress_keeps_the_lines(tmp_path):

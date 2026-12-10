@@ -8,9 +8,7 @@ the request (docs/architecture.md, "Looking at the picture").
                 questions (and SWEEP) to the vision model and returns its description. The model sees the frames and
                 the questions only: what the agent hopes to see can't colour what it is told is there.
     route()     which API and model describe frames for a run: the agent's own provider's, a model that takes
-                pictures; None, with why, when the provider has none. In a run through Aura, the model Aura named for
-                the run (its answer's `vision`, autopilot/aura.py) through Aura's relay for its provider, else Opus 5.5
-                through Aura's Anthropic relay.
+                pictures, or None with the reason.
 
 The description is all the agent gets: no agent takes pictures in its tool results (Codex's image viewing is off,
 OpenCode's and the game tools' results are text), and an agent reading frames itself would read them knowing what it
@@ -29,30 +27,25 @@ import time
 
 import requests
 
-# The vision model, on Anthropic (direct, through Aura when Aura names none, through OpenCode Zen). Of the models
-# Aura's relay has a price for (it refuses others), Opus 5.5 is the one that described game frames without misreading
-# them (2026-10-19: Sonnet 5 made up an animation and guessed a covered digit). A run through Aura uses the model Aura
-# names for it instead, when it names one (Aura's model selector chooses it; the relay refuses any other)
+# Default vision model for Anthropic and OpenCode Zen.
 MODEL = "claude-opus-5-5"
 OPENROUTER_MODEL = "anthropic/claude-opus-5.5"
-# when another model is refused (AUTOPILOT_VISION_MODEL one Aura's relay has no price for); never when Aura named it
+# Used when an Anthropic API refuses the configured vision model.
 FALLBACK = "claude-opus-5-5"
 EFFORT = "low"  # its thinking: describing is perceiving, not working something out
 MAX_TOKENS = 4000
 MAX_FRAMES = 12  # frames one description looks at, at most
 DEFAULT_FRAMES = 8
 MAX_QUESTIONS = 4
-MAX_REQUEST_BYTES = 3_000_000  # the frames' base64 in one request, at most (Aura's relay takes 4.5 MB in all)
+MAX_REQUEST_BYTES = 3_000_000  # the frames' base64 in one request, at most
 KEPT_BYTES = 160 * 1024 * 1024  # frames kept in memory, at most (the oldest go first)
 FILM_FPS = (1, 20)  # the frame rates run_harness may film an episode at (frames_fps)
 TIMEOUT = 150  # seconds one description may take
-LOG = "describe.jsonl"  # in a shared run's telemetry/: each description, its frames by time (the pictures are in the
+LOG = "describe.jsonl"  # in a run's local telemetry/: each description, its frames by time (the pictures are in the
                         # recording)
 
 # A provider's API for describing frames: (wire, API root, key variables, model, path for the "openai" wire). The
-# root is <PROVIDER>_BASE_URL when the environment sets one (the run's proxy, Aura's relay, a gateway); model None is
-# the agent's own (session.MODELS: those take pictures). Google's is Gemini's own API (generateContent): Aura's relay
-# for Google takes no other
+# API roots can be overridden by <PROVIDER>_BASE_URL. A missing default model uses the agent's model.
 ROUTES = {
     "anthropic": ("anthropic", "https://api.anthropic.com", ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"), MODEL, None),
     "opencode": ("anthropic", "https://opencode.ai/zen", ("OPENCODE_API_KEY",), MODEL, None),
@@ -82,10 +75,8 @@ SWEEP = ("Last: anything in these frames that looks unusual for a game's picture
          "rest moves, text cut off or overlapping): say what and in which frames; or say nothing like that shows.")
 
 
-def route(provider, agent_model=None, model=None):
-    """(wire, API root, key, model, path) that describe frames for an agent on provider, else (None, why). model: the
-    one Aura named for the run, used whatever AUTOPILOT_VISION_MODEL and the provider's default say (Aura's relay
-    refuses any other)."""
+def route(provider, agent_model=None):
+    """The API route and model for describing frames, or (None, reason)."""
     if provider in NO_VISION:
         return None, NO_VISION[provider]
     if provider not in ROUTES:
@@ -95,8 +86,7 @@ def route(provider, agent_model=None, model=None):
     key = next((os.environ[k] for k in keys if (os.environ.get(k) or "").strip()), None)
     if not key:
         return None, f"there is no {provider} key"
-    model = ((model or "").strip() or (os.environ.get("AUTOPILOT_VISION_MODEL") or "").strip() or default
-             or agent_model)
+    model = (os.environ.get("AUTOPILOT_VISION_MODEL") or "").strip() or default or agent_model
     return (wire, root, key, model, path), None
 
 
@@ -159,17 +149,13 @@ def pick(frames, count):
 
 
 class Describer:
-    """A run's describe_frames. recorder: the run's media.Recorder (its frames, its fps); provider, agent_model: the
-    agent's (in a run through Aura, the provider of the model Aura named); model: the model Aura named for the run, or
-    None; usage: the run's telemetry.Usage (a call not through the run's proxy is counted here); proxied: the proxy's
-    URL prefix (calls through it are counted there); log: a shared run's telemetry folder, or None."""
+    """Describe frames from a run's recorder using the coding agent's provider."""
 
-    def __init__(self, recorder, provider, agent_model=None, usage=None, proxied=None, log=None, model=None):
+    def __init__(self, recorder, provider, agent_model=None, usage=None, proxied=None, log=None):
         self.recorder = recorder
         self.frames = getattr(recorder, "frames", None)
         self.provider = provider
-        self.named = bool((model or "").strip())  # (Aura named the model: no other may describe, FALLBACK neither)
-        self.route, self.no_model = route(provider, agent_model, model)
+        self.route, self.no_model = route(provider, agent_model)
         self.usage = usage
         self.proxied = proxied
         self.log = log
@@ -305,7 +291,7 @@ class Describer:
 
     def _ask(self, frames, questions, base=0.0):
         """(the description, the model that gave it, its usage)."""
-        wire = Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied, named=self.named)
+        wire = Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied)
         out = wire.ask(self._content(frames, questions, base), SYSTEM, MAX_TOKENS, EFFORT)
         self.route = wire.route  # (a model refused gave way to FALLBACK for the rest of the run)
         return out
@@ -314,7 +300,7 @@ class Describer:
         Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied)._count(url, body)
 
     def _log(self, frames, questions, text, model, usage, seconds, label, base=0.0):
-        """One line of telemetry/describe.jsonl in a shared run: what was asked about which frames (by time: the
+        """One line of telemetry/describe.jsonl in a run: what was asked about which frames (by time: the
         pictures are in the recording; `t` the game's own, `base` the episode's first game time the model was told
         times from), and what came back."""
         if not self.log:
@@ -348,14 +334,13 @@ class Wire:
     """One call to a vision model over a route (route()): the request's parts ((kind, value): text, or an image's
     base64) with a system prompt, over the provider's wire (Anthropic's Messages, OpenAI's chat completions, Gemini's
     generateContent). The call's tokens go into the run's usage (unless its proxy counted them). On Anthropic a model
-    the API refuses gives way to FALLBACK, unless Aura named the model (named)."""
+    the API refuses gives way to FALLBACK, when another model was configured."""
 
-    def __init__(self, route, provider, usage=None, proxied=None, named=False):
+    def __init__(self, route, provider, usage=None, proxied=None):
         self.route = route
         self.provider = provider
         self.usage = usage
         self.proxied = proxied
-        self.named = named
 
     def ask(self, parts, system, max_tokens=MAX_TOKENS, effort=EFFORT):
         """(the model's text, the model that answered, its usage)."""
@@ -364,7 +349,7 @@ class Wire:
             try:
                 return self._anthropic(root, key, model, parts, system, max_tokens, effort)
             except Exception as e:
-                if not _refused_model(e) or model == FALLBACK or self.named:
+                if not _refused_model(e) or model == FALLBACK:
                     raise
                 self.route = (wire, root, key, FALLBACK, path)  # (for the rest of the run)
                 return self._anthropic(root, key, FALLBACK, parts, system, max_tokens, effort)
@@ -413,7 +398,7 @@ class Wire:
         return text or "(no description)", body.get("model") or model, body.get("usage")
 
     def _gemini(self, root, key, model, parts, system, max_tokens):
-        """Gemini's own API (models/<model>:generateContent), the one Aura's relay for Google takes."""
+        """Gemini's generateContent API."""
         content = [{"text": v} if kind == "text" else {"inline_data": {"mime_type": "image/jpeg", "data": v}}
                    for kind, v in parts]
         name = model[len("models/"):] if model.startswith("models/") else model
@@ -446,7 +431,7 @@ class Wire:
 
 
 def _refused_model(e):
-    """Whether an API error refused the model itself (unknown, or not available through Aura's relay)."""
+    """Whether the provider refused the requested model."""
     status = getattr(e, "status_code", None)
     text = str(e).lower()
     return status in (400, 404) and "model" in text

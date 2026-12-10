@@ -285,9 +285,9 @@ def test_a_start_call_is_told_why_a_run_wont_start():
         refused = control.start({"request": "x"})
         assert refused["isError"] and "A run is going" in text_of(refused)
         assert "start_run first" in text_of(control.call("probe", {"run": "nope", "args": {}}))
-        # (a run that ends before its session opens: Aura refused it, the game didn't start)
-        control.starter = lambda params, desk: desk.end({"summary": "Aura refused the run: no credits left"})
-        assert "didn't start: Aura refused the run: no credits left" in text_of(control.start({"request": "x"}))
+        # (a run that ends before its session opens: the game didn't start)
+        control.starter = lambda params, desk: desk.end({"summary": "The game refused to start"})
+        assert "didn't start: The game refused to start" in text_of(control.start({"request": "x"}))
     finally:
         control.close()
 
@@ -335,16 +335,13 @@ def test_sandbox_startup_failure_reaches_the_start_call(tmp_path, monkeypatch):
         control.close()
 
 
-def test_the_decision_models_key_is_asked_for_in_the_file_never_in_the_conversation(monkeypatch):
-    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    why = cli.decision_key_missing()
-    assert "TYPESAFE_API_KEY=" in why and "autopilot.env" in why and "Don't paste the key" in why
-    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-test")
-    assert cli.decision_key_missing() is None
-    monkeypatch.delenv("TYPESAFE_API_KEY")
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", "https://aura.example")  # (Aura's runs: Jev through its relay)
-    assert cli.decision_key_missing() is None
+def test_mcp_reports_the_jev_config_path_without_exposing_credentials(own_preferences, write_jev):
+    why = cli.decision_config_error()
+    assert str(own_preferences) in why and "jev" in why and "start_run" in why
+    write_jev()
+    assert cli.decision_config_error() is None
+    write_jev(api_key="private#invalid")
+    assert "jev.api_key" in cli.decision_config_error() and "private" not in cli.decision_config_error()
 
 
 def test_a_start_call_asks_for_the_run_a_start_frame_would():
@@ -641,9 +638,9 @@ def test_the_mcp_front_lists_its_tools_and_finds_the_service(tmp_path, monkeypat
     (tmp_path / "brain.json").write_text(json.dumps({"url": "ws://127.0.0.1:1/v1/bridge", "started": 1}))
     assert mcp.control_urls() == ([], mcp.TOO_OLD)
     (tmp_path / "aura-brain.json").write_text(json.dumps({"url": "ws://x", "started": 2, "control": "http://a/b"}))
-    assert mcp.control_urls() == (["http://a/b"], None)
+    assert mcp.control_urls() == ([], mcp.TOO_OLD)
     (tmp_path / "brain.json").write_text(json.dumps({"url": "ws://y", "started": 3, "control": "http://c/d"}))
-    assert mcp.control_urls() == (["http://c/d", "http://a/b"], None)
+    assert mcp.control_urls() == (["http://c/d"], None)
     bridge.announce("ws://127.0.0.1:2/v1/bridge", str(tmp_path / "own.json"), {"control": "http://e/f"})
     assert json.loads((tmp_path / "own.json").read_text())["control"] == "http://e/f"
     # A program that runs an agent service of its own names the one this server uses: no other is looked for
@@ -655,36 +652,11 @@ def test_the_mcp_front_lists_its_tools_and_finds_the_service(tmp_path, monkeypat
     monkeypatch.setenv("AUTOPILOT_MCP_BRAIN", str(tmp_path / "none.json"))
     assert mcp.control_urls() == ([], mcp.NOT_RUNNING)  # (not the others': the one named isn't running)
     monkeypatch.delenv("AUTOPILOT_MCP_BRAIN")
-    assert mcp.control_urls() == (["http://c/d", "http://a/b"], None)
-
-
-def test_a_start_call_says_where_it_was_asked_for_when_the_server_was_told(monkeypatch):
-    monkeypatch.delenv("AUTOPILOT_MCP_TRACE", raising=False)
-    assert mcp.run_trace() is None
-    asked = []
-    front = mcp.Server(out=io.StringIO(), find=lambda: (["http://control"], None))
-    front.client = "codex"
-    monkeypatch.setattr(front, "post",
-                        lambda url, body: asked.append((url, body)) or mcp.text("Autopilot run r1-ab started"))
-    front.forward("start_run", {"request": "The gate opens", "kind": "verify"})
-    assert asked[-1] == ("http://control/start", {"request": "The gate opens", "kind": "verify", "client": "codex"})
-    monkeypatch.setenv("AUTOPILOT_MCP_TRACE", json.dumps({"thread_id": "t1", "tool": "playtest"}))
-    front.forward("start_run", {"request": "The gate opens", "kind": "verify"})
-    assert asked[-1][1] == {"request": "The gate opens", "kind": "verify", "client": "codex",
-                            "trace": {"thread_id": "t1", "tool": "playtest"}}
-    for told in ("not json", "[1]", "{}", ""):  # (anything but an object with something in it: no trace)
-        monkeypatch.setenv("AUTOPILOT_MCP_TRACE", told)
-        assert mcp.run_trace() is None
-    # (the run the agent service makes of the call keeps it, as a start frame's run does)
-    run = cli.external_run({"request": "The gate opens", "kind": "verify", "trace": {"thread_id": "t1"}})
-    assert run == {"kind": "verify", "claim": "The gate opens", "trace": {"thread_id": "t1"}}
-    assert "trace" not in cli.external_run({"request": "The gate opens", "kind": "verify", "trace": "t1"})
+    assert mcp.control_urls() == (["http://c/d"], None)
 
 
 def test_the_run_goes_to_the_agent_service_the_editor_is_connected_to(started):
-    # The Aura app's brain started after the editor's agent service and has no editor connected (2026-10-29: BoatGame's
-    # editor was connected, start_run went to the Aura app's brain and was told "isn't connected"); a service that has
-    # ended (its brain file left behind) is passed over too
+    # A caller that supplies multiple services can try the next when a service is gone or has no editor.
     front, control, box = started
     idle = external.Control()
     gone = "http://127.0.0.1:9/gone"
@@ -775,7 +747,7 @@ def test_the_users_agents_transcript_is_kept_from_the_start_call_on_without_pict
     assert transcripts.keep(marker, time.time() - 5, str(out)).startswith("2 lines from 1 file(s)")
 
 
-def test_a_shared_runs_transcript_goes_with_its_data(tmp_path):
+def test_a_runs_transcript_is_kept_with_its_local_data(tmp_path):
     run_dir = tmp_path / "runs" / "r1"
     (run_dir / "telemetry").mkdir(parents=True)
     (run_dir / "telemetry" / "transcript.jsonl").write_text('{"client": "codex"}\n', encoding="utf-8")

@@ -288,10 +288,6 @@ GOING_ON = """This run is already under way: an earlier session of it stopped be
 was, not from the start: read what it did in {run}/ first (implementer.log: what it read, ran and saw; harnessN.py and
 traceN_summary.txt: each episode's harness and what happened), then carry on. The game is as it left it."""
 
-# The words an agent's client says when Aura's relay refused its model call for the run's spending limit (HTTP 402, the
-# relay's billing_error): the run goes on on the free allowance, or ends in Aura's words (cli.go_on_aura_free)
-SPENT = re.compile(r"\b402\b.*spending limit|billing_error", re.I | re.S)
-
 # How a report the agent didn't write begins (finish): the run's agent stopped before it reported
 NO_REPORT = "No report"
 GOING_ON_FILE = "going_on.json"  # (in the run's folder: the next session goes on from the earlier one, go_on)
@@ -422,14 +418,11 @@ def fast_mode():
 
 def effort(name):
     """How hard the model called name thinks per turn: AUTOPILOT_EFFORT as the environment says it now (autopilot.env
-    is loaded before every run), else OPUS_EFFORT for Opus 5.5 in the user's own plugin (signed in to Aura or on their
-    own keys; not the Aura app's Autopilot, aura.from_app), else EFFORT."""
-    from .. import aura
-
+    is loaded before every run), else OPUS_EFFORT for Opus 5.5 or EFFORT for other models."""
     chosen = (os.environ.get("AUTOPILOT_EFFORT") or "").strip()
     if chosen:
         return chosen
-    return OPUS_EFFORT if OPUS.search(name or "") and not aura.from_app() else EFFORT
+    return OPUS_EFFORT if OPUS.search(name or "") else EFFORT
 
 
 def default_timeout():
@@ -1014,8 +1007,6 @@ class Session:
     def said(self, text):
         """What the agent said (a text block): a `text` event whose text is its first line and whose detail is the
         whole when there is more than one."""
-        if SPENT.search(str(text)):  # (Aura's relay stopped the agent's model calls: logged, never shown)
-            return self.note(f"says: {text}")
         lines = [line for line in str(text).splitlines() if line.strip()]
         first = lines[0].strip() if lines else str(text).strip()
         return self.activity("text", first, detail=text if len(lines) > 1 else None, log=f"says: {text}")
@@ -1478,12 +1469,12 @@ class Session:
         return text
 
     def telemetry(self):
-        """The run's telemetry folder when its data is shared (the run made it: autopilot/telemetry.py), else None."""
+        """The run's telemetry folder when local telemetry was started, else None."""
         folder = os.path.join(self.run_dir, "telemetry")
         return folder if os.path.isdir(folder) else None
 
     def still(self, reason, **extra):
-        """A still of the game now, kept with the run's data when it is shared (autopilot/media.py)."""
+        """A still of the game now, kept in the run's local telemetry (autopilot/media.py)."""
         folder = self.telemetry()
         if folder:
             from .. import media
@@ -2460,13 +2451,12 @@ def looker_for(describer, client):
     # (Jev's answers about pictures are off unless AUTOPILOT_WATCH_JEV=1: the vision model answers the looks)
     jev = client if (os.environ.get("AUTOPILOT_WATCH_JEV") or "").strip() == "1" else None
     return Looker(frames, jev=jev, route=describer.route, provider=describer.provider,
-                  usage=describer.usage, proxied=describer.proxied, log=describer.log,
-                  named=getattr(describer, "named", False))
+                  usage=describer.usage, proxied=describer.proxied, log=describer.log)
 
 
 def start_reading(session, describer=None):
     """The brain's own reading for the run: llm and llm_map in probes (an llm.Reader on the agent's provider, which
-    the run gives the describer as agent_provider, else the describer's; its calls counted in the run's usage) and
+    uses the describer's provider and counts its calls in the run's usage) and
     the background researcher (agents/researcher.py), told of each batch the export brings (codex.Indexer). Neither
     when no model can be reached; the researcher unless the run turns it off (researcher.enabled:
     AUTOPILOT_RESEARCHER=0, else the run's choice, which the run gives the describer as research, else the plugin's
@@ -2474,8 +2464,7 @@ def start_reading(session, describer=None):
     from .. import llm
     from . import researcher
 
-    # (not the describer's: through Aura a text-only model's frames are described by another provider's, Google's)
-    provider = getattr(describer, "agent_provider", None) or getattr(describer, "provider", None) or "anthropic"
+    provider = getattr(describer, "provider", None) or "anthropic"
     reading = llm.Model(provider, agent_model=model(provider), usage=getattr(describer, "usage", None),
                         proxied=getattr(describer, "proxied", None))
     idx = session.indexer()

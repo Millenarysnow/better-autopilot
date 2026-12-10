@@ -1,5 +1,4 @@
-"""llm.Model's model: through Aura the run's own (Aura's relay serves no other), standalone the provider's cheaper
-helper; a helper the provider refuses gives way to the run's own model."""
+"""Model selection and fallback for local coding agents."""
 
 import types
 
@@ -10,7 +9,7 @@ from autopilot import llm
 
 HELPER = llm.HELPER["openrouter"]
 OWN = "deepseek/deepseek-v4.1-flash"
-REFUSED = f'{{"error":"Model not available through Aura for this run: {HELPER}"}}'
+REFUSED = f'{{"error":"Model not available on the configured provider: {HELPER}"}}'
 
 
 class Reply:
@@ -30,13 +29,12 @@ def answered(model):
 
 @pytest.fixture
 def relay(monkeypatch):
-    """requests.post as Aura's relay for an openrouter run: refuse(model) says how it answers a call for model (a
+    """requests.post as the OpenRouter API: refuse(model) says how it answers a call for model (a
     Reply), else an answer. asked: the models asked, in order."""
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     monkeypatch.delenv("OPENROUTER_BASE_URL", raising=False)
     monkeypatch.delenv("AUTOPILOT_HELPER_MODEL", raising=False)
     monkeypatch.delenv("AUTOPILOT_VISION_MODEL", raising=False)
-    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)  # (standalone unless a test says through Aura)
     state = {"asked": [], "refuse": lambda model: None}
 
     def post(url, headers=None, json=None, timeout=None):
@@ -74,33 +72,6 @@ def test_bad_request_that_does_not_name_the_model_still_raises(relay):
     with pytest.raises(RuntimeError, match="HTTP 400"):
         model.ask("what does this do?")
     assert relay["asked"] == [HELPER] and model.name == HELPER
-
-
-AURA = "https://aura.example"
-
-
-def test_through_aura_reading_asks_the_runs_own_model_first(relay, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", AURA)
-    relay["refuse"] = lambda model: Reply(400, REFUSED) if model != OWN else None
-    model = llm.Model("openrouter", agent_model=OWN)
-    assert model.name == OWN
-
-    assert model.ask("what does this do?") == "ok"
-    assert relay["asked"] == [OWN]  # (no refused call for the helper)
-    assert set(model.tokens) == {OWN}
-
-
-def test_through_aura_a_claude_run_reads_with_its_own_model(monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", AURA)
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-key")
-    monkeypatch.delenv("AUTOPILOT_HELPER_MODEL", raising=False)
-    assert llm.Model("anthropic", agent_model="claude-opus-5-5").name == "claude-opus-5-5"
-
-
-def test_through_aura_the_helper_model_setting_is_ignored(relay, monkeypatch):
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", AURA)
-    monkeypatch.setenv("AUTOPILOT_HELPER_MODEL", "openai/gpt-5-mini")
-    assert llm.Model("openrouter", agent_model=OWN).name == OWN
 
 
 def test_standalone_reading_keeps_the_cheaper_helper(relay, monkeypatch):
@@ -143,25 +114,7 @@ class FakeSession:
         return None
 
 
-def test_through_aura_reading_is_on_the_agents_provider_not_the_describers(relay, monkeypatch, tmp_path):
-    """A text-only run's frames are described by Google (Aura names Gemini): reading stays on the agent's provider
-    (openrouter) with the run's model, never on Gemini."""
-    from autopilot import cli
-    from autopilot.agents import session as sessionmod
-
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", AURA)
-    monkeypatch.setenv("AUTOPILOT_MODEL", OWN)
-    monkeypatch.setenv("GEMINI_API_KEY", "test-key")
-    describer = cli.reading_on(types.SimpleNamespace(provider="google", usage=None, proxied=None), "openrouter")
-    s = FakeSession(tmp_path)
-    sessionmod.start_reading(s, describer)
-    assert not any(n.startswith("reading: no model") for n in s.notes), s.notes
-    assert s.reader.model.provider == "openrouter" and s.reader.model.name == OWN
-    assert s.reader.model.ask("what does this do?") == "ok"
-    assert relay["asked"] == [OWN]
-
-
-def test_a_describer_without_the_agents_provider_reads_on_its_own(relay, monkeypatch, tmp_path):
+def test_reading_uses_the_describers_provider(relay, monkeypatch, tmp_path):
     """The user's own agent (agents/external.py) keeps today's reading: on the describer's provider."""
     from autopilot.agents import session as sessionmod
 

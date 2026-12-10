@@ -3,7 +3,6 @@
 import gc
 import os
 import sys
-import threading
 import types
 
 import pytest
@@ -24,8 +23,7 @@ def test_reset_moves_what_runs_learned_aside_and_keeps_the_codex(tmp_path):
     assert (game / "codex" / "README.md").exists() and (game / "project.json").exists()
     kept = list((tmp_path / "memory" / memory.RESET_BACKUP / "Game").iterdir())
     assert len(kept) == 1 and (kept[0] / "runs" / "r2" / "harness.py").exists() and (kept[0] / "notes.md").exists()
-    assert (game / memory.RESET_MARK).exists()  # (for the memory kept with Aura)
-    assert memory.files(str(game)).keys() >= {memory.RESET_MARK}
+    assert sorted(memory.files(str(game))) == ["codex/README.md", "project.json"]
     assert memory.forget(str(game)) == 0  # (nothing left to reset)
 
 
@@ -42,8 +40,7 @@ def learned(game):
 
 
 def test_a_reset_that_cant_move_everything_moves_nothing(tmp_path, monkeypatch):
-    # runs/ can't move (on Windows: a file in it is open): notes.md and lib.py, moved first, are put back, and no
-    # reset is noted for the memory kept with Aura
+    # When runs/ cannot move, the reset puts notes.md and lib.py back.
     game = tmp_path / "memory" / "Game"
     before = learned(game)
     rename = os.rename
@@ -57,7 +54,7 @@ def test_a_reset_that_cant_move_everything_moves_nothing(tmp_path, monkeypatch):
     with pytest.raises(memory.InUse) as e:
         memory.forget(str(game))
     assert e.value.path == "runs"
-    assert sorted(memory.files(str(game))) == before and not (game / memory.RESET_MARK).exists()
+    assert sorted(memory.files(str(game))) == before
     assert list((tmp_path / "memory" / memory.RESET_BACKUP / "Game").iterdir()) == []
 
 
@@ -65,10 +62,10 @@ def test_a_reset_that_cant_move_everything_moves_nothing(tmp_path, monkeypatch):
 def test_a_file_open_in_a_run_leaves_the_memory_as_it_was(tmp_path):
     game = tmp_path / "memory" / "Game"
     before = learned(game)
-    with open(game / "runs" / "r1" / "implementer.log", "rb"):  # (as an upload reading it)
+    with open(game / "runs" / "r1" / "implementer.log", "rb"):
         with pytest.raises(memory.InUse):
             memory.forget(str(game))
-        assert sorted(memory.files(str(game))) == before and not (game / memory.RESET_MARK).exists()
+        assert sorted(memory.files(str(game))) == before
     assert memory.forget(str(game)) == 4
     assert memory.state(str(game)) == {"runs": 0, "notes": False, "lib": False}
 
@@ -129,25 +126,8 @@ class Plugin:
 @pytest.fixture
 def game(tmp_path, monkeypatch):
     monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path))
-    monkeypatch.setattr(cli, "AFTER_RUN", [])
     learned(tmp_path / "Game")
     return tmp_path / "Game"
-
-
-def test_a_reset_waits_for_what_the_last_run_left_going(game):
-    # (the run's memory being saved with Aura, its data being sent: they read the run's files)
-    reading = threading.Event()
-
-    def upload():
-        with open(game / "runs" / "r1" / "implementer.log", "rb"):
-            reading.wait(0.5)
-
-    sending = threading.Thread(target=upload)
-    sending.start()
-    cli.AFTER_RUN.append(sending)
-    link = Plugin()
-    assert cli.reset_memory(link, sleep=lambda s: None) == {"type": "memory_cleared", "ok": True, "files": 4}
-    assert not sending.is_alive() and link.sent[0]["text"] == "Resetting memory…"
 
 
 def test_a_reset_that_stays_blocked_says_so_and_moves_nothing(game, monkeypatch):
@@ -170,7 +150,6 @@ def test_the_service_answers_a_reset_that_failed_and_goes_on(game, monkeypatch):
     # (before: memory.forget's error ended the service's loop, and the plugin waited on "Resetting memory…")
     monkeypatch.setattr(cli.memory, "forget", lambda folder: (_ for _ in ()).throw(OSError("disk gone")))
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
     link = Plugin([{"type": "clear_memory"}, {"type": "clear_memory"}])
     with pytest.raises(KeyboardInterrupt):
         cli.cmd_serve(link, types.SimpleNamespace(path=None, model=None))
@@ -198,21 +177,6 @@ def test_a_session_that_goes_on_keeps_the_runs_episodes_and_reads_them_first(tmp
     assert sessionmod.cut_off({"summary": "No report (the agent ended without one). Last words: ..."})
     assert not sessionmod.cut_off({"summary": "No report (stopped)", "stopped": "stopped"})
     assert not sessionmod.cut_off({"summary": "The gate opened.", "outcome": "achieved"})
-
-
-def test_the_relays_spending_limit_words_are_logged_never_shown(tmp_path, monkeypatch):
-    monkeypatch.setattr(sessionmod.codexmod, "MEMORY", str(tmp_path))
-    monkeypatch.setenv("AUTOPILOT_SANDBOX", "off")
-    shown = []
-    session = sessionmod.open_session(types.SimpleNamespace(link=None, writes=[]), "Game", "Open the gate", "r1",
-                                      activity=lambda frame: shown.append(frame))
-    # (what Claude Code says on the relay's 402, as it said it against a stand-in relay)
-    session.said("API Error: 402 This run has reached its spending limit (the credits it could use, or the most one "
-                 "run may spend). Its result so far stands; start a new run to go on.")
-    session.said("The gate is open.")
-    assert [f.get("text") for f in shown if f.get("kind") == "text"] == ["The gate is open."]
-    with open(session.log, encoding="utf-8") as f:
-        assert "spending limit" in f.read()
 
 
 def test_a_relative_memory_folder_is_made_absolute(tmp_path):

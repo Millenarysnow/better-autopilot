@@ -13,8 +13,7 @@ events, one pass each (several waiting at once are one pass):
 
 Each pass is a fresh conversation (the request, the harness as it is, notes.md, the findings so far and the event),
 of at most TURNS model turns. The user chooses on the plugin's Settings page (the hello's `research`, from
-preferences.json research_agent), and Aura's switch can choose for one run (the start frame's `research`, which wins);
-until either chooses, every run has it: from the Aura app's Autopilot and from the user's own alike.
+preferences.json research_agent). A boolean research value on the start frame takes precedence. The default is on.
 AUTOPILOT_RESEARCHER=0 turns it off whatever was chosen.
 """
 
@@ -67,7 +66,7 @@ TOOLS = (
 
 def enabled(hello=None, chosen=None):
     """Whether a run has the researcher: never with AUTOPILOT_RESEARCHER=0; else what the run chose (chosen: the start
-    frame's run `research`, Aura's Research agent switch), else what the user chose in the plugin (hello `research`),
+    frame's run `research`), else what the user chose in the plugin (hello `research`),
     else on. Only a bool is a choice."""
     if (os.environ.get("AUTOPILOT_RESEARCHER") or "").strip() == "0":
         return False

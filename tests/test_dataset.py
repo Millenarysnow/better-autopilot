@@ -134,7 +134,7 @@ def a_project(tmp_path):
         f.write(b"\x00\x00\x00\x18ftypmp42 video")
     write(run, "telemetry/media/flipbook-1/000000.jpg", "the report's flipbook: this machine's only")
     write(run, "telemetry/run.json", json.dumps({"schema": 1, "run": "20261014-101500", "run_uid": "abc123",
-                                                 "prompt": "Verify that the pump works", "through_aura": False,
+                                                 "prompt": "Verify that the pump works",
                                                  "codex": dataset.codex_id(root), "episodes": [
                                                      {"episode": "trace1", "wall_start": 1.0, "wall_end": 1.5}]}))
     write(root, "runs/20261014-090000/prompt.txt", "a run whose data wasn't shared")
@@ -155,7 +155,7 @@ def test_a_run_exports_to_one_clean_folder_in_the_same_layout_every_time(tmp_pat
         "episodes/1/frames.jsonl.gz", "episodes/1/harness.py", "episodes/1/recording.mp4", "episodes/1/summary.txt",
         "episodes/1/trace.jsonl.gz", "extra/drive_log.txt", "harness.py", "memory/after/notes.md", "prompt.txt",
         "report.json"]  # (never the report's flipbook: this machine's only)
-    assert m["schema"] == 2 and m["channel"] == "own_keys" and m["episodes"][0]["n"] == 1
+    assert m["schema"] == 2 and m["episodes"][0]["n"] == 1
     assert m["codex_id"] == dataset.codex_id(root) and "codex" not in m
     assert os.listdir(out) == ["runs"]  # (the codex itself is never sent)
     assert m["local_names"]["runs/20261014-101500/trace1.jsonl"] == "episodes/1/trace.jsonl.gz"
@@ -189,6 +189,6 @@ def test_a_run_from_before_uids_gets_a_steady_one(tmp_path):
     assert dataset.run_uid({"run_uid": "abc"}, "r1") == "abc"
 
 
-def test_only_shared_runs_are_listed(tmp_path):
+def test_only_telemetry_runs_are_listed(tmp_path):
     root = a_project(tmp_path)
-    assert [os.path.basename(r) for r, _ in dataset.shared_runs(root)] == ["20261014-101500"]
+    assert [os.path.basename(r) for r, _ in dataset.telemetry_runs(root)] == ["20261014-101500"]

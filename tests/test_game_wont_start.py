@@ -77,7 +77,6 @@ def test_another_refusal_still_plays_the_editors_own_level(no_codex):
 
 
 def test_the_run_ends_with_why_as_its_result_and_an_alert(monkeypatch, tmp_path):
-    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
     monkeypatch.setattr(cli.codexmod, "MEMORY", str(tmp_path))
     monkeypatch.setattr(cli.agents, "select", lambda name=None: types.SimpleNamespace(
         implement=lambda *a, **k: pytest.fail("a run played a game that wouldn't start")))

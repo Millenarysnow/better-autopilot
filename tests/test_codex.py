@@ -179,7 +179,7 @@ def test_codex_is_locked_down_and_says_no_to_what_it_asks(monkeypatch, tmp_path)
 def test_codex_is_picked_by_name_and_runs_with_openai(monkeypatch):
     monkeypatch.setenv("AUTOPILOT_AGENT", "codex")
     assert agents.select() is codexagent and codexagent.current_provider() == "openai"
-    assert agents.select("claude") is not codexagent  # (a run through Aura names its agent)
+    assert agents.select("claude") is not codexagent  # (an explicit agent takes precedence)
     from autopilot import account
 
     assert account.llm_provider({}) == "openai"
@@ -371,7 +371,7 @@ def test_a_codex_runs_model_calls_are_counted_and_kept_like_any_agents(tmp_path,
     game.look = {"x": 0.1, "y": 0.1}
     run_dir = tmp_path / "memory" / "fake" / "runs" / "r1"
     try:
-        with telemetry.RunTelemetry(link, str(run_dir), "r1", "fake", "Verify that x", "verify", True,
+        with telemetry.RunTelemetry(link, str(run_dir), "r1", "fake", "Verify that x", "verify",
                                     providers=(codexagent.current_provider(),)) as tel:
             assert os.environ["OPENAI_BASE_URL"] != stand_in.url  # (the proxy, in front of the stand-in)
             tel.report = codexagent.implement(game, "fake", "Verify that x", run_id="r1", timeout=120)

@@ -1354,7 +1354,6 @@ class LocalLink:
         self.loopback = True
         self.session = f"roblox-{uuid.uuid4().hex[:8]}"
         self.resumes = 0
-        self.auth_token = self.mode = None
         backend.emit = self._event
 
     @property

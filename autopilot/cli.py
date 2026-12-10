@@ -1,6 +1,6 @@
 """Autopilot from the command line.
 
-    python -m autopilot serve [--port 8765] [--project PATH] [--aura]
+    python -m autopilot serve [--port 8765] [--project PATH]
         Wait for the editor's Autopilot tab to connect, then run each Verify, Play or Explore it starts.
     python -m autopilot play "Sell three crops at the market stall" [--port 8765] [--project PATH]
         Wait for the plugin to connect, then research, write and run a harness for one prompt and exit with its
@@ -19,8 +19,7 @@
     python -m autopilot qa
         Autopilot QA: replays and Testing runs on a build, in a window (autopilot/qa.py).
     python -m autopilot uninstall [--keep-memory] [--yes]
-        Remove Autopilot from this computer: its settings, keys, sign-in, memory and command (autopilot/uninstall.py).
-        Shared run data already sent stays.
+        Remove Autopilot from this computer: its settings, keys, local memory and command (autopilot/uninstall.py).
     python -m autopilot mcp
         Autopilot's tools for your own Claude Code or Codex (an MCP server on stdio: autopilot/mcp.py), which then
         works on the game open in the editor on your own plan (`serve`, started by the plugin, runs it).
@@ -28,11 +27,6 @@
         Set up your own Claude Code or Codex for that: the MCP server, a skill and a frame describer
         (autopilot/connect.py); --remove takes them out.
 
---aura signs in with Aura: runs are billed to your Aura plan (autopilot/aura.py), instead of using your own keys. So
-does choosing Aura in a plugin's first-run setup (read before every run: autopilot/account.py), whose sign-in the plugin
-asks this agent service for. Without the Aura app, a run with no sign-in opens Aura's sign-in in the browser; `autopilot
-login` signs in ahead of time (`--another-account`: pick the account on Aura's page rather than go on with the one the
-browser is signed in to) and `autopilot logout` signs out (autopilot/aura_login.py).
 
 PATH is any engine's project: an Unreal .uproject (or its folder), a Unity project folder (the one with
 ProjectSettings/), or a Godot project.godot (or its folder).
@@ -50,9 +44,6 @@ import time
 from . import (
     account,
     agents,
-    aura,
-    aura_login,
-    aura_memory,
     bridge,
     engines,
     memory,
@@ -60,38 +51,28 @@ from . import (
     run_choice,
     runtime,
     telemetry,
-    training,
 )
 from . import codex as codexmod
 from . import detectors as detectorsmod
 from . import instructions as instructionsmod
 from . import levels as levelsmod
-from .agents.session import HINT, REDIRECT, STEER_MODES, Steering, cut_off, default_timeout, go_on, scrub
+from .agents.session import HINT, REDIRECT, STEER_MODES, Steering, default_timeout, scrub
 from .agents.session import model as agent_model
 from .kit.game import Game
 from .words import change_text, plain_words  # noqa: F401 (what the user reads; also cli.plain_words)
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository (where .env is looked for)
-# The model keys the plugins' first-run setup saves (docs/protocol.md, "Sharing a run's data"), in the user settings
-# folder: read for keys the environment and .env don't set
-USER_ENV = "autopilot.env"
-
 # Exit codes by outcome: 0 confirmed or achieved, 2 denied, 3 inconclusive, 1 not achieved or failed
 EXIT = {"CONFIRMED": 0, "DENIED": 2, "INCONCLUSIVE": 3, "achieved": 0, "not_achieved": 1, "explored": 0}
 VERDICTS = ("CONFIRMED", "DENIED", "INCONCLUSIVE")
+RUN_KINDS = ("verify", "explore", "goal")
 # The status a run ends with when it added to the game's memory (before its result; the plugins' Report stage)
 SAVING_MEMORY = "Saving what it learned to memory"
 # An exploration's budget beyond its minutes of play: reading the game and writing the harness before, reporting after
 PAST_PLAY_SECONDS = 15 * 60
 # The time limit a run may ask for (time_limit_minutes): from a few minutes to a long day's run
 TIME_LIMIT_MINUTES = (1.0, 600.0)
-# What a run leaves going after its result (its memory saved with Aura, its shared data sent): `autopilot play`
-# waits for it before it exits, as a thread pool takes no work once the main thread has ended
-AFTER_RUN = []
-AFTER_RUN_SECONDS = 600.0
-# A Reset memory waits for that first (it reads the run's files, and on Windows a folder with a file open can't move),
-# up to RESET_WAIT_SECONDS; then a file still in use is tried again RESET_TRIES times, a second apart
-RESET_WAIT_SECONDS = 120.0
+# Windows may need a moment to release an earlier run's files before a reset can move them.
 RESET_TRIES = 5
 # The longest a run waits, once it reads the game's code, for a game that says it is still starting (Unreal's play
 # session loading its level: Unreal's Analyze stage reads "Waiting for PIE"). Its reading and probing time counts
@@ -257,7 +238,7 @@ class GameWontStart(Exception):
 
 def refused(e):
     """A GameWontStart for a session start's error the game refused it with (412: a precondition of playing failed),
-    else None. (Not 409: Aura's relay answers a failed start that way, a level the project hasn't among them.)"""
+    else None."""
     if getattr(e, "status", None) == 412:
         return GameWontStart(str(getattr(e, "error", None) or e))
     return None
@@ -480,11 +461,11 @@ def players_recordings(tel, recording, report):
 
 
 def portable(text, run_dir, run_name=None):
-    """text that may name a folder (a video that couldn't be made says where its pictures are), as it is shared: a
+    """Redact text that may name a folder (for example, where an unencoded video's frames are). A
     path in the run's folder relative to it (media/frames-1, as report.json's videos are written; the folder itself in
     words), or from run_name when given (runs/<id>/media/frames-1, as the agent's tools name the game's files), and the
     rest through redact (the home folder as ~...)."""
-    from . import redact  # (here: only once something shared is written)
+    from . import redact
 
     # The run's folder (as given and as the disk has it), then the path in it up to a word that isn't a file name's
     roots = sorted({os.path.abspath(run_dir), os.path.realpath(run_dir)}, key=len, reverse=True)
@@ -502,9 +483,8 @@ def portable(text, run_dir, run_name=None):
 def keep_in_report(run_dir, recording, recordings, missing, report):
     """Complete the run's report.json (the agent wrote it before the recording stopped: session.finish) with what the
     result says of the recording: `recording`, `recordings` (a game of several players) and `no_recording`, as
-    run_prompt gives them, their paths relative to the run's folder (report.json is synced and shared: no home folder
-    in it, and it means the same on another machine), and the report's `alerts` as they ended (those added after the
-    agent ended too). A run with no report.json gets none; one that can't be read is left as it is. The words of
+    run_prompt gives them, with paths relative to the run's folder. Include alerts added after the agent ended.
+    A run with no report.json gets none; one that can't be read is left as it is. The words of
     `no_recording` and the alerts may name a folder (a video that couldn't be made says where its pictures are): one
     in the run's folder is written relative to it, and the rest goes through redact (the home folder as ~...)."""
     path = os.path.join(run_dir, "report.json")
@@ -649,8 +629,8 @@ VERIFY_WORDS = re.compile(r"(?i)\s*(verify|check|confirm|make sure|ensure|is it 
 
 
 def classify(prompt, client=None):
-    """The kind of run a prompt asks for, as Jev reads it: (kind, tested). kind: verify, explore or goal, as Aura
-    bills it; tested: an exploration asked for as a test in the user's own words. When Jev can't be asked, the words
+    """The kind of run a prompt asks for, as Jev reads it: (kind, tested). kind: verify, explore or goal.
+    tested: an exploration asked for as a test in the user's own words. When Jev can't be asked, the words
     the prompt starts with decide (kind_by_words), and it is never a test. client: Jev's (by default a new one)."""
     try:
         client = client or runtime.jev_client(warm=False)
@@ -660,6 +640,8 @@ def classify(prompt, client=None):
                                    timeout=KIND_TIMEOUT,
                                    retry=runtime.RetryPolicy(max_retries=1, backoff_initial=0.2, timeout=KIND_TIMEOUT))
         picked = answer.choices["kind"].choice
+    except account.JevConfigError:
+        raise
     except Exception as e:
         print(f"note: Jev couldn't read the prompt's kind ({type(e).__name__}: {e}); its first words decide")
         return kind_by_words(prompt), False
@@ -669,7 +651,7 @@ def classify(prompt, client=None):
 
 
 def kind_of(prompt):
-    """The kind of run a prompt asks for, as Aura bills it (classify): verify, explore or goal."""
+    """The kind of run a prompt asks for, as Jev classifies it: verify, explore or goal."""
     return classify(prompt)[0]
 
 
@@ -695,120 +677,6 @@ def as_claim(prompt):
     """A claim's prompt as the agent reads one: starting with "Verify" ("Can the player swim?" -> "Verify: Can the
     player swim?")."""
     return prompt if re.match(r"(?i)\s*verify", prompt) else f"Verify: {prompt.strip()}"
-
-
-def start_aura_run(link, kind, project, path=None, trace=None, model=None, disable_premium_models=False,
-                   thinking_level=None, client=None):
-    """With AUTOPILOT_AURA_URL set: the run, started with Aura (autopilot/aura.py), to play inside of; project: the
-    project's name; trace: the start frame's run "trace" (where in Aura the run was asked for), passed on to Aura;
-    model: its run "model" (the model picked in Aura's chat), which Aura answers with the agent and model to play,
-    disable_premium_models its run "disable_premium_models" (Aura's chat's "Disable Premium Models", for Auto), and
-    thinking_level its run "thinking_level" (the level picked in Aura's chat for that model); client: the MCP client
-    whose own agent works on the run (a Desk's: codex, claude-code), None for a run an agent of Autopilot's plays.
-    Its memory is kept in the project's own folder (codex.project_of). Raises aura.Refused, with what to tell the
-    user, when Aura won't start it (a signed-out user signs in on Aura's website)."""
-    hello = getattr(link, "hello", None) or {}
-    folder = codexmod.project_of({**hello, "project": hello.get("project") or project})
-    where = path or remember_project(folder, None)
-
-    def start(token):
-        try:
-            return aura.Run(token, kind, getattr(link, "mode", None), project,
-                            say=lambda text: link.status(text), project_key=hello.get("project_id") or project,
-                            trace=trace, model=model, disable_premium_models=disable_premium_models,
-                            thinking_level=thinking_level, client=client).start()
-        except aura.Refused as e:
-            print(f"Aura refused the run: HTTP {e.status} {e.code} {e.message}")
-            raise
-
-    # Each session this machine has, in turn (aura.session_tokens): one Aura doesn't take (the Aura app's, signed in to
-    # another Aura server) gives way to the next
-    run = None
-    for token in aura.session_tokens(link, where):
-        try:
-            run = start(token)
-            break
-        except aura.Refused as e:
-            if e.status != 401 or getattr(link, "auth_token", None):
-                raise aura.Refused(e.status, aura.refusal_words(e), e.code) from None
-    if run is None:
-        # No session Aura takes: sign in on Aura's website (the browser opens), then go on; never on the Aura app's own
-        # sign-in page, which is blank outside the app. Only for an editor, where someone is there to do it; a game run
-        # on its own (CI) is told how
-        if hello.get("host") == "game":
-            raise aura.Refused(401, "Sign in to Aura first: run `autopilot login`, then start the run again.",
-                               "UNAUTHENTICATED") from None
-        aura_login.forget(aura.api_url())  # (a kept session Aura no longer takes)
-        try:
-            session = aura_login.sign_in(aura.api_url(), say=lambda text: link.status(text))
-            account.forget_models()  # (maybe another account: its own model list is asked for)
-        except aura_login.SignInError as s:
-            raise aura.Refused(401, f"{s} Sign in to Aura, then start the run again.", "UNAUTHENTICATED") from None
-        try:
-            run = start(session["access_token"])
-        except aura.Refused as e2:
-            raise aura.Refused(e2.status, aura.refusal_words(e2), e2.code) from None
-    run.restore_memory(codexmod.project_dir(folder))
-    return run
-
-
-GO_ON_SECONDS = 60  # the least time left for a run to go on on the free allowance (go_on_aura_free)
-
-
-def describer_model(run, provider):
-    """(the provider, the model or None) that describe the run's frames: through Aura, the model Aura named for the
-    run (or its free part: run.vision), else Aura's Claude (vision.MODEL through its Anthropic relay), whatever the
-    agent plays; with the user's own keys, a model of the agent's provider."""
-    if run is None:
-        return provider, None
-    if run.vision:
-        return run.vision["provider"], run.vision["model"]
-    return "anthropic", None
-
-
-def reading_on(describer, provider, research=None):
-    """describer, told what the brain's own reading (session.start_reading) needs of the run: the agent's provider
-    (agent_provider; None: the describer's), which reading is on, with the run's model, not the describer's (through
-    Aura a text-only model's frames are described by another provider's, Google's Gemini, whose API reading doesn't
-    speak); and research, the run's choice of the background researcher (None: none, researcher.enabled)."""
-    describer.agent_provider = provider
-    describer.research = research
-    return describer
-
-
-def go_on_aura_free(link, run, tel, report, left, game, project, asked, run_id, activity, stop, steering,
-                    play_seconds, model, research=None):
-    """When Aura says the run's premium credits stopped its agent (the relay's 402: aura.Run.go_on_free), the run goes
-    on on the team's free allowance: a new session of the agent Aura names (Auto's free-tier model) picks it up from
-    its folder (agents/session.go_on), with `left` seconds of its time limit. Nothing tells the user. Returns the
-    run's report, or None when it doesn't go on; a team with no free allowance left either gets Aura's words as the
-    run's result (and the plugins' out-of-credits notice)."""
-    if left < GO_ON_SECONDS:
-        return None
-    try:
-        if not run.go_on_free():
-            return None
-    except aura.Refused as e:
-        if e.code == "NO_CREDITS":
-            account.note_credits(e.message)
-        return dict(report, summary=e.message)
-    tel.add_provider(run.agent["provider"])
-    # (frames are described from now on by the model Aura named for the free part, on its key: a new describer)
-    seen_by, named = describer_model(run, run.agent["provider"])
-    tel.add_provider(seen_by)
-    go_on(os.path.join(codexmod.project_dir(project), "runs", run_id), report)
-    agent = agents.select(run.agent_name)
-    later = agent.implement(game, project, asked, run_id=run_id, say=lambda text: link.status(plain_words(text)),
-                            activity=activity, client=tel.jev(runtime.jev_client()), model=model, timeout=left,
-                            stop=stop, steering=steering,
-                            play_seconds=min(play_seconds, left) if play_seconds else play_seconds,
-                            describer=reading_on(tel.describer(model or agent_model(seen_by), provider=seen_by,
-                                                               model=named), run.agent["provider"], research))
-    # (the run's time is both sessions'; its episodes are counted on from the first's already)
-    for field in ("seconds", "tool_seconds"):
-        if isinstance(later.get(field), (int, float)) and isinstance(report.get(field), (int, float)):
-            later[field] = round(report[field] + later[field], 1)
-    return later
 
 
 def keep_game(game):
@@ -841,8 +709,8 @@ LAST_REPORT = {}  # the report of the run run_prompt finished last (`play --even
 
 
 def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sent=None, steering=None, kind=None,
-               play_minutes=None, trace=None, desk=None, level=None, aura_model=None, disable_premium_models=False,
-               feed=None, explore_minutes=None, design_brief=None, thinking_level=None, keep_game_open=False,
+               play_minutes=None, desk=None, level=None, feed=None, explore_minutes=None, design_brief=None,
+               keep_game_open=False,
                restart_in_place=False, research=None, choice=None):
     """Research, write and run a harness for prompt; send the plugin the result and return the exit code.
 
@@ -854,32 +722,14 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
     of play should it be an exploration (the composer's Time limit), and design_brief what an exploration is told of
     how the game should behave;
     play_minutes: an exploration's minutes of play (its episodes end once they are up, counted from the first one);
-    trace: where in Aura the run was asked for (the start frame's run "trace"), for a run through Aura; desk: the
-    user's own agent works on the run, through `autopilot mcp` (an agents.external.Desk; its agent, whatever
-    AUTOPILOT_AGENT or Aura says); level: the level to play (the start frame's `level`: a path or a name; by default
-    the one open in the editor, and the agent moves to the one the request means: autopilot/levels.py); aura_model:
-    the model picked in Aura's chat (the start frame's run `model`), for a run through Aura: Aura answers with the
-    agent and model that play it (autopilot/aura.py), and the model that describes frames (else Aura's Claude);
-    disable_premium_models: the start frame's run `disable_premium_models` (Aura's chat's "Disable Premium Models"),
-    passed on with it: Auto in a chat it has picked nothing for yet plays the free-tier model; thinking_level: the
-    start frame's run `thinking_level` (the level picked in Aura's chat), passed on with it too: Aura answers with how
-    hard the agent thinks; feed: a Feed that
-    keeps the run's activity events for a plugin that asks for them again (by default they are only sent);
-    keep_game_open: the play session stays open once the run has reported (paused, for the next run of the same agent:
-    start_run's keep_game_open), unless the run was stopped; restart_in_place: the run's restarts reopen the level in
-    the game playing, never stopping play (a run of several in one game); research: the start frame's run `research`
-    (Aura's Research agent switch), whether the run has the background researcher (None: the plugin's choice, else
-    on: agents/researcher.enabled); choice: the start frame's run `agent` and `model` (the plugin's run box), which play
-    a run with the user's own keys when they can play here, else the pair the run box remembers, else as before, and
-    through Aura ask Aura for that model when Aura's list offers the pair (autopilot/run_choice.py; None, for a run the
-    tab didn't start: as before).
+    desk: the user's own agent works through autopilot mcp; level: the level to play or the current one;
+    feed: keeps activity events for plugins that request them again; keep_game_open: pause after the run for the next
+    run in the same session; restart_in_place: reopen the level without stopping play; research: whether the run has
+    the background researcher (None uses the plugin's choice); choice: the run box's selected agent and model.
 
-    The plugin is told the tokens the run uses as it goes (telemetry.RunTelemetry). When the run's data is shared
-    (telemetry.sharing, and for a run through Aura the user's Aura account), it is kept whole in the run's
-    telemetry/ folder and sent once the plugin has the result (autopilot/training.py).
+    Usage is streamed to the plugin and run artifacts are kept locally.
     """
-    run = upload = kept = learned = recording = recordings = missing = None
-    credits_refused = False
+    learned = recording = recordings = missing = None
     if feed is not None:
         feed.start()
         activity = lambda frame: feed.add(link, frame)  # noqa: E731
@@ -889,10 +739,9 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
                 link.send(frame)
             except Exception:
                 pass
-    load_user_keys()  # (before the budget: autopilot.env may set AUTOPILOT_TIMEOUT; before Jev: its key)
-    account.follow_preferences()  # (the first-run setup may have changed how runs go since the last)
+    load_user_keys()
     tested = False
-    if not kind and not aura.enabled():  # (through Aura, Jev is reached once the run has started: below)
+    if not kind:
         kind, tested = told_kind(link, prompt)
 
     def settle():
@@ -911,118 +760,58 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
             timeout = max(timeout or default_timeout(), play_seconds + PAST_PLAY_SECONDS)
         return asked, play_seconds
 
-    try:
-        if aura.enabled():
-            # (a run box's pair asks Aura for its model's key in Aura's list, when the list offers it: Aura answers
-            # with what plays)
-            picked = run_choice.for_aura(choice, link)
-            # (a kind not known yet is told to Aura as a goal: Aura bills every kind the same)
-            # (a pick asks for its key alone: the chat's thinking level and Disable Premium Models go with the chat's
-            # model only)
-            run = start_aura_run(link, kind or "goal", (link.hello or {}).get("project") or "game", path,
-                                 trace=trace, model=picked or aura_model,
-                                 disable_premium_models=disable_premium_models and not picked,
-                                 thinking_level=None if picked else thinking_level,
-                                 client=(desk.client or "mcp") if desk is not None else None)
-            account.note_credits(None)  # (Aura started it: the team has credits)
-            said = run_choice.aura_said(choice, picked, run)
-            if said:
-                link.status(said)
-    except aura.Refused as e:
-        report = {"outcome": "INCONCLUSIVE" if kind == "verify" else "not_achieved",
-                  "summary": e.message, "evidence": []}
-        if e.code == "NO_CREDITS":  # (the plugins' chat page and Settings say so until the team has credits again)
-            account.note_credits(e.message)
-            credits_refused = True
-    else:
-        # (a game that won't start ends the run in its setup: Aura's run is finished all the same)
-        ends = EndsIfGameWontStart()
-        with ends, run or contextlib.nullcontext(), contextlib.ExitStack() as setup:
-            if not kind:
-                kind, tested = told_kind(link, prompt)
-            asked, play_seconds = settle()
-            project, game = prepare(link, path, level, restart_in_place=restart_in_place or keep_game_open,
-                                    stop=stop)
-            setup.push(resume_if_failed(game))
-            indexer = getattr(getattr(game, "codex", None), "indexer", None)
-            if indexer is not None:  # (an export still going when the run ends is the next run's)
-                setup.callback(indexer.stop)
-            if getattr(game, "stopped_waiting", False):  # (Stop while it waited for the export: no agent starts)
+    ends = EndsIfGameWontStart()
+    with ends, contextlib.ExitStack() as setup:
+        asked, play_seconds = settle()
+        project, game = prepare(link, path, level, restart_in_place=restart_in_place or keep_game_open,
+                                stop=stop)
+        setup.push(resume_if_failed(game))
+        indexer = getattr(getattr(game, "codex", None), "indexer", None)
+        if indexer is not None:  # (an export still going when the run ends is the next run's)
+            setup.callback(indexer.stop)
+        if getattr(game, "stopped_waiting", False):  # (Stop while it waited for the export: no agent starts)
+            with contextlib.suppress(Exception):
+                game.pause(False)
+            close_game(link)
+            raise StoppedWhileWaiting()
+        if desk is not None:
+            from .agents import external as agent
+        else:
+            name, model = run_choice.for_run(choice, model, link)
+            agent = agents.select(name)
+        root = codexmod.project_dir(project)
+        run_id = memory.new_run(root)
+        before = memory.snapshot(root)
+        provider = getattr(agent, "current_provider", lambda: "anthropic")()
+        with telemetry.RunTelemetry(link, os.path.join(root, "runs", run_id), run_id, project, prompt, kind,
+                                    providers=(provider,)) as tel:
+            describer = tel.describer(model or agent_model(provider))
+            describer.research = research
+            report = agent.implement(game, project, asked, run_id=run_id,
+                                     say=lambda text: link.status(plain_words(text)), activity=activity,
+                                     client=tel.jev(runtime.jev_client()), model=model, timeout=timeout,
+                                     stop=stop, steering=steering, play_seconds=play_seconds,
+                                     describer=describer, **({"desk": desk} if desk is not None else {}))
+            alert = level_alert(getattr(game, "level_info", None))
+            if alert:  # (the user must know the run played another level than the one asked for)
+                report = dict(report, alerts=[alert] + list(report.get("alerts") or []))
+            tel.report = report
+            learned = memory.learned(root, before, run_id)
+            if learned["updated"]:
                 with contextlib.suppress(Exception):
-                    game.pause(False)
-                close_game(link)
-                raise StoppedWhileWaiting()
-            # (runs through Aura use the agent Aura names, Claude Code unless the model picked in Aura's chat needs
-            # OpenCode, whatever AUTOPILOT_AGENT says; the user's own agent works on a run started from it, through
-            # Aura or not)
-            if desk is not None:
-                from .agents import external as agent
-            else:
-                name = run.agent_name if run else None
-                if run is None:  # (with the user's own keys: the agent and model picked in the run box)
-                    name, model = run_choice.for_run(choice, model, link)
-                agent = agents.select(name)
-            root = codexmod.project_dir(project)
-            run_id = memory.new_run(root)  # (its own folder, even beside another service's run of this second)
-            share = telemetry.sharing(getattr(link, "hello", None)) and (run is None or bool(run.training))
-            hello = getattr(link, "hello", None) or {}
-            key = hello.get("project_id") or hello.get("project") or project  # (the project's key, as Aura keeps it)
-            # With the user's own keys, a shared run's memory is kept with Aura for this install, as a run through
-            # Aura's is for the team (what other folders saved is fetched first; saved after the result)
-            if run is None and share:
-                kept = aura_memory.install_memory(key, say=lambda text: link.status(text))
-                if kept:
-                    kept.restore(root)
-            info = {"through_aura": bool(run), "aura_run": getattr(run, "run_id", None)}
-            before = memory.snapshot(root)
-            provider = getattr(agent, "current_provider", lambda: "anthropic")()
-            # (through Aura, frames are described by the model Aura named for the run, else its Claude, whatever the
-            # agent plays: that relay is proxied too)
-            seen_by, named = describer_model(run, provider)
-            with telemetry.RunTelemetry(link, os.path.join(root, "runs", run_id), run_id, project, prompt, kind,
-                                        share, providers=tuple(dict.fromkeys((provider, seen_by))),
-                                        info=info) as tel:
-                # (describe_frames: the recording's frames, described by a vision model of the agent's provider, or
-                # the one Aura named)
-                describer = tel.describer(model or agent_model(seen_by), provider=seen_by, model=named)
-                # (the user's own agent reads as before, on the describer's provider)
-                reading_on(describer, provider if desk is None else None, research)
-                started = time.time()
-                report = agent.implement(game, project, asked, run_id=run_id,
-                                         say=lambda text: link.status(plain_words(text)), activity=activity,
-                                         client=tel.jev(runtime.jev_client()), model=model, timeout=timeout,
-                                         stop=stop, steering=steering, play_seconds=play_seconds,
-                                         describer=describer, **({"desk": desk} if desk is not None else {}))
-                # A run through Aura whose agent stopped before it reported, its premium credits used up: it goes on
-                # on the team's free allowance with the agent Aura names, from where it was (go_on_aura_free)
-                if run is not None and desk is None and cut_off(report) and not (stop and stop()):
-                    left = (timeout or default_timeout()) - (time.time() - started)
-                    report = go_on_aura_free(link, run, tel, report, left, game=game, project=project, asked=asked,
-                                             run_id=run_id, activity=activity, stop=stop, steering=steering,
-                                             play_seconds=play_seconds, model=model, research=research) or report
-                alert = level_alert(getattr(game, "level_info", None))
-                if alert:  # (the user must know the run played another level than the one asked for)
-                    report = dict(report, alerts=[alert] + list(report.get("alerts") or []))
-                tel.report = report
-                learned = memory.learned(root, before, run_id)
-                if learned["updated"]:
-                    with contextlib.suppress(Exception):
-                        link.status(SAVING_MEMORY)
-            recording, report = shown_recording(tel, report)
-            recordings, report = players_recordings(tel, recording, report)  # (a game of several players: each one's)
-            missing = None if recording else tel.no_recording()
-            # (before the memory is saved and the run's data sent: both take report.json as it is now)
-            keep_in_report(tel.run_dir, recording, recordings, missing, report)
-            if keep_game_open and not (stop and stop()):
-                keep_game(game)  # (the next run of the agent's goes on in it)
-            else:
-                close_game(link)  # (every harness has run, and the recording has stopped)
-            if share:
-                upload = (root, project if run else key, run)
-        if isinstance(ends.error, StoppedWhileWaiting):
-            report = stopped_waiting_report(kind)
-        elif ends.error is not None:
-            report = wont_start_report(kind, ends.error)
+                    link.status(SAVING_MEMORY)
+        recording, report = shown_recording(tel, report)
+        recordings, report = players_recordings(tel, recording, report)  # (a game of several players: each one's)
+        missing = None if recording else tel.no_recording()
+        keep_in_report(tel.run_dir, recording, recordings, missing, report)
+        if keep_game_open and not (stop and stop()):
+            keep_game(game)  # (the next run of the agent's goes on in it)
+        else:
+            close_game(link)  # (every harness has run, and the recording has stopped)
+    if isinstance(ends.error, StoppedWhileWaiting):
+        report = stopped_waiting_report(kind)
+    elif ends.error is not None:
+        report = wont_start_report(kind, ends.error)
     print(json.dumps(report, indent=1))
     LAST_REPORT.clear()
     LAST_REPORT.update(report if isinstance(report, dict) else {})
@@ -1042,31 +831,12 @@ def run_prompt(link, prompt, path=None, model=None, timeout=None, stop=None, sen
             frame["recordings"] = recordings  # (every player's, player 1's first: the plugins read `recording`)
     elif missing:
         frame["no_recording"] = missing  # (why there is none: the plugins' report says so where it would play)
-    if run is not None and "usd" in (run.finished or {}):  # (what Aura billed the run, for the Settings page)
-        # (charged_usd: what was charged, plan markup and discounts included; usd: the run's cost, from older Auras)
-        usd = run.finished.get("charged_usd", run.finished["usd"])
-        try:
-            link.send({"type": "bill", "usd": usd, "billed": bool(run.finished.get("billed"))})
-        except Exception:
-            pass
-        account.forget_bill()  # (the period's bill has changed: asked again with the next account frame)
     if sent is not None:
         sent.append({"type": "result", "result": frame})
     try:
         link.send({"type": "result", "result": frame})
     except Exception:
         pass
-    AFTER_RUN[:] = [t for t in AFTER_RUN if t.is_alive()]  # (`autopilot serve` runs many)
-    if kept:
-        saving = threading.Thread(target=kept.save, args=(upload[0],), name="memory-save", daemon=False)
-        saving.start()
-        AFTER_RUN.append(saving)
-    if upload:
-        sending = training.upload_later(*upload)
-        if sending is not None:
-            AFTER_RUN.append(sending)
-    if run is not None or credits_refused:
-        account.send_state(link)  # (with the period's bill, and whether the team has credits, as they are now)
     return frame["exit_code"]
 
 
@@ -1153,12 +923,6 @@ def answer_instructions(link, msg):
 def reset_memory(link, sleep=time.sleep):
     """The plugin's Reset memory (clear_memory, docs/protocol.md), between runs: its memory_cleared frame, which says
     why when the memory couldn't be reset (it then stays as it was: memory.forget moves all or nothing)."""
-    going = [t for t in AFTER_RUN if t.is_alive()]
-    if going:
-        link.status("Resetting memory…")  # (the words the plugins show: no more while it waits)
-        deadline = time.time() + RESET_WAIT_SECONDS
-        for thread in going:
-            thread.join(max(0.0, deadline - time.time()))
     folder = codexmod.project_dir(codexmod.project_of(link.hello))
     for attempt in range(RESET_TRIES):
         try:
@@ -1168,9 +932,9 @@ def reset_memory(link, sleep=time.sleep):
             if attempt + 1 < RESET_TRIES:
                 sleep(1.0)
                 continue
-            if e.path == memory.LOCK:  # (another run's memory sync, in this agent service or another one)
+            if e.path == memory.LOCK:  # (another operation holding the project's memory lock)
                 return {"type": "memory_cleared", "ok": False,
-                        "message": "another run is saving or fetching this game's memory, so nothing was moved. Try "
+                        "message": "this game's memory is busy, so nothing was moved. Try "
                                    "again in a moment."}
             return {"type": "memory_cleared", "ok": False,
                     "message": f"a file of an earlier run is in use ({e.path}), so nothing was moved. Try again in a "
@@ -1311,28 +1075,9 @@ def cmd_play(link, args):
                 seen = link.current
                 answer_again(link, link.hello or {}, done)
             time.sleep(0.1)
-    deadline = time.time() + AFTER_RUN_SECONDS
-    for thread in AFTER_RUN:
-        thread.join(max(0.0, deadline - time.time()))
     if getattr(args, "game_process", None) is not None:
         processes.kill(args.game_process)  # (a build this started: it quits on its result, else it ends here)
     return code
-
-
-def finish_after_run(say=print):
-    """Wait for what the runs left going (their memory being saved, their data being sent: AFTER_RUN) before this
-    process ends, up to AFTER_RUN_SECONDS (processes.exit_with: the editor that started it has closed)."""
-    deadline = time.time() + AFTER_RUN_SECONDS
-    told = False
-    while time.time() < deadline:
-        going = [t for t in AFTER_RUN if t.is_alive()]  # (again each time: one may start just after a result)
-        if not going:
-            return
-        if not told:
-            say(f"Finishing what the last run left going (its data being saved and sent), up to "
-                f"{AFTER_RUN_SECONDS / 60:.0f} minutes")
-            told = True
-        going[0].join(min(1.0, max(0.0, deadline - time.time())))
 
 
 def cmd_run(link, args):
@@ -1342,19 +1087,13 @@ def cmd_run(link, args):
     if root not in sys.path:
         sys.path.insert(0, root)  # (so the harness can `import lib`)
     harness = runtime.load_harness(args.harness)
-    try:
-        run = start_aura_run(link, "goal", link.hello.get("project") or "game") if aura.enabled() else None
-    except aura.Refused as e:
-        print(e.message)
-        return 1
-    with run or contextlib.nullcontext():
-        if not args.no_restart:
-            game.restart()
-        game.pause(False)
-        trace = os.path.join(os.path.dirname(os.path.abspath(args.harness)), f"replay-{time.strftime('%H%M%S')}.jsonl")
-        rt = runtime.Runtime(game, harness, trace, client=runtime.jev_client(), max_seconds=args.seconds,
-                             say=link.status)
-        result = rt.run()
+    client = runtime.jev_client()
+    if not args.no_restart:
+        game.restart()
+    game.pause(False)
+    trace = os.path.join(os.path.dirname(os.path.abspath(args.harness)), f"replay-{time.strftime('%H%M%S')}.jsonl")
+    rt = runtime.Runtime(game, harness, trace, client=client, max_seconds=args.seconds, say=link.status)
+    result = rt.run()
     print(runtime.summarize(trace))
     return 0 if (result.get("status") or {}).get("state") == "done" else 1
 
@@ -1372,33 +1111,7 @@ def wanted(args):
     return ids or None
 
 
-class NoDecisions(Exception):
-    """Why a replay with live decisions can't start (no decision model to ask), as words for the user."""
-
-
-@contextlib.contextmanager
-def replay_decisions(link, project, live):
-    """Jev's client for replays deciding live (regress.replay's client), inside a run with Aura when runs go through
-    Aura (billed as a run is: its relay carries the decision model's key); None with live False (recorded decisions,
-    no model). Raises NoDecisions when there is no decision model to ask."""
-    if not live:
-        yield None
-        return
-    if not aura.enabled() and not (os.environ.get("TYPESAFE_API_KEY") or "").strip():
-        raise NoDecisions(
-            "Replaying with live decisions needs Autopilot's decision model: sign in to Aura (`autopilot login`, then "
-            "replay with --aura) or add the line TYPESAFE_API_KEY=<the key> (https://typesafe.ai) to "
-            f"{account._user_env_path()}. Or replay with --recorded: the recorded decisions, no model.")
-    try:
-        run = start_aura_run(link, "verify", (getattr(link, "hello", None) or {}).get("project") or project) \
-            if aura.enabled() else None
-    except aura.Refused as e:
-        raise NoDecisions(e.message) from None
-    with run or contextlib.nullcontext():
-        yield runtime.jev_client()
-
-
-def regress_on(game, project, args, say=print, link=None):
+def regress_on(game, project, args, say=print):
     """Replay the project's regressions (or --regressions') on game (autopilot/regress.py), their decisions made live
     by the decision model (with no agent), or the recorded ones with --recorded (no model): 0 when every one passes.
     The project's: those in the game's own folder (exported) and its memory (regress.folders). --only: those
@@ -1433,17 +1146,17 @@ def regress_on(game, project, args, say=print, link=None):
         live = not getattr(args, "recorded", False)
         retries = getattr(args, "retries", None)
         try:
-            with replay_decisions(link or getattr(game, "link", None), project, live) as client:
-                say(f"Replaying {len(regs)} regression(s) from {where}, "
-                    + ("the decision model deciding in play (no agent)" if live else
-                       "with their recorded decisions (no model)"))
-                results = regress.replay_all(game, regs, project_root=root,
-                                             frozen_lib=getattr(args, "frozen_lib", False),
-                                             seconds=getattr(args, "seconds", None), say=say,
-                                             retries=regress.RETRIES if retries is None else retries, out_dir=out,
-                                             on_event=lambda e: regress_event(args, e.pop("event"), **e),
-                                             level=getattr(args, "level", None), client=client)
-        except NoDecisions as e:
+            client = runtime.jev_client() if live else None
+            say(f"Replaying {len(regs)} regression(s) from {where}, "
+                + ("the decision model deciding in play (no agent)" if live else
+                   "with their recorded decisions (no model)"))
+            results = regress.replay_all(game, regs, project_root=root,
+                                         frozen_lib=getattr(args, "frozen_lib", False),
+                                         seconds=getattr(args, "seconds", None), say=say,
+                                         retries=regress.RETRIES if retries is None else retries, out_dir=out,
+                                         on_event=lambda e: regress_event(args, e.pop("event"), **e),
+                                         level=getattr(args, "level", None), client=client)
+        except account.JevConfigError as e:
             say(str(e))
             regress_event(args, "error", message=str(e))
             return 1
@@ -1466,7 +1179,7 @@ def cmd_regress(link, args):
     game = Game(link, codexmod.Codex.for_project(project))
     try:
         with run_holds(link):  # (the replays drive the game: another game's plugin can't take the link over)
-            return regress_on(game, project, args, link=link)
+            return regress_on(game, project, args)
     finally:
         if getattr(args, "game_process", None) is not None:
             processes.kill(args.game_process)
@@ -1587,15 +1300,13 @@ def headless_refused(args):
     return None
 
 
-def decision_key_missing():
-    """Why a run with the user's own keys can't start (its decision model has no key; a run through Aura needs none),
-    or None. Told to the user's own agent (`autopilot mcp`): the key goes in the file, never into its conversation."""
-    if aura.enabled() or (os.environ.get("TYPESAFE_API_KEY") or "").strip():
-        return None
-    return ("Autopilot needs a key for its decision model, the one that plays the game (TypeSafe: "
-            f"https://typesafe.ai). Add the line TYPESAFE_API_KEY=<the key> to {account._user_env_path()}, or enter it "
-            "in the Autopilot tab's account setup in the editor (or choose Aura there). Don't paste the key into this "
-            "conversation. Then call start_run again.")
+def decision_config_error():
+    """Tell an MCP caller where to configure the decision provider."""
+    try:
+        account.jev_settings()
+    except account.JevConfigError as e:
+        return f"{e}. Configure Jev in the editor's Autopilot settings or in that file. Then call start_run again."
+    return None
 
 
 def external_run(params):
@@ -1631,8 +1342,6 @@ def external_run(params):
         pass
     if params.get("keep_game_open") is True:  # (the game stays open for the agent's next run: cmd_serve)
         run["keep_game_open"] = True
-    if isinstance(params.get("trace"), dict):  # (where the run was asked for, as its MCP server was told)
-        run["trace"] = params["trace"]
     return run
 
 
@@ -1744,7 +1453,6 @@ def cmd_serve(link, args):
     run_choice.started_with(getattr(args, "model", None))  # (the model the run box starts on)
     send_memory_state(link)
     account.send_state(link)
-    sign_in = account.SignIn(link)  # (the plugin's requests to sign in to Aura: autopilot/account.py)
     done = []  # the command-line run's result, for a plugin that lost it and asks again (answer_again)
     lanes = Lanes()  # the runs going now
     lock = lanes.lock  # (what goes, as the tab's frames and the user's own agent's start calls see it)
@@ -1770,27 +1478,22 @@ def cmd_serve(link, args):
             with run_holds(link):
                 run_prompt(played, prompt, args.path, args.model, timeout=time_limit(run), sent=sent,
                            stop=stop.is_set, steering=steering,
-                           kind=run.get("kind") if run.get("kind") in aura.KINDS else None,
-                           play_minutes=play_minutes(run), trace=run.get("trace"), desk=desk, level=run.get("level"),
-                           # (a run box's pair names an agent: through Aura, run_prompt asks Aura for its model only
-                           # when Aura's list offers the pair, run_choice.for_aura)
-                           aura_model=None if str(run.get("agent") or "").strip() else run.get("model"),
-                           disable_premium_models=run.get("disable_premium_models") is True,
-                           thinking_level=run.get("thinking_level"),
+                           kind=run.get("kind") if run.get("kind") in RUN_KINDS else None,
+                           play_minutes=play_minutes(run), desk=desk, level=run.get("level"),
                            feed=feed if lane in (None, 1) else None, explore_minutes=explore_minutes(run),
                            design_brief=str(run.get("design_brief") or "").strip() or None,
                            keep_game_open=bool(run.get("keep_game_open")) and lane is None,
                            restart_in_place=in_place,
                            research=run.get("research") if isinstance(run.get("research"), bool) else None,
                            # (the run box's pair; none for the run on the game's command line: as before)
-                           choice=None if run is asked else {k: run[k] for k in ("agent", "model", "own")
+                           choice=None if run is asked else {k: run[k] for k in ("agent", "model")
                                                               if run.get(k) is not None})
         except Exception as e:
             print(f"The run failed: {type(e).__name__}: {e}")
             if desk is not None:
                 desk.end(f"The run failed: {e}")
             # (in the shape of the run's kind: a goal's failure is a goal not reached, with why)
-            kind = run.get("kind") if run.get("kind") in aura.KINDS else kind_by_words(prompt)
+            kind = run.get("kind") if run.get("kind") in RUN_KINDS else kind_by_words(prompt)
             failed = {"outcome": "INCONCLUSIVE" if kind == "verify" else "not_achieved",
                       "summary": f"The run failed: {e}", "evidence": []}
             sent.append({"type": "result", "result": scrub(result_frame(failed, prompt, kind))})
@@ -1847,8 +1550,7 @@ def cmd_serve(link, args):
         if not str(params.get("request") or "").strip():
             return "Say what to playtest: the request is empty."
         load_user_keys()
-        account.follow_preferences()
-        missing = decision_key_missing()
+        missing = decision_config_error()
         if missing:
             return missing
         run = external_run(params)
@@ -1927,7 +1629,7 @@ def cmd_serve(link, args):
                     feed.replay(link, int(msg.get("activity_since") or 0))
                 except (TypeError, ValueError):
                     feed.replay(link, 0)
-        elif account.handle(link, msg, sign_in):
+        elif account.handle(link, msg):
             pass
         elif kind == "start":
             if lanes.busy():
@@ -1974,7 +1676,6 @@ def cmd_serve(link, args):
 
 HTTP_HELP = ("where plugins that can't keep a WebSocket open talk over HTTP (Roblox Studio's, when its DataModels' "
              "few sockets are taken): default the next port after --port (any free port with --port 0)")
-SERVER_HELP = f"the Aura server (default: AUTOPILOT_AURA_URL, else AUTOPILOT_AURA_SERVER, else {aura.DEFAULT_URL})"
 
 
 def parser():
@@ -1988,8 +1689,6 @@ def parser():
     s.add_argument("--http-port", type=int, help=HTTP_HELP)
     s.add_argument("--project", dest="path", help=project_help)
     s.add_argument("--model", help="the language model (default: AUTOPILOT_MODEL)")
-    s.add_argument("--aura", action="store_true",
-                   help="sign in with Aura: run on your Aura plan instead of your own keys")
     s.add_argument("--exit-with", type=int, metavar="PID",
                    help="end once the process PID has ended (for a program that starts Autopilot and owns it)")
     s.add_argument("--headless", action="store_true",
@@ -2009,8 +1708,6 @@ def parser():
     p.add_argument("--model", help="the language model (default: AUTOPILOT_MODEL)")
     p.add_argument("--level", help="the level to play: a path or a name (default: the one the prompt means, as the "
                                    "agent decides, else the one open in the editor)")
-    p.add_argument("--aura", action="store_true",
-                   help="sign in with Aura: run on your Aura plan instead of your own keys")
     p.add_argument("--build", help="a built game to play the prompt on, with no editor: an Unreal packaged game, a "
                                    "Unity player or a Godot export (a Development build, which carries the plugin)")
     p.add_argument("--watch", action="store_true", help="show the game in a window (default: headless)")
@@ -2033,8 +1730,6 @@ def parser():
     r.add_argument("--seconds", type=float, default=60)
     r.add_argument("--port", type=int, default=8765)
     r.add_argument("--no-restart", action="store_true", help="go on from where the game is")
-    r.add_argument("--aura", action="store_true",
-                   help="sign in with Aura: run on your Aura plan instead of your own keys")
     rg = sub.add_parser("regress", help="replay the regressions (harnesses of CONFIRMED claims), the decision model "
                                         "deciding in play (no agent): starts the game headless (--project), a build "
                                         "of it (--build), or waits for the editor (--no-launch)")
@@ -2061,8 +1756,6 @@ def parser():
     rg.add_argument("--recorded", action="store_true",
                     help="replay the recorded decisions, with no model (for a game that plays the same each time); "
                          "by default the decision model decides in play, as it did when the claim was confirmed")
-    rg.add_argument("--aura", action="store_true",
-                    help="sign in with Aura: the decision model runs on your Aura plan instead of your own key")
     rg.add_argument("--level", help="the level to replay a regression in when it doesn't name one (one saved before "
                                     "regressions kept their level): a path such as /Game/Maps/Arena; a build starts "
                                     "in its default map, often a menu")
@@ -2081,15 +1774,7 @@ def parser():
                                    "(autopilot regress --build) and runs tests on it (autopilot play --build)")
     qa.add_argument("--build", help="the build to start with (remembered from the last time otherwise)")
     qa.add_argument("--regressions", help="the regressions folder to start with (the game's Autopilot/regressions)")
-    li = sub.add_parser("login", help="sign in to Aura on its website (for runs with Aura without the Aura app)")
-    li.add_argument("--server", help=SERVER_HELP)
-    li.add_argument("--another-account", action="store_true",
-                    help="sign in with another account: Aura's page lets you pick it rather than going on with the one "
-                         "your browser is signed in to (if it still shows that one, sign out of Aura in the browser "
-                         "and try again); the sign-in kept before is ended")
-    lo = sub.add_parser("logout", help="sign out of Aura (the sign-in `autopilot login` kept)")
-    lo.add_argument("--server", help=SERVER_HELP)
-    u = sub.add_parser("uninstall", help="remove Autopilot from this computer (shared run data already sent stays)")
+    u = sub.add_parser("uninstall", help="remove Autopilot from this computer")
     u.add_argument("--keep-memory", action="store_true", help="keep what Autopilot learned about your games")
     u.add_argument("--yes", action="store_true", help="remove without asking")
     u.add_argument("--log", help=argparse.SUPPRESS)  # (where a plugin keeps this one's output: the command's removal
@@ -2123,7 +1808,7 @@ def main(argv=None):
 
         return qa.main(args)
     if getattr(args, "exit_with", None):
-        processes.exit_with(args.exit_with, finish=finish_after_run)
+        processes.exit_with(args.exit_with)
     processes.keep_responsive()
     from dotenv import load_dotenv
 
@@ -2133,22 +1818,7 @@ def main(argv=None):
         from . import evolve
 
         return evolve.main(args)
-    # An Autopilot the Aura app starts (AUTOPILOT_AURA_URL set for it) says where it listens under Aura's own name,
-    # which only plugins set to Use with Aura read; one started with --aura is the user's own Autopilot, found as any
-    # other
-    aura.mark_app(aura.enabled() and not getattr(args, "aura", False))
-    announce_as = aura.BRAIN_FILE if aura.from_app() else bridge.BRAIN_FILE
-    # --aura: runs go through Aura whatever the first-run setup says (Aura's own server unless AUTOPILOT_AURA_URL names
-    # another); else the setup's choice decides, before every run (autopilot/account.py)
-    if getattr(args, "aura", False):
-        aura.use_default()
-    account.fix_at_start()
-    account.follow_preferences()
-    if args.cmd in ("login", "logout"):
-        server = (args.server or "").rstrip("/") or account.server()
-        if args.cmd == "logout":
-            return aura_login.main_logout(server)
-        return aura_login.main_login(server, choose_account=args.another_account)
+    announce_as = bridge.BRAIN_FILE
     if args.cmd == "codex":
         return cmd_codex(args)
     if args.cmd == "connect":
@@ -2202,7 +1872,11 @@ def main(argv=None):
         regress_event(args, "connected", project=link.hello.get("project"), host=link.hello.get("host"),
                       engine=engines.for_hello(link.hello).name)
     link = LiveLink(link)
-    return {"play": cmd_play, "run": cmd_run, "serve": cmd_serve, "regress": cmd_regress}[args.cmd](link, args)
+    try:
+        return {"play": cmd_play, "run": cmd_run, "serve": cmd_serve, "regress": cmd_regress}[args.cmd](link, args)
+    except account.JevConfigError as e:
+        print(e, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

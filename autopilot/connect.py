@@ -311,7 +311,7 @@ def connect(client, say=print, runner=None):
         "verify that the door opens with the red key.\"")
     from . import cli
 
-    missing = cli.decision_key_missing()
+    missing = cli.decision_config_error()
     if missing:
         say("Before the first run: " + missing.replace(" Then call start_run again.", ""))
     return 0 if ok else 3

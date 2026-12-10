@@ -15,19 +15,8 @@ The Autopilot tab shows a summary of it (the ``memory_state`` frame, docs/protoc
 button forgets what runs learned (``forget``): the files are moved aside, never deleted.
 
 One memory folder may be used by more than one agent service at once (two `autopilot serve`s, or one started by
-another app with the same AUTOPILOT_MEMORY), and one agent service saves a run's memory while its next run starts. So
-that they never corrupt a project's memory:
-
-- every file Autopilot writes there is written whole, in one step (``write_atomic``: a temporary file beside it, then a
-  rename): a reader, a run or a sync sees the old file or the new one, never half of one;
-- what moves files around or keeps a record of them (a sync with a stored copy, autopilot/aura_memory.py, and a Reset
-  memory) holds the project's lock (``locked``: LOCK, a file in its folder) while it does. Another waits for it, up to
-  LOCK_WAIT_SECONDS; a sync that still can't have it is skipped (the next one catches up: memory is a copy), and a
-  reset answers that the memory is in use. A lock whose holder is gone (its process ended, or LOCK_STALE_SECONDS
-  passed) is taken over.
-
-Runs themselves don't hold the lock: two runs on one game at the same time both read the memory and both write
-notes.md and lib.py (each edit reads the file as it is then), and a sync merges what either wrote. Each run has a
+another app with the same AUTOPILOT_MEMORY). Files are written by atomic replacement. A reset holds the project's
+lock while it moves files, and reports that the memory is in use if it cannot acquire the lock. Each run has a
 folder of its own (``new_run``: two that start in the same second get 20261110-172422 and 20261110-172422-2).
 """
 
@@ -43,7 +32,7 @@ import uuid
 SCRATCH = (".agent", "__pycache__")
 # write_atomic's temporary files end so: never memory (a process killed while writing leaves one)
 TEMP_SUFFIX = ".autopilot-tmp"
-LOCK = ".memory.lock"  # a project's lock (locked): in its folder, never synced
+LOCK = ".memory.lock"  # a project's lock (locked): in its folder
 LOCK_WAIT_SECONDS = 60.0  # how long locked() waits for another holder by default
 LOCK_STALE_SECONDS = 3600.0  # a lock this old is taken over whoever holds it (no sync takes this long)
 LOCK_POLL_SECONDS = 0.2
@@ -132,7 +121,7 @@ def _holder(path):
 
 
 def _stale(holder, age, alive):
-    """Whether a lock's holder is gone: its process (on this machine) ended, or the lock is older than any sync."""
+    """Whether the process holding the lock on this machine ended, or the lock expired."""
     if age > LOCK_STALE_SECONDS:
         return True
     pid = holder.get("pid")
@@ -140,15 +129,14 @@ def _stale(holder, age, alive):
 
 
 @contextlib.contextmanager
-def locked(folder, what="a memory sync", wait=LOCK_WAIT_SECONDS, sleep=time.sleep, alive=None):
-    """Hold a project's lock (LOCK in its folder) while the block runs: across processes (any agent service using this
-    memory folder) and across threads of one (it is never re-entered: one holder at a time). Waits up to `wait`
+def locked(folder, what="a memory operation", wait=LOCK_WAIT_SECONDS, sleep=time.sleep, alive=None, *, name=LOCK):
+    """Hold a folder's lock across processes and threads. Waits up to `wait`
     seconds for another holder, taking over a stale one; then raises Busy. `what`: what the holder is doing, for one
     that waits to say."""
     if alive is None:
         from .processes import alive
     os.makedirs(folder, exist_ok=True)
-    path = os.path.join(folder, LOCK)
+    path = os.path.join(folder, name)
     mine = {"pid": os.getpid(), "host": socket.gethostname(), "at": time.time(), "what": what,
             "id": uuid.uuid4().hex}
     deadline = time.monotonic() + wait
@@ -225,8 +213,6 @@ LEARNED = ("notes.md", "lib.py", "runs")
 # Where a reset puts them: beside the projects' folders, <memory>/.reset-backup/<project>/<time>/. Autopilot never reads
 # it
 RESET_BACKUP = ".reset-backup"
-# A reset not yet passed on to the copy of the memory kept with Aura (autopilot/aura_memory.py): in the project's folder
-RESET_MARK = ".memory-reset.json"
 
 
 class InUse(OSError):
@@ -238,19 +224,14 @@ class InUse(OSError):
         self.path = path
 
 
-FORGET_LOCK_SECONDS = 10.0  # how long a reset waits for a sync of the project's memory to finish (then: InUse)
+FORGET_LOCK_SECONDS = 10.0  # how long a reset waits for the project's memory lock (then: InUse)
 
 
 def forget(folder, wait=FORGET_LOCK_SECONDS):
     """Reset a game's memory, so the next run starts as on a new game: what earlier runs learned is moved, not
-    deleted, to <memory>/.reset-backup/<project>/<time>/, which Autopilot never reads; and the reset is noted
-    (RESET_MARK) so the memory kept with Aura is reset too, its files kept aside there as well. Returns how many files
-    were moved.
+    deleted, to <memory>/.reset-backup/<project>/<time>/. If a move fails, the files already moved are put back.
+    Returns the number of files moved. Raises InUse if another process holds the lock past the wait or a move fails."""
 
-    All or nothing: notes.md, lib.py and runs/ are each renamed in one step (never copied), and when one can't be
-    (InUse), those already moved are put back, so the memory stays as it was and no reset is noted. It holds the
-    project's lock (locked) while it does, waiting up to `wait` seconds for a sync to finish; InUse (path: LOCK)
-    when one is still going."""
     if not os.path.isdir(folder):
         return 0
     try:
@@ -281,7 +262,4 @@ def _forget(folder):
             os.rename(os.path.join(backup, name), os.path.join(folder, name))
         os.rmdir(backup)  # (empty again)
         raise InUse(names[len(done)], e) from e
-    if moved:
-        write_atomic(os.path.join(folder, RESET_MARK), json.dumps({"at": time.time(),
-                                                                   "backup": os.path.basename(backup)}))
     return moved

@@ -1,5 +1,5 @@
 """The user's own agent's conversation during a run (autopilot/agents/external.py), as its client keeps it on this
-computer, kept with a shared run's data (telemetry/transcript.jsonl; agent/transcript.jsonl.gz in the dataset,
+computer, kept in the run's local telemetry (telemetry/transcript.jsonl; agent/transcript.jsonl.gz in the dataset,
 docs/run-data.md). Its model calls never pass through Autopilot, so this is what there is of them.
 
     Claude Code   <CLAUDE_CONFIG_DIR, else ~/.claude>/projects/<project>/<session>.jsonl, and its subagents'

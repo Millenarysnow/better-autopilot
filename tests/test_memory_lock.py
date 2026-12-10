@@ -12,7 +12,7 @@ import time
 
 import pytest
 
-from autopilot import aura_memory, cli, memory
+from autopilot import cli, memory
 from autopilot.agents import files as filesmod
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -118,7 +118,6 @@ def test_the_lock_and_temporary_files_are_never_memory(tmp_path):
     (game / memory.LOCK).write_text("{}")
     (game / (".notes.md.abc" + memory.TEMP_SUFFIX)).write_text("half")
     assert list(memory.files(str(game))) == ["notes.md"]
-    assert not aura_memory.is_synced(memory.LOCK)
 
 
 # -- each run its own folder ----------------------------------------------------------------------------------------
@@ -270,7 +269,7 @@ def test_the_lock_holds_across_processes_and_a_killed_holders_lock_is_taken_over
             killed.kill()
 
 
-def test_a_reset_while_a_sync_holds_the_lock_moves_nothing_and_says_why(tmp_path, monkeypatch):
+def test_a_reset_while_the_lock_is_held_moves_nothing_and_says_why(tmp_path, monkeypatch):
     game = str(tmp_path / "memory" / "Farm")
     os.makedirs(os.path.join(game, "runs", "r1"))
     open(os.path.join(game, "notes.md"), "w").close()
@@ -285,5 +284,5 @@ def test_a_reset_while_a_sync_holds_the_lock_moves_nothing_and_says_why(tmp_path
         monkeypatch.setattr(cli.memory, "forget", lambda folder: real(folder, wait=0.05))
         link = type("Link", (), {"hello": {"project": "Farm"}, "status": lambda self, text: None})()
         answer = cli.reset_memory(link, sleep=lambda s: None)
-        assert answer["ok"] is False and "another run is saving" in answer["message"]
+        assert answer["ok"] is False and "this game's memory is busy" in answer["message"]
     assert memory.forget(game) == 1 and not os.path.exists(os.path.join(game, "notes.md"))  # (once it is free)

@@ -114,13 +114,11 @@ def test_claude_code_gets_the_server_the_skill_and_the_describer(no_real_assista
     assert any("claude mcp add --scope user autopilot --" in s for s in said)
 
 
-def test_connect_says_where_the_decision_models_key_goes(monkeypatch):
-    monkeypatch.delenv("TYPESAFE_API_KEY", raising=False)
-    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
+def test_connect_says_where_jev_is_configured(write_jev):
     said = []
     connect.connect("codex", say=said.append)
-    assert said[-1].startswith("Before the first run:") and "TYPESAFE_API_KEY=" in said[-1]
-    monkeypatch.setenv("TYPESAFE_API_KEY", "ts-test")
+    assert said[-1].startswith("Before the first run:") and "preferences.json: jev" in said[-1]
+    write_jev()
     said.clear()
     connect.connect("codex", say=said.append)
     assert not said[-1].startswith("Before the first run:")

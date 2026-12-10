@@ -1,6 +1,6 @@
+import json
 import os
 import sys
-import threading
 
 import pytest
 
@@ -15,17 +15,6 @@ wall_clock = pytest.mark.skipif(sys.platform == "darwin" and os.environ.get("GIT
 
 
 @pytest.fixture(autouse=True)
-def no_account_threads_left(monkeypatch):
-    """A test's sign-in, bill and model-list threads (autopilot/account.py) end inside it, while its stand-ins are
-    still in place. One left running (a sign-in thread still sending its account frame) once finished during a later
-    test, under that test's stand-ins, and asked for its bill first: the later test never saw the bill come in."""
-    yield
-    for t in threading.enumerate():
-        if t.name in ("aura-sign-in", "aura-bill", "aura-models"):
-            t.join(10)
-
-
-@pytest.fixture(autouse=True)
 def no_background_researcher(monkeypatch):
     """A test's fake episodes never wake the background researcher (agents/researcher.py): with a key in this
     machine's environment it would call a real model. Its own tests start one with a fake model."""
@@ -34,34 +23,21 @@ def no_background_researcher(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def no_dotenv(monkeypatch):
-    """Tests never load the clone's .env (runtime.py and cli.py call load_dotenv): what it set would stay in the
-    environment for every later test (its keys, AUTOPILOT_REGRESSIONS moving saved regressions into the clone's own
-    folder, AUTOPILOT_SHARE...)."""
+    """Tests never load the clone's .env or inherit its process settings."""
     import dotenv
 
     monkeypatch.setattr(dotenv, "load_dotenv", lambda *args, **kwargs: False)
 
 
 @pytest.fixture(autouse=True)
-def no_kept_aura_session(tmp_path, monkeypatch):
-    """Tests never read or write the Aura sign-in this machine keeps (autopilot/aura_login.py)."""
-    from autopilot import aura_login
-
-    path = str(tmp_path / "aura-session.json")
-    monkeypatch.setattr(aura_login, "_path", lambda: path)
-    return path
-
-
-@pytest.fixture(autouse=True)
 def no_user_settings(tmp_path, monkeypatch):
-    """Tests never read this machine's Autopilot/autopilot.env (its keys, Coding Agent, provider and
-    AUTOPILOT_AURA_SERVER) or inherit what it set."""
+    """Give each test an isolated autopilot.env and a clean coding agent configuration."""
     from autopilot import account, cli
 
     monkeypatch.setattr(cli, "load_user_keys", lambda: None)
     monkeypatch.setattr(account, "_user_env_path", lambda: str(tmp_path / "autopilot.env"))
     monkeypatch.setattr(account, "_from_user_env", {})
-    for name in ("AUTOPILOT_AURA_SERVER", "AUTOPILOT_AGENT", "AUTOPILOT_OPENCODE_PROVIDER", "AUTOPILOT_MODEL"):
+    for name in ("AUTOPILOT_AGENT", "AUTOPILOT_OPENCODE_PROVIDER", "AUTOPILOT_MODEL", "AUTOPILOT_JEV_MODEL"):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -83,64 +59,18 @@ def own_preferences(tmp_path, monkeypatch):
 
     path = tmp_path / "preferences.json"
     monkeypatch.setattr(account, "_preferences_path", lambda: str(path))
-    monkeypatch.setattr(account, "_fixed", None)
-    monkeypatch.setattr(account, "_from_preferences", False)
-    monkeypatch.setattr(account, "_bill", {"value": None, "at": 0.0, "server": None, "asking": False})
     return path
 
 
-@pytest.fixture(autouse=True)
-def no_aura_bill(monkeypatch):
-    """Tests never ask Aura for the period's bill, the team's credits or its model list (autopilot/account.py): they
-    answer what a test sets ({} = signed out: "credits" is fetch_credits' answer, (False, None) when Aura didn't say;
-    "models" fetch_models')."""
-    from autopilot import account
+@pytest.fixture
+def write_jev(own_preferences):
+    """Save a local test configuration with optional field overrides."""
+    def write(**fields):
+        jev = {"base_url": "http://127.0.0.1:9", "api_key": "test-decision-1234", "model": "jev-test", **fields}
+        own_preferences.write_text(json.dumps({"jev": jev}), encoding="utf-8")
+        return jev
 
-    answer = {}
-    monkeypatch.setattr(account, "fetch_bill", lambda link=None, http=None: answer.get("bill"))
-    monkeypatch.setattr(account, "fetch_credits", lambda link=None, http=None: answer.get("credits", (False, None)))
-    # (and Aura's model list for the run box: "models" is fetch_models' answer; by default Aura gave none)
-    monkeypatch.setattr(account, "fetch_models", lambda link=None, http=None: answer.get("models", ("later", "none")))
-    monkeypatch.setitem(account._bill, "credits", None)
-    monkeypatch.setattr(account, "_models", account.fresh_models())
-    monkeypatch.setattr(account, "_app_seen", {"fingerprint": None, "at": None})  # (who the Aura app said is on)
-    return answer
-
-
-@pytest.fixture(autouse=True)
-def no_training_uploads(monkeypatch):
-    """Tests never send a run's data anywhere (autopilot/training.py): what would have been sent is listed instead."""
-    from autopilot import training
-
-    sent = []
-    monkeypatch.setattr(training, "upload_later", lambda *args: sent.append(args))
-    return sent
-
-
-@pytest.fixture(autouse=True)
-def no_retry_waits(monkeypatch):
-    """Tests never wait between tries (autopilot/retry.py): the waits asked for are listed instead."""
-    from autopilot import retry
-
-    waits = []
-    monkeypatch.setattr(retry, "pause", waits.append)
-    return waits
-
-
-@pytest.fixture(autouse=True)
-def no_install_memory(monkeypatch):
-    """Tests never keep a memory with Aura for this install (autopilot/aura_memory.py): install_memory answers what a
-    test sets ("kept": a MemorySync), else None; "asked" lists the project keys it was asked for."""
-    from autopilot import aura_memory
-
-    answer = {"kept": None, "asked": []}
-
-    def install_memory(project, say=None):
-        answer["asked"].append(project)
-        return answer["kept"]
-
-    monkeypatch.setattr(aura_memory, "install_memory", install_memory)
-    return answer
+    return write
 
 
 @pytest.fixture(autouse=True)

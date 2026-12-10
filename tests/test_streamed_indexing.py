@@ -402,19 +402,10 @@ def test_before_the_export_has_counted_its_files_the_probe_grep_says_it_is_start
 
 
 def test_the_researcher_is_on_unless_the_run_the_plugin_or_the_environment_turns_it_off(monkeypatch):
-    from autopilot import aura
-
     monkeypatch.delenv("AUTOPILOT_RESEARCHER", raising=False)
-    monkeypatch.setattr(aura, "_app", False)
-    # Nothing chosen (an older plugin, or the switch never flipped): on, standalone, through Aura, and in the Aura
-    # app's Autopilot (what plugins set to Use with Aura reach) too
-    monkeypatch.setenv("AUTOPILOT_AURA_URL", "https://aura.example")
-    assert researchermod.enabled(None) and researchermod.enabled({"share": True})
-    aura.mark_app(True)
-    assert researchermod.enabled({"share": True})
+    assert researchermod.enabled(None) and researchermod.enabled({})
     # The Settings page's switch, said in the hello, counts when the run says nothing
     assert not researchermod.enabled({"research": False})
-    aura.mark_app(False)
     assert researchermod.enabled({"research": True})
     # The run's choice (the start frame's run `research`) wins over the hello's; only a bool counts
     assert researchermod.enabled({"research": False}, chosen=True)

@@ -286,7 +286,7 @@ class FileTools:
         data = str(content)
         if len(data.encode("utf-8")) > MAX_WRITE_BYTES:
             raise Refused(f"{path}: over {MAX_WRITE_BYTES} bytes.")
-        memory.write_atomic(full, data)  # (in one step: another run or a memory sync never reads half of it)
+        memory.write_atomic(full, data)  # (in one step: another run never reads half of it)
         return f"Wrote {self.rel(full)} ({len(data.splitlines())} lines)."
 
     def edit_file(self, path, old, new, replace_all=False):

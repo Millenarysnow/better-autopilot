@@ -23,8 +23,7 @@ plays every headless run in that one game until this server ends (or no run has 
 
 A program that runs an agent service of its own and sets this server up for its own agent says which service to use:
 AUTOPILOT_MCP_BRAIN names a brain file (what that service announced: its "control" address), and then no other service
-on the machine is looked for. It may also say where the runs its agent starts were asked for: AUTOPILOT_MCP_TRACE, a
-JSON object (a start frame's run "trace": thread_id, tool_call_id, tool), goes with every start_run.
+on the machine is looked for.
 
 Nothing but the protocol goes to stdout.
 """
@@ -101,7 +100,7 @@ WAIT_SPEC = (
 RUN_PROPERTY = {"type": "string",
                 "description": "the run's id, as start_run answered it (needed while several runs go)"}
 DESCRIBE_HERE = ("Fallback only (use your describer subagent and `frames`, as INSTRUCTIONS.md says): Autopilot's own "
-                 "vision model describes an episode's frames; it works only where the user has a key or Aura for "
+                 "vision model describes an episode's frames; it works only where the user has a key for "
                  "one. ")
 READ_ONLY = {"wait", "snapshot", "frames", "describe_frames", "read_file", "list_files", "search"}
 FILE_TOOLS = {"read_file", "list_files", "search", "write_file", "edit_file"}  # (quick, and take no game time: never
@@ -140,37 +139,20 @@ def pinned_brain():
     return (os.environ.get("AUTOPILOT_MCP_BRAIN") or "").strip() or None
 
 
-def run_trace():
-    """Where the runs this server starts were asked for (AUTOPILOT_MCP_TRACE: a JSON object), or None."""
-    try:
-        trace = json.loads(os.environ.get("AUTOPILOT_MCP_TRACE") or "null")
-    except ValueError:
-        return None
-    return trace if isinstance(trace, dict) and trace else None
-
-
 def control_urls():
-    """The running agent services' control addresses, the newest first (brain.json: the editor's; aura-brain.json: the
-    Aura app's brain, which may run beside it with no editor connected), or ([], why). With AUTOPILOT_MCP_BRAIN, the
-    service that file names and no other."""
-    from . import aura, bridge
+    """The control address from brain.json or the pinned AUTOPILOT_MCP_BRAIN file, or ([], why)."""
+    from . import bridge
 
-    pinned = pinned_brain()
-    found = []
-    for path in ([pinned] if pinned else [bridge.brain_file(name) for name in (bridge.BRAIN_FILE, aura.BRAIN_FILE)]):
-        try:
-            with open(path, encoding="utf-8") as f:
-                info = json.load(f)
-        except (OSError, ValueError):
-            continue
-        if isinstance(info, dict) and info.get("url"):
-            found.append(info)
-    if not found:
+    try:
+        with open(pinned_brain() or bridge.brain_file(), encoding="utf-8") as f:
+            info = json.load(f)
+    except (OSError, ValueError):
         return [], NOT_RUNNING
-    with_control = [i for i in found if i.get("control")]
-    if not with_control:
+    if not isinstance(info, dict) or not info.get("url"):
+        return [], NOT_RUNNING
+    if not info.get("control"):
         return [], TOO_OLD
-    return [i["control"] for i in sorted(with_control, key=lambda i: i.get("started") or 0, reverse=True)], None
+    return [info["control"]], None
 
 
 def text(t, error=False):
@@ -295,8 +277,7 @@ class Server:
 
     def first_taker(self, path, body, flag):
         """The call made on each agent service running, the newest first, until one takes it: one with no editor
-        connected, or no run going (flag), passes it on (the Aura app's brain runs beside the editor's service, and
-        may have started after it). (its address, its answer), else (None, why none took it)."""
+        connected or no run going (flag) declines it. Returns (address, answer) or (None, why none took it)."""
         urls, why = self.find()
         if not urls:
             return None, text(why, error=True)
@@ -352,8 +333,7 @@ class Server:
     def forward(self, name, args):
         """The call, made on the agent service (blocking)."""
         if name == "start_run":
-            trace = run_trace()
-            body = {**(args or {}), "client": self.client, **({"trace": trace} if trace else {})}
+            body = {**(args or {}), "client": self.client}
             headless = body.get("headless") is True
             if headless:
                 url, answer = self.start_headless(body)

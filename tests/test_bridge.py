@@ -401,8 +401,7 @@ def test_a_plugin_without_websockets_talks_over_http():
     def plugin():
         for _ in range(50):
             try:
-                peer = requests.post(base + "open?path=/v1/bridge", headers={"Authorization": "Bearer t0k"},
-                                     timeout=5).json()["peer"]
+                peer = requests.post(base + "open?path=/v1/bridge", timeout=5).json()["peer"]
                 break
             except requests.ConnectionError:
                 time.sleep(0.1)
@@ -420,7 +419,7 @@ def test_a_plugin_without_websockets_talks_over_http():
     threading.Thread(target=plugin, daemon=True).start()
     link = bridge.serve_local(port=port, wait=10, http_port=port + 1)
     try:
-        assert link.hello["project"] == "polled" and link.loopback and link.auth_token == "t0k"
+        assert link.hello["project"] == "polled" and link.loopback
         assert link.request("ping", timeout=10) == {"pong": 1} and link.game_time == 4.0
         assert got["welcome"]["session"] == link.session
         # A part on the pipe over HTTP: its "to": "brain" frames are the plugin's

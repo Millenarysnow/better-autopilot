@@ -41,9 +41,9 @@ REPEAT_SECONDS = 180
 # words to a run while it plays (a `steer` frame); "steer_mode", the frame's "mode": "hint" (the default: a note read
 # with the agent's next tool result while play goes on) or "redirect" (it also ends the episode playing now; a plugin
 # sends "mode" only when this is offered, and a frame without one is a hint); "usage", the tokens a run uses (`usage`
-# frames); "account", how runs go and the Aura sign-in the plugin may ask for (`account`, `aura_sign_in` frames:
-# autopilot/account.py); "setup", the first-run setup's choices saved for a plugin that can't write Autopilot/'s files
-# itself (`save_setup`: Roblox's); "detectors", the Settings' Bug detectors switch (a `detectors` frame sets the
+# frames); "account", the local run configuration and masked keys (autopilot/account.py); "setup", onboarding choices
+# saved for a plugin that can't write Autopilot's files itself (`save_setup`: Roblox's);
+# "detectors", the Settings' Bug detectors switch (a `detectors` frame sets the
 # project's detectors.json and is answered with a memory_state carrying "detectors": an agent service without it
 # ignores the frame and the game's detectors stay on, so a plugin shows the switch on and greyed then); "instructions",
 # the Settings' Instructions for Autopilot box (an `instructions` frame reads or writes the project's workflows/all.md:
@@ -142,10 +142,6 @@ class Link:
         self.resumes = 0  # how many times the plugin came back on a new connection
         self.rebound = []  # callables run after each rebind (the run's activity feed is sent again: autopilot/cli.py)
         self.bound = None  # the connection the link sends through now (serve_local's token for it)
-        # What the connection said about its user, for runs through Aura (autopilot/aura.py): its "Authorization:
-        # Bearer" token and its "X-Autopilot-Mode" (None when it sent none)
-        self.auth_token = None
-        self.mode = None
         # Requests answered here instead of by the plugin ({op: fn(args) -> result}): a Roblox plugin's pictures, which
         # Studio gives the agent service but not the plugin (autopilot/studio_mcp.py)
         self.local_ops = {}
@@ -420,7 +416,7 @@ def _player_of(message):
 # Frames a run sends to the plugin's tab that only one run at a time may send: the tab shows one run (its feed, status
 # line, usage and result). A game played beside the run the tab shows keeps them to itself (its run's agent and memory
 # have them; the user's own agent is told the result)
-TAB_FRAMES = ("status", "activity", "usage", "result", "run_kind", "bill", "run_started")
+TAB_FRAMES = ("status", "activity", "usage", "result", "run_kind", "run_started")
 
 
 class Lane:
@@ -547,28 +543,14 @@ def is_loopback(address):
         return False
 
 
-def connection_auth(ws):
-    """The (Authorization bearer token, X-Autopilot-Mode) a WebSocket connection was opened with, each None if
-    absent."""
-    headers = getattr(getattr(ws, "request", None), "headers", None)
-    if headers is None:
-        return None, None
-    auth = str(headers.get("Authorization") or "").strip()
-    token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
-    mode = str(headers.get("X-Autopilot-Mode") or "").strip().lower()
-    return token or None, mode or None
-
-
 BRAIN_FILE = "brain.json"
 
 
 def brain_file(name=BRAIN_FILE):
     """Where a running `autopilot serve` says where it is, for the plugins to find it whatever its port (an engine
     plugin left at its default address reads it): Autopilot/<name> in the user's settings folder (%LOCALAPPDATA% on
-    Windows, ~/Library/Application Support on macOS, $XDG_CONFIG_HOME or ~/.config elsewhere; the Unreal plugin's
-    PlaytestAura::SettingsDir names the same, not Unreal's UserSettingsDir, which is under Epic/ on macOS). `name`:
-    brain.json for an Autopilot of its own; a brain that serves another product says so under another name, which only
-    plugins set to use that product read."""
+    Windows, ~/Library/Application Support on macOS, $XDG_CONFIG_HOME or ~/.config elsewhere). A dedicated service
+    may use another filename so the editor doesn't connect to it."""
     if sys.platform == "win32":
         base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
     elif sys.platform == "darwin":
@@ -906,7 +888,6 @@ def serve_local(host="127.0.0.1", port=8765, wait=None, role="cli", announce_as=
         resumed = link is not None and not link.closed
         if resumed:
             link.loopback = is_loopback(ws.remote_address)
-            link.auth_token, link.mode = connection_auth(ws)
             link.adopt_hello(first)
             try:
                 ws.send(json.dumps({"type": "welcome", "role": role, "session": link.session,
@@ -926,7 +907,6 @@ def serve_local(host="127.0.0.1", port=8765, wait=None, role="cli", announce_as=
             link = Link(send)
             link.lanes = state.setdefault("lanes", {})  # (the games side by side carry on through a reconnect)
             link.loopback = is_loopback(ws.remote_address)
-            link.auth_token, link.mode = connection_auth(ws)
             link.session = f"local-{uuid.uuid4().hex[:12]}"
             link.bound = token
             link.feed(first)

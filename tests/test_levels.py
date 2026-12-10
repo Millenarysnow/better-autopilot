@@ -192,7 +192,7 @@ def test_a_level_that_cant_play_leaves_the_editors_own_and_the_result_says_so(no
 
 
 def test_a_runs_level_that_names_none_of_the_list_is_the_agents_to_find(no_codex):
-    """Aura's level_name, or the user's own agent's start_run level, in words: the game starts in the editor's own
+    """The user's start_run level, in words: the game starts in the editor's own
     and the agent picks the level meant from the list."""
     plugin = Plugin(UNREAL)
     _, game = cli.prepare(plugin, None, level="the third person one")

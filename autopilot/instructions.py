@@ -5,10 +5,9 @@ briefing shows under "How to play this game" (autopilot/workflows.py).
 The plugins read and write it through the agent service (an `instructions` frame, autopilot/cli.py), which knows the
 project's memory folder (codex.project_of). Autopilot's own agents' file tools read it and can't write it
 (autopilot/agents/files.py and the guards of each agent; not the harness code they write, which runs as Python:
-autopilot/sandbox.py). Like the rest of the folder, it is kept with Aura for runs through Aura
-(autopilot/aura_memory.py).
+autopilot/sandbox.py).
 
-The file's form, one rule for every writer (the plugins' box here, Aura's box): the text with spaces and line ends
+The file's form, one rule for every writer (the editor's Instructions box): the text with spaces and line ends
 stripped at both ends, every line end as "\n" (CRLF and CR become "\n"), at most LIMIT characters (Unicode code
 points, not bytes: an emoji is one) counted in that form, stored as UTF-8 with one "\n" after it. An empty text
 removes the file.

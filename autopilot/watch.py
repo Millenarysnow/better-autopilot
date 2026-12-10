@@ -116,17 +116,15 @@ def sample(frames, wall0, wall1, rate, limit=MAX_FRAMES):
 class Looker:
     """Answers questions about the recording's frames. frames: the run's vision.Frames; jev: the run's Jev client
     (None: no Jev); route: a vision model's route (vision.route), or None; provider, usage, proxied: as
-    vision.Describer's; log: a shared run's telemetry folder (each look goes to watch.jsonl there), or None."""
+    vision.Describer's; log: a run's local telemetry folder (each look goes to watch.jsonl there), or None."""
 
-    def __init__(self, frames, jev=None, route=None, provider="anthropic", usage=None, proxied=None, log=None,
-                 named=False):
+    def __init__(self, frames, jev=None, route=None, provider="anthropic", usage=None, proxied=None, log=None):
         self.frames = frames
         self.jev = jev
         self.route = route
         self.provider = provider
         self.usage = usage
         self.proxied = proxied
-        self.named = named
         self.log = log
         self.jev_failed = 0  # Jev's answers about pictures failing in a row
         self.jev_error = None  # why Jev's last answer about pictures failed (for the trace, once)
@@ -189,7 +187,7 @@ class Looker:
         if not frames:
             return None
         parts = vision.frame_parts(frames) + [("text", question)]
-        wire = vision.Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied, named=self.named)
+        wire = vision.Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied)
         text, model, usage = wire.ask(parts, vision.SYSTEM, 600, vision.EFFORT)
         self.route = wire.route
         with self.lock:
@@ -245,7 +243,7 @@ class Looker:
         if facts:
             parts.append(("text", "What the game's numbers say now: " + json.dumps(facts, default=str)[:1500]))
         parts.append(("text", "Questions:\n" + "\n".join(asked)))
-        wire = vision.Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied, named=self.named)
+        wire = vision.Wire(self.route, self.provider, usage=self.usage, proxied=self.proxied)
         text, model, usage = wire.ask(parts, SYSTEM, 800, vision.EFFORT)
         self.route = wire.route
         with self.lock:

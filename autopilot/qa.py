@@ -6,8 +6,8 @@ the game's own folder (Autopilot/regressions), which goes into source control wi
 of the game (a Development build: Unreal packaged, Unity player, Godot export) and that folder, and presses Replay:
 the window runs `autopilot regress --build <exe> --regressions <folder> --events`, which starts the build (in a
 window to watch, or headless), replays the regressions (their saved harnesses, the decision model deciding in play as
-it did when each claim was confirmed: Aura's, with the machine signed in to Aura, else the TypeSafe key in
-autopilot.env; or, ticked, the recorded decisions with no model) and ends the build; the window lists each one's
+it did when each claim was confirmed, using Jev from preferences.json, or replaying the recorded decisions if
+selected), and ends the build. The window lists each
 result as it comes (ok, FAIL with why; up to 3 tries each, ticked; FLAKY: with recorded decisions, passed only on a
 retry) and what changed (not compared), and keeps the results and the replays' traces in a folder of their
 own (Open results).

@@ -143,7 +143,6 @@ def test_a_plugin_without_the_op_doesnt_stop_the_run(mem, capsys):
 
 def test_not_a_bug_mutes_the_finding_for_the_project_and_tells_the_game(mem, monkeypatch):
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
     monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: None)
     link = Plugin([{"type": "feedback", "signature": "out_of_world:BP_Tree", "verdict": "not_a_bug"},
                    {"type": "feedback", "signature": "out_of_world:BP_Tree", "verdict": "not_a_bug"},
@@ -160,7 +159,6 @@ def test_the_bug_detectors_switch_turns_them_off_for_the_project_and_says_how_th
     # The Autopilot tab's Settings switch: a `detectors` message; detectors.json keeps it (what was muted stays), the
     # game is told at once, and memory_state's "detectors" says how it is now
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
     assert detectors.enabled(str(mem))  # (on, with no file)
     detectors.mute(str(mem), "hitch")
     link = Plugin([{"type": "detectors", "enabled": False},
@@ -309,7 +307,6 @@ class NeverEnds:
 def test_stop_during_the_wait_for_the_export_ends_the_run_cleanly(mem, tmp_path, monkeypatch, capsys):
     # (the user chose to wait for the game's files to be indexed, then pressed Stop: the wait ends, nothing is played,
     # and the run ends as a stopped run with its report and result; the game is let go and closed)
-    monkeypatch.delenv("AUTOPILOT_AURA_URL", raising=False)
     monkeypatch.delenv("AUTOPILOT_WAIT_FOR_INDEX", raising=False)
     monkeypatch.setattr(codex, "POLL_SECONDS", 0.01)
     indexers = []

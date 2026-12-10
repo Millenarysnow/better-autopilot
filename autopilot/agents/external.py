@@ -21,7 +21,7 @@ on a slow call: Codex after 60 s) and gives the result to the next `wait`.
 
 Looking at the picture: the user's agent hands an episode's frames (`frames`, JPEGs) to a subagent of its own told
 only open questions (docs/architecture.md, "Looking at the picture"), so the description comes from the user's plan
-too. describe_frames (Autopilot's own vision model) stays a fallback, where the run has a key or Aura for one. In a
+too. describe_frames (Autopilot's own vision model) stays a fallback, where the run has a key for it. In a
 game of several players whose plugin records each one, both take `player` for another player's view (its times on
 player 1's clock, as the summary's t=), and the report's answer names each player's video of the episode
 (Session.players_videos), for the user's agent to tell the user.
@@ -62,7 +62,7 @@ REQUEST = "REQUEST.md"  # in the run's folder: the request and its briefing, as 
 IDLE_SECONDS = 20 * 60
 # What the run waits for a call still going when it ends (the user stopped it: the episode ends soon)
 END_GRACE = 30.0
-# After the report, before the agent's transcript is kept (a shared run): its client writes the report's result first
+# The agent's client writes the report result before the transcript is kept in local telemetry.
 TRANSCRIPT_DELAY = 3.0
 # Runs that have ended whose desks are kept (their frames still answer a describer), the latest ones
 KEPT_ENDED = 20
@@ -108,7 +108,7 @@ general-purpose one. In Codex spawn the `frame_describer` agent when there is on
 this conversation forked into it. Hold its description against what true and false would look like, written down
 before you asked; a request about how something looks is CONFIRMED or DENIED only on such a description (report it
 with visual: true). describe_frames, Autopilot's own describer, is a fallback for when no subagent of yours can take
-pictures: it works only where the user has a key (or Aura) for one.
+pictures: it works only where the user has a key for it.
 
 ## Reviewing an episode with a subagent
 
@@ -155,8 +155,7 @@ FRAMES_SPEC = (
                                       "player": {"type": "integer"}}})
 
 
-# describe_frames' fallback (Autopilot's own vision model): the first provider the user has a key for (Anthropic's
-# through Aura: a run through Aura sets its relay as the Anthropic key)
+# The fallback vision model uses the first provider the user has a key for.
 FALLBACK_PROVIDERS = (("anthropic", ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")), ("openai", ("OPENAI_API_KEY",)),
                       ("openrouter", ("OPENROUTER_API_KEY",)), ("opencode", ("OPENCODE_API_KEY",)),
                       ("google", ("GEMINI_API_KEY", "GOOGLE_GENERATIVE_AI_API_KEY", "GOOGLE_API_KEY")))
@@ -502,7 +501,7 @@ def implement(game, project, prompt, run_id=None, say=None, client=None, model=N
 
 
 def keep_transcript(session, desk, started):
-    """A shared run (its telemetry/ folder is there): the user's agent's conversation during the run, as its client
+    """Keep the user's agent's conversation during the run, as its client
     keeps it on this computer, in telemetry/transcript.jsonl (autopilot/transcripts.py)."""
     from ..telemetry import TELEMETRY
 
@@ -514,5 +513,5 @@ def keep_transcript(session, desk, started):
     try:
         kept = transcripts.keep(desk.marker, started, os.path.join(folder, transcripts.FILE))
         session.note(f"transcript: {kept or 'not found'}")
-    except Exception as e:  # noqa: BLE001 - shared run data is never what a run waits on
+    except Exception as e:  # noqa: BLE001 - a transcript failure doesn't fail the run
         session.note(f"transcript couldn't be kept: {type(e).__name__}: {e}")

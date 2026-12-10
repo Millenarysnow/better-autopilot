@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 def default_memory(here=HERE):
     """memory/ in the repository when Autopilot runs from a checkout of it; installed (a wheel: `uv tool install`, the
-    standalone installer, the Aura app), Autopilot/memory in the user settings folder, beside brain.json."""
+    standalone installer), Autopilot/memory in the user settings folder, beside brain.json."""
     if os.path.exists(os.path.join(here, "pyproject.toml")) and os.path.isdir(os.path.join(here, "autopilot")):
         return os.path.join(here, "memory")
     return bridge.brain_file("memory")

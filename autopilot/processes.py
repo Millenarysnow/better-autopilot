@@ -15,7 +15,7 @@ killed:
                What the last run left going (its data being saved and sent: `finish`) is waited for first.
     keep_responsive()  on macOS, ask the system not to treat this process as one that can wait (App Nap, timer
                coalescing): the runtime steps every 50 ms or so, and a process started in the background by another
-               app (the Aura client) could otherwise get its timers stretched.
+               app could otherwise get its timers stretched.
 """
 
 import atexit

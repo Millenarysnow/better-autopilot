@@ -1,11 +1,10 @@
-"""A shared run as it is sent: one self-contained folder per run, the same layout every time, cleaned of
+"""A local export of telemetry: one self-contained folder per run, the same layout every time, cleaned of
 secrets and personal details (autopilot/redact.py). docs/run-data.md says what each file holds;
 tools/training_data.py reads it.
 
     runs/<run id>-<uid>/
         run.json                       the manifest: what the run was, its outcome and usage, the id of the codex it
-                                       saw, how much was redacted, and every other file with its size and MD5 (sent
-                                       last: a run without it hasn't arrived whole)
+                                       saw, how much was redacted, and every other file with its size and MD5
         prompt.txt, report.json        the request and the agent's report (its `recording` and `recordings` name the
                                        videos where the run kept them, relative to its folder: telemetry/media/...,
                                        not this layout)
@@ -22,7 +21,7 @@ tools/training_data.py reads it.
         episodes/<n>/harness.py        the harness episode n ran
         episodes/<n>/summary.txt       the summary of episode n the agent read
         episodes/<n>/recording.mp4     what the game showed while episode n played, to its end (held a second): player
-                                       1's (other players' videos, recording-<n>-p<k>.mp4, aren't sent)
+                                       1's (other players' videos, recording-<n>-p<k>.mp4, are skipped by this export)
         episodes/<n>/frames.jsonl.gz   each of its video frames' game and wall time (episodes/<n>/frames/: the
                                        pictures as JPEGs, for a run that couldn't make a video)
         memory/before/, memory/after/  notes.md and lib.py as the run found and left them
@@ -35,7 +34,7 @@ are in its calls (agent/llm.jsonl.gz).
 
     export_run(run_dir, out, redactor)   one run into out/ (text files written there, binaries left where they are)
     codex_id(project)                    the id of the project's codex as it is now
-    python -m autopilot.dataset <memory/project> <out>   every shared run of a project, as it would be sent
+    python -m autopilot.dataset <memory/project> <out>   every run of a project with telemetry
 """
 
 import base64
@@ -104,8 +103,8 @@ def run_prefix(run_dir, manifest=None):
     return f"runs/{run_id}-{run_uid(manifest, run_id)}/"
 
 
-def shared_runs(project):
-    """The project's runs whose data was shared (they have telemetry/run.json), oldest first: [(run dir, manifest)]."""
+def telemetry_runs(project):
+    """The project's runs with telemetry/run.json, oldest first: [(run dir, manifest)]."""
     runs = os.path.join(project, "runs")
     out = []
     for name in sorted(os.listdir(runs)) if os.path.isdir(runs) else []:
@@ -241,14 +240,14 @@ def project_path(run_dir):
 
 
 def export_run(run_dir, out, redactor=None):
-    """A shared run (one with telemetry/run.json) cleaned into out/: its text files written there, its pictures and
+    """A run with telemetry/run.json exported to out/: its text files written there, its pictures and
     video left where they are. Returns the manifest (also written to out/run.json), whose `files` list every file
     with its `source` on this machine (dropped from run.json). redactor: by default, this machine's, knowing where the
     project is (its project.json)."""
     redactor = redactor or Redactor(project=project_path(run_dir))
     local = _json(os.path.join(run_dir, TELEMETRY, "run.json"))
     if not isinstance(local, dict):
-        raise ValueError(f"{run_dir}: not a shared run (no {TELEMETRY}/run.json)")
+        raise ValueError(f"{run_dir}: no {TELEMETRY}/run.json")
     run_id = os.path.basename(os.path.normpath(run_dir))
     files, dropped, names = [], 0, {}
     for src, dst, how in plan(run_dir):
@@ -276,7 +275,6 @@ def export_run(run_dir, out, redactor=None):
         "schema": SCHEMA, "dataset": "autopilot.run",
         "run": run_id, "run_uid": run_uid(local, run_id),
         "project": local.get("project"), "kind": local.get("kind"), "prompt": local.get("prompt"),
-        "channel": "aura" if local.get("through_aura") else "own_keys", "aura_run": local.get("aura_run"),
         "started": local.get("started"), "ended": local.get("ended"),
         "autopilot": local.get("autopilot"), "engine": local.get("engine"), "agent": agent,
         "outcome": local.get("outcome"), "usage": local.get("usage"), "recording": local.get("recording"),
@@ -300,11 +298,11 @@ def export_run(run_dir, out, redactor=None):
 
 
 def export_project(project, out):
-    """Every shared run of a project, as it would be sent, into out/ (runs/...). Returns the manifests."""
+    """Export every run of a project with telemetry to out/ (runs/...). Returns the manifests."""
     import shutil
 
     manifests = []
-    for run_dir, local in shared_runs(project):
+    for run_dir, local in telemetry_runs(project):
         target = os.path.join(out, *run_prefix(run_dir, local).strip("/").split("/"))
         m = export_run(run_dir, target)
         for f in m["files"]:

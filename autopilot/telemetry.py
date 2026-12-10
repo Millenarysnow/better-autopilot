@@ -1,19 +1,7 @@
-"""What a run used and did: the tokens of every model call (for the plugin's Settings page), and, when the run's data is
-shared, every call in full (docs/run-data.md).
+"""Local run telemetry: model usage, call logs, recordings and the run manifest.
 
-    Usage       tokens per model, as the plugin's `usage` message carries them (docs/protocol.md, Usage).
-    CountingJev the decision model's client, counting each call's tokens.
-    LLMProxy    a proxy on this machine between the agent and its language model's API: each call goes through
-                unchanged (to the provider, or to Aura's relay for a run through Aura) and is counted, and, when
-                shared, written whole to telemetry/llm.jsonl (the request as sent, but for its pictures' data, and the
-                response as the model gave it).
-    RunTelemetry one run's: the above, the plugin told the usage as it grows, the recording (autopilot/media.py: every
-                run's, for the plugin's report; kept with the data when shared), and at the end telemetry/run.json,
-                the run's manifest (its `recording`: media.Recorder.summary; in a game of several players
-                `recording.players`, each other player's recording by player, with its `player` and `fps`).
-
-The decision model's calls are written by the runtime itself (autopilot/runtime.py, telemetry/decisions<n>.jsonl),
-beside the episode's trace: it is where each call's observation and the action taken are known.
+Usage is sent to the editor as the run plays. The local proxy counts LLM calls and logs their request and response
+bodies without image data. The runtime logs decisions next to their episode traces (autopilot/runtime.py).
 """
 
 import gzip
@@ -39,20 +27,6 @@ UPSTREAMS = {"anthropic": "https://api.anthropic.com", "openai": "https://api.op
 HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "trailers",
        "transfer-encoding", "upgrade", "host", "content-length", "accept-encoding", "content-encoding"}
 UPSTREAM_TIMEOUT = (15, 900)  # (connect, read between bytes) seconds
-
-
-def sharing(hello):
-    """Whether a run's data is shared: the user didn't say no in the plugin (hello `share`) or in the environment
-    (AUTOPILOT_SHARE=0). A run through Aura also needs the user's Aura account to allow it (autopilot/training.py)."""
-    if (os.environ.get("AUTOPILOT_SHARE") or "").strip() == "0":
-        return False
-    if (hello or {}).get("engine") == "roblox":
-        from . import account
-
-        # Studio cannot read preferences.json; its cached hello must never override a saved opt-out.
-        if account.preferences().get("share_data") is False:
-            return False
-    return (hello or {}).get("share", True) is not False
 
 
 # -- tokens ---------------------------------------------------------------------------------------------------------
@@ -240,7 +214,7 @@ class SSE:
 
 class LLMProxy:
     """A proxy on 127.0.0.1 in front of language model APIs: http://127.0.0.1:<port>/<provider>/... goes to that
-    provider's API root as given (Aura's relay, a gateway, or the provider). Counts each call's tokens in `usage`, and
+    provider's API root as given (a gateway or the provider). Counts each call's tokens in `usage`, and
     with `path`, writes each call to it whole (JSON lines). Headers (the keys) are never written."""
 
     def __init__(self, usage, path=None):
@@ -422,19 +396,14 @@ BASE_URL = "{}_BASE_URL"
 
 
 class RunTelemetry:
-    """One run's usage and, when shared, its data. Use as `with RunTelemetry(...) as tel:` around the agent's work
-    (inside a run through Aura, so its relay is what the proxy sends to); pass `tel.jev(client)` as the decision
-    model's client. On leaving: the recording stops, the plugin gets the final usage, and (shared) telemetry/run.json
-    is written and the call logs are compressed."""
+    """Count the run's model calls and keep its logs and recordings on this computer."""
 
-    def __init__(self, link, run_dir, run_id, project, prompt, kind, share, providers=("anthropic",), info=None):
+    def __init__(self, link, run_dir, run_id, project, prompt, kind, providers=("anthropic",)):
         self.link = link
         self.run_dir = run_dir
         self.dir = os.path.join(run_dir, TELEMETRY)
         self.run_id, self.project, self.prompt, self.kind = run_id, project, prompt, kind
-        self.share = share
         self.providers = providers
-        self.info = dict(info or {})
         self.usage = Usage()
         self.proxy = None
         self.recorder = None
@@ -446,22 +415,19 @@ class RunTelemetry:
         self.report = None
 
     def __enter__(self):
-        if self.share:
-            os.makedirs(self.dir, exist_ok=True)  # (its being there tells the runtime to keep each decision whole)
-            self.keep_memory("memory_before")
+        os.makedirs(self.dir, exist_ok=True)
+        self.keep_memory("memory_before")
         try:
-            self.proxy = LLMProxy(self.usage, os.path.join(self.dir, "llm.jsonl") if self.share else None)
+            self.proxy = LLMProxy(self.usage, os.path.join(self.dir, "llm.jsonl"))
             for provider in self.providers:
                 self._route(provider)
         except Exception as e:  # noqa: BLE001 - the run goes on uncounted
             print(f"note: the language model's calls aren't counted: {type(e).__name__}: {e}")
         threading.Thread(target=self._tell, name="usage", daemon=True).start()
-        # Every run is recorded, for the plugin's report: a shared run's with its data, another's in the run's own
-        # media/ folder (never synced or sent: aura_memory.is_telemetry). Godot's report plays it as a flipbook
         from .media import Recorder
 
         engine = (getattr(self.link, "hello", None) or {}).get("engine")
-        self.recorder = Recorder(self.link, self.dir if self.share else self.run_dir, flipbook=engine == "godot")
+        self.recorder = Recorder(self.link, self.dir, flipbook=engine == "godot")
         self.recorder.start()
         return self
 
@@ -475,17 +441,6 @@ class RunTelemetry:
         self.proxy.route(provider, upstream)
         self._saved_env.setdefault(var, os.environ.get(var))
         os.environ[var] = self.proxy.url(provider)
-
-    def add_provider(self, provider):
-        """Count a provider the run's agent uses from now on (a run that went on with another agent)."""
-        if provider in self.providers:
-            return
-        self.providers = (*self.providers, provider)
-        if self.proxy is not None:
-            try:
-                self._route(provider)
-            except Exception as e:  # noqa: BLE001 - its calls go on uncounted
-                print(f"note: {provider}'s calls aren't counted: {type(e).__name__}: {e}")
 
     def recording(self, episode=None):
         """The run's recording as the result tells the plugin (media.Recorder.shown: episode's, the one the report
@@ -526,16 +481,13 @@ class RunTelemetry:
     def jev(self, client):
         return CountingJev(client, self.usage) if client is not None else None
 
-    def describer(self, agent_model=None, provider=None, model=None):
-        """The run's describe_frames (autopilot/vision.py): the recording's frames, described by a vision model of
-        `provider` (by default the agent's, the first of providers), through this run's proxy where it has one.
-        model: the one Aura named for the run (no other is used then)."""
+    def describer(self, agent_model=None):
+        """Describe the run's frames with a vision model of the agent's provider."""
         from .vision import Describer
 
-        provider = provider or (self.providers[0] if self.providers else "anthropic")
-        return Describer(self.recorder, provider, agent_model, model=model,
-                         usage=self.usage, proxied=self.proxy.url("") if self.proxy else None,
-                         log=self.dir if self.share else None)
+        provider = self.providers[0] if self.providers else "anthropic"
+        return Describer(self.recorder, provider, agent_model,
+                         usage=self.usage, proxied=self.proxy.url("") if self.proxy else None, log=self.dir)
 
     def _tell(self):
         """The plugin told the usage as it grows (at most every USAGE_EVERY seconds)."""
@@ -563,13 +515,12 @@ class RunTelemetry:
         if self.proxy is not None:
             self.proxy.close()
         self.send_usage(final=True)
-        if self.share:
-            try:
-                self.keep_memory("memory_after")
-                self.write_manifest()
-                compress(self.dir)
-            except Exception as e:  # noqa: BLE001
-                print(f"note: the run's data couldn't be finished: {type(e).__name__}: {e}")
+        try:
+            self.keep_memory("memory_after")
+            self.write_manifest()
+            compress(self.dir)
+        except Exception as e:  # noqa: BLE001
+            print(f"note: the run's data couldn't be finished: {type(e).__name__}: {e}")
         return False
 
     def keep_memory(self, name):
@@ -582,10 +533,7 @@ class RunTelemetry:
                 shutil.copy2(src, os.path.join(self.dir, name, file))
 
     def write_manifest(self):
-        """telemetry/run.json: what the run was, what it used, and its files (docs/run-data.md). Its being there
-        says the run's data was shared: only such runs are sent (autopilot/training.py). Its `recording` is player
-        1's (counts and each episode's video), with `players` (each other player's, by player) in a game of several
-        players."""
+        """Write the local run manifest and its recording summary, including other players' recordings."""
         from . import __version__, dataset
 
         hello = getattr(self.link, "hello", None) or {}
@@ -593,7 +541,7 @@ class RunTelemetry:
         manifest = {
             "schema": SCHEMA, "run": self.run_id, "run_uid": self.uid, "project": self.project, "kind": self.kind,
             "prompt": self.prompt,
-            # (the codex the run saw, by id: sent with the run while the project's codex is still that one)
+            # The ID of the codex the run saw.
             "codex": dataset.codex_id(os.path.dirname(os.path.dirname(self.run_dir))),
             "started": round(self.started, 3), "ended": round(time.time(), 3),
             "autopilot": {"version": __version__, "python": platform.python_version(), "platform": sys.platform},
@@ -606,7 +554,6 @@ class RunTelemetry:
             "recording": self.recorder.summary() if self.recorder else None,
             "clock": CLOCK,
             "episodes": episode_spans(self.run_dir),
-            **self.info,
         }
         with open(os.path.join(self.dir, "run.json"), "w", encoding="utf-8") as f:
             json.dump(manifest, f, indent=1, default=str)

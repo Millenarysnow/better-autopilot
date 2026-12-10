@@ -99,28 +99,3 @@ def test_exit_with_finishes_what_must_not_be_cut_short_before_ending(tmp_path):
     finally:
         processes.kill(owner)
         processes.kill(autopilot)
-
-
-def test_finish_after_run_waits_for_what_the_runs_left_going(monkeypatch):
-    import threading
-    import time
-
-    from autopilot import cli
-
-    monkeypatch.setattr(cli, "AFTER_RUN", [])
-    said = []
-    started = time.time()
-    cli.finish_after_run(say=said.append)
-    assert said == [] and time.time() - started < 0.5  # (nothing going: at once)
-    sending = threading.Thread(target=time.sleep, args=(1.0,))
-    sending.start()
-    cli.AFTER_RUN.append(sending)
-    cli.finish_after_run(say=said.append)
-    assert not sending.is_alive() and len(said) == 1
-    monkeypatch.setattr(cli, "AFTER_RUN_SECONDS", 0.3)
-    stuck = threading.Thread(target=time.sleep, args=(3.0,), daemon=True)
-    stuck.start()
-    cli.AFTER_RUN.append(stuck)
-    started = time.time()
-    cli.finish_after_run(say=said.append)
-    assert time.time() - started < 1.5  # (up to AFTER_RUN_SECONDS, not for ever)

@@ -1,6 +1,6 @@
 """What is taken out of a run's data before it is shared (autopilot/dataset.py, docs/run-data.md).
 
-    secrets    API keys and tokens by their shape (Anthropic, OpenAI, Aura's run and install tokens, Google, AWS,
+    secrets    API keys and tokens by their shape (Anthropic, OpenAI, legacy run and install tokens, Google, AWS,
                GitHub, Slack, JWTs, PEM private keys, `Bearer ...`), the values of this machine's secret environment
                variables, and any value assigned to a secret-sounding name (`SecurityToken=...`, `"api_key": "..."`):
                each becomes `[secret]`

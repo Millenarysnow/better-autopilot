@@ -11,7 +11,7 @@ import requests
 from websockets.exceptions import InvalidStatus
 from websockets.sync.client import connect
 
-from autopilot import account, aura, bridge, telemetry
+from autopilot import account, bridge
 
 
 @pytest.fixture
@@ -142,50 +142,35 @@ def test_dev_control_rejects_origins_and_simple_forms_without_evaluating():
         server.server_close()
 
 
-def test_setup_and_account_reporting_do_not_change_active_run_environment(monkeypatch, tmp_path, own_preferences):
-    monkeypatch.setattr(aura, 'client_session', lambda *a, **k: (None, None))
-    own_preferences.write_text(json.dumps({'access': 'aura', 'share_data': False}))
-    monkeypatch.setattr(account, '_from_preferences', True)
-    monkeypatch.setenv('AUTOPILOT_AURA_URL', 'https://relay.invalid')
-    monkeypatch.setenv('TYPESAFE_API_KEY', 'dummy-active-run-token')
-    monkeypatch.setenv('ANTHROPIC_BASE_URL', 'https://relay.invalid/anthropic')
-    monkeypatch.setattr(account, '_user_env_path', lambda: str(tmp_path / 'autopilot.env'))
+def test_setup_and_account_reporting_do_not_change_active_run_environment(monkeypatch, write_jev):
+    write_jev()
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "active-llm-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "https://gateway.invalid/anthropic")
     sent = []
-    link = types.SimpleNamespace(loopback=True, send=sent.append, hello={'engine': 'roblox', 'share': False})
+    link = types.SimpleNamespace(loopback=True, send=sent.append, hello={"engine": "roblox"})
     before = dict(account.os.environ)
-    account.handle(link, {'type': 'save_setup', 'access': 'own_keys', 'coding_agent': 'claude',
-                          'keys': {'decision': 'dummy-next-run-key'}}, None)
-    assert sent[0] == {'type': 'setup_saved', 'ok': True}
-    assert sent[-1]['mode'] == 'own_keys'
+    account.handle(link, {"type": "save_setup", "coding_agent": "claude",
+                          "jev": {"base_url": "https://jev.invalid", "model": "model", "api_key": "next-jev-key"},
+                          "keys": {"llm": "next-llm-key"}})
+    assert sent[0] == {"type": "setup_saved", "ok": True}
+    assert sent[-1]["mode"] == "own_keys"
     assert dict(account.os.environ) == before
     account.load_user_settings()
-    account.follow_preferences()
-    assert account.os.environ['TYPESAFE_API_KEY'] == 'dummy-next-run-key'
-    assert 'AUTOPILOT_AURA_URL' not in account.os.environ
+    assert account.os.environ["ANTHROPIC_API_KEY"] == "next-llm-key"
+    assert account.jev_settings()["api_key"] == "next-jev-key"
 
 
-def test_roblox_opt_out_is_authoritative_and_explicit_changes_persist(monkeypatch, own_preferences):
-    monkeypatch.delenv('AUTOPILOT_SHARE', raising=False)
-    monkeypatch.setattr(aura, 'client_session', lambda *a, **k: (None, None))
-    own_preferences.write_text(json.dumps({'access': 'own_keys', 'share_data': False, 'unrelated': 1}))
-    hello = {'engine': 'roblox', 'share': True}
-    assert not telemetry.sharing(hello)
-    assert account.state()['share_data'] is False
+@pytest.mark.parametrize("peer", [None, False])
+def test_roblox_settings_cannot_be_written_by_a_non_loopback_peer(own_preferences, write_jev, peer):
+    write_jev()
+    before = own_preferences.read_bytes()
     sent = []
-    link = types.SimpleNamespace(loopback=True, hello=hello, send=sent.append)
-    account.handle(link, {'type': 'save_preferences', 'share': True}, None)
-    assert sent[0] == {'type': 'preferences_saved', 'ok': True}
-    assert telemetry.sharing(hello)
-    assert account.preferences() == {'access': 'own_keys', 'share_data': True, 'unrelated': 1}
-    account.handle(link, {'type': 'save_preferences', 'share': False}, None)
-    assert hello['share'] is False and not telemetry.sharing(hello)
-    account.handle(link, {'type': 'save_preferences', 'share': True}, None)
-    monkeypatch.setenv('AUTOPILOT_SHARE', '0')
-    assert not telemetry.sharing(hello)
-    for peer in (None, False):
-        link.loopback = peer
-        account.handle(link, {'type': 'save_preferences', 'share': False}, None)
-        assert account.preferences()['share_data'] is True
+    link = types.SimpleNamespace(loopback=peer, hello={"engine": "roblox"}, send=sent.append)
+    for frame, reply in (({"type": "save_preferences", "jev": {"model": "other"}}, "preferences_saved"),
+                         ({"type": "save_setup", "jev": {"model": "other"}}, "setup_saved")):
+        assert account.handle(link, frame)
+        assert sent[-2]["type"] == reply and sent[-2]["ok"] is False
+    assert own_preferences.read_bytes() == before
 
 
 def test_last_pipe_member_leaving_cannot_remove_a_new_joiner():

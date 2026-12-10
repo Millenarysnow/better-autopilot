@@ -141,7 +141,7 @@ def test_the_coding_agent_named_runs_whatever_the_provider(monkeypatch):
     monkeypatch.setenv("AUTOPILOT_OPENCODE_PROVIDER", "openrouter")
     assert agents.select() is claude_code
     monkeypatch.setenv("AUTOPILOT_AGENT", "opencode")
-    assert agents.select() is opencode and agents.select("claude") is claude_code  # (a run through Aura names it)
+    assert agents.select() is opencode and agents.select("claude") is claude_code
 
 
 @pytest.mark.parametrize("provider,key,model", [

@@ -1,6 +1,6 @@
 """The user's instructions for Autopilot (autopilot/instructions.py): the project's workflows/all.md, read and written
 by the plugins' Settings box through the agent service (an `instructions` frame), shown in every briefing as "How to
-play this game", never written by Autopilot's own agents, and kept with Aura like the rest of the project's memory."""
+play this game", never written by Autopilot's own agents."""
 
 import asyncio
 import json
@@ -8,11 +8,10 @@ import os
 import types
 
 import pytest
-from test_aura_memory import Storage, read, write
 from test_detectors import Plugin
 from test_opencode import decide
 
-from autopilot import aura_memory, bridge, cli, codex, instructions, memory, workflows
+from autopilot import bridge, cli, codex, instructions, memory, workflows
 from autopilot.agents import claude_code as cc
 from autopilot.agents import opencode
 from autopilot.agents import session as sessionmod
@@ -92,7 +91,6 @@ def _answers(link):
 @pytest.fixture
 def quiet(monkeypatch):
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
 
 
 def test_the_agent_service_offers_the_call_in_its_welcome():
@@ -226,52 +224,6 @@ def test_opencodes_rules_refuse_the_users_instructions(tmp_path):
         assert decide(rules, "edit", f"{full}/{rel}") == "deny", rel
 
 
-# Team sync (autopilot/aura_memory.py, unchanged): the file is synced; which edit wins
-
-def test_team_sync_carries_the_instructions(tmp_path):
-    assert aura_memory.is_synced("workflows/all.md")
-    folder = str(tmp_path / "Game")
-    instructions.write(folder, "words")
-    write(folder, "project.json", "{}")
-    assert "workflows/all.md" in aura_memory.synced_files(folder)
-    assert "project.json" not in aura_memory.synced_files(folder)
-    assert not aura_memory.is_learned("workflows/all.md")  # (so not merged by line, and kept by a Reset memory)
-
-
-@pytest.fixture
-def storage():
-    s = Storage()
-    yield s
-    s.server.shutdown()
-
-
-def test_an_edit_reaches_the_other_machine_at_its_next_run(storage, tmp_path):
-    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
-    instructions.write(a, "from a")
-    storage.sync().save(a)  # (after a's run)
-    storage.sync().restore(b)  # (before b's run)
-    assert instructions.read(b) == "from a"
-
-
-def test_both_machines_edit_it_the_first_saved_wins_and_the_other_is_kept_aside(storage, tmp_path):
-    # Both changed it since they last agreed: the copy stored with Aura (the machine whose run saved first) is taken,
-    # whichever edit was made later; the other machine's is moved to <memory>/.restore-backup/<project>/<time>/,
-    # which nothing reads
-    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
-    instructions.write(a, "shared")
-    storage.sync().save(a)
-    storage.sync().restore(b)
-    instructions.write(a, "edited on a")
-    instructions.write(b, "edited on b, later")
-    storage.sync().save(a)  # (a's run ends first)
-    storage.sync().save(b)  # (b's run ends: its own edit is replaced by a's)
-    assert instructions.read(a) == instructions.read(b) == "edited on a"
-    assert storage.files["workflows/all.md"] == b"edited on a\n"
-    backup = tmp_path / "two" / aura_memory.RESTORE_BACKUP / "Farm"
-    (kept,) = [p for p in backup.rglob("all.md")]
-    assert read(str(kept.parent.parent), "workflows/all.md") == "edited on b, later\n"
-
-
 def test_the_users_own_agent_is_told_the_file_is_the_users():
     # (its own native file tools are outside Autopilot's control: it is told in words)
     from autopilot.agents import external
@@ -403,31 +355,6 @@ def test_the_short_briefing_and_no_file(tmp_path, monkeypatch):
         s = sessionmod.Session(Game(FakeLink()), "fake", prompt, f"s{i}")
         text = sessionmod.briefing(s, short=True, room=20000)
         assert text.count("## How to play this game") == 1 and words.strip() in text, prompt
-
-
-def test_a_never_synced_machines_text_is_replaced_by_the_teams(storage, tmp_path):
-    # A machine that never synced this project (a new teammate) typed its own text first: there is no copy both agreed
-    # on, so the team's stored copy is taken before its next run, and its own text goes to .restore-backup
-    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
-    instructions.write(a, "the team's")
-    storage.sync().save(a)
-    instructions.write(b, "the new teammate's")
-    storage.sync().restore(b)  # (before b's first run)
-    assert instructions.read(b) == "the team's"
-    (kept,) = list((tmp_path / "two" / aura_memory.RESTORE_BACKUP / "Farm").rglob("all.md"))
-    assert kept.read_text("utf-8") == "the new teammate's\n"
-
-
-def test_clearing_the_box_clears_it_for_the_team(storage, tmp_path):
-    a, b = str(tmp_path / "one" / "Farm"), str(tmp_path / "two" / "Farm")
-    instructions.write(a, "shared")
-    write(a, "notes.md", "what runs learned\n")  # (a store with nothing else in it is taken as erased, not cleared)
-    storage.sync().save(a)
-    storage.sync().restore(b)
-    instructions.write(a, "")  # (the box emptied on a)
-    storage.sync().save(a)
-    storage.sync().restore(b)
-    assert instructions.read(b) == "" and "workflows/all.md" not in storage.files
 
 
 # The four plugins, read as source (no editor here: what each one's code says, not how it draws). Each one fails if

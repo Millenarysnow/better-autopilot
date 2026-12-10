@@ -794,18 +794,13 @@ def test_an_agent_that_stops_with_time_left_isnt_asked_for_more(game, tmp_path, 
     assert "go left" in s.next_message()
 
 
-def test_opus_thinks_harder_in_the_users_own_plugin(monkeypatch):
-    from autopilot import aura
+def test_opus_effort_can_be_overridden(monkeypatch):
     from autopilot.agents import session
 
     monkeypatch.delenv("AUTOPILOT_EFFORT", raising=False)
-    monkeypatch.setattr(aura, "_app", False)
     opus = {session.MODELS[p] for p in ("anthropic", "opencode", "openrouter")}
     assert {session.effort(name) for name in opus} == {"high"}  # (its name at each provider)
     assert session.effort(session.MODELS["openai"]) == session.effort(None) == "medium"
-    monkeypatch.setattr(aura, "_app", True)  # (the Aura app's Autopilot)
-    assert {session.effort(name) for name in opus} == {"medium"}
-    monkeypatch.setattr(aura, "_app", False)
     monkeypatch.setenv("AUTOPILOT_EFFORT", "low")  # (what the user set wins, on a model of any provider)
     assert session.effort("claude-opus-5-5") == session.effort("gpt-6.1-sol") == "low"
 
@@ -819,31 +814,6 @@ def test_the_claude_code_agent_has_no_turn_limit_unless_asked(monkeypatch):
     assert claude_code.max_turns() is None
     monkeypatch.setenv("AUTOPILOT_TURNS", "40")
     assert claude_code.max_turns() == 40
-
-
-def test_play_exits_only_once_the_runs_data_is_sent(monkeypatch):
-    """`autopilot play` waits for what its run left going (the memory saved with Aura, the shared data sent): once
-    the main thread ends, a thread pool takes no work, and the upload failed ("cannot schedule new futures after
-    interpreter shutdown")."""
-    from autopilot import cli
-
-    done = threading.Event()
-
-    def run_prompt(link, prompt, path, model, sent=None, timeout=None, level=None):
-        def upload():
-            time.sleep(0.3)
-            done.set()
-
-        thread = threading.Thread(target=upload, daemon=False)
-        thread.start()
-        cli.AFTER_RUN.append(thread)
-        return 0
-
-    monkeypatch.setattr(cli, "AFTER_RUN", [])
-    monkeypatch.setattr(cli, "run_prompt", run_prompt)
-    link = types.SimpleNamespace(hello={})
-    assert cli.cmd_play(link, types.SimpleNamespace(prompt="Win", path=None, model=None)) == 0
-    assert done.is_set()
 
 
 def test_a_local_brain_answers_a_command_line_run_asked_again_with_its_result(monkeypatch):
@@ -871,7 +841,7 @@ def test_a_local_brain_answers_a_command_line_run_asked_again_with_its_result(mo
 def test_fast_mode_is_on_unless_turned_off_and_only_for_opus(monkeypatch):
     from autopilot.agents import claude_code
 
-    # (on by default: the plugins, the agent service and Aura's brain set nothing)
+    # (on by default: the plugins and agent service set nothing)
     monkeypatch.delenv("AUTOPILOT_FAST", raising=False)
     assert claude_code.fast_settings("claude-opus-5-5") == '{"fastMode": true}'
     assert claude_code.fast_settings("claude-sonnet-5-5") is None
@@ -2305,16 +2275,7 @@ def test_a_report_is_kept_in_the_plugins_words_wherever_it_is_read(game, tmp_pat
     assert {k: saved[k] for k in want} == want and saved["outcome"] == "CONFIRMED"
 
 
-def test_jev_client_asks_for_an_exact_version(monkeypatch):
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
-    monkeypatch.setenv("TYPESAFE_DEFAULT_MODEL", "jev-latest")  # (the SDK's own default: not what Jev plays with)
-    monkeypatch.delenv("AUTOPILOT_JEV_MODEL", raising=False)
-    assert runtime.jev_client(warm=False)._config.default_model == runtime.JEV_MODEL == "jev-1.13.0"
-    monkeypatch.setenv("AUTOPILOT_JEV_MODEL", "jev-1.14.0")
-    assert runtime.jev_client(warm=False)._config.default_model == "jev-1.14.0"
-
-
-def test_jev_client_keeps_its_connection_and_server_warm(monkeypatch):
+def test_jev_client_keeps_its_connection_and_server_warm(monkeypatch, write_jev):
     import gc
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -2338,8 +2299,7 @@ def test_jev_client_keeps_its_connection_and_server_warm(monkeypatch):
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        monkeypatch.setenv("TYPESAFE_BASE_URL", f"http://127.0.0.1:{server.server_address[1]}")
-        monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+        write_jev(base_url=f"http://127.0.0.1:{server.server_address[1]}")
         monkeypatch.setattr(runtime, "WARM_EVERY", 0.3)
         monkeypatch.setattr(runtime, "WARM_POLL", 0.05)
         client = runtime.jev_client()

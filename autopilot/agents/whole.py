@@ -32,7 +32,7 @@ def next_name(folder, stem, ext=".txt"):
 
 
 def write(path, text):
-    """text to path, in one step (memory.write_atomic: a run's folder is in the game's memory, which a memory sync
+    """text to path, in one step (memory.write_atomic: a run's folder is in the game's memory, which another run
     may read meanwhile)."""
     memory.write_atomic(path, str(text))
 

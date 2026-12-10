@@ -70,9 +70,7 @@ def serve(monkeypatch):
     monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: None)
     monkeypatch.setattr(cli, "load_user_keys", lambda: None)
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
-    monkeypatch.setattr(cli.account, "follow_preferences", lambda: None)
-    monkeypatch.setattr(cli, "decision_key_missing", lambda: None)
+    monkeypatch.setattr(cli, "decision_config_error", lambda: None)
     real_close = cli.close_game
     monkeypatch.setattr(cli, "close_game", lambda link: (closed.append(time.time()), real_close(link)))
     link = Plugin()
@@ -182,7 +180,6 @@ def test_a_headless_service_keeps_its_one_game_for_every_run_of_any_kind(serve, 
 def test_a_headless_service_ends_with_its_game(monkeypatch):
     monkeypatch.setattr(cli, "send_memory_state", lambda *a, **k: None)
     monkeypatch.setattr(cli.account, "send_state", lambda *a, **k: None)
-    monkeypatch.setattr(cli.account, "SignIn", lambda link: None)
     link = Plugin()
     args = types.SimpleNamespace(path="Farm.uproject", model=None, control=None, headless=True,
                                  game_process=types.SimpleNamespace(poll=lambda: 1))

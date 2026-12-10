@@ -82,7 +82,7 @@ def mute(folder, signature):
     if signature in names:
         return False
     data["mute"] = names + [signature]
-    # (in one step, a temporary file of its own: another agent service on this memory folder, or a memory sync, never
+    # (in one step, a temporary file of its own: another agent service on this memory folder never
     # reads half of it nor shares the temporary file; memory.write_atomic)
     memory.write_atomic(path(folder), json.dumps(data, indent=2) + "\n")
     return True
