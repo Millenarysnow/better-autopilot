@@ -83,7 +83,8 @@ def editor(c, port):
     settings = tempfile.mkdtemp(prefix="godot_gate_settings_")
     os.makedirs(os.path.join(settings, "Autopilot"))
     with open(os.path.join(settings, "Autopilot", "preferences.json"), "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "onboarded": False, "share_data": False, "research_agent": False}, f)
+        json.dump({"version": 1, "onboarded": False, "research_agent": False,
+                   "jev": {"provider": "ci", "base_url": "https://jev.example", "model": "test-model", "api_key": "test-key-123"}}, f)
     ed = start_godot(["--editor", "--path", project()],
                      env={**ENV, "AUTOPILOT_PLAYTEST_URL": brain.url, "AUTOPILOT_PLAYTEST_AUTOCONNECT": "1",
                           "LOCALAPPDATA": settings, "XDG_CONFIG_HOME": settings, "APPDATA": settings, "XDG_DATA_HOME": settings},
