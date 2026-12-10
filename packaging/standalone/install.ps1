@@ -168,13 +168,9 @@ if (Test-Path $stamp) {
     Copy-Item -Force $stamp (Join-Path $settings "agent-service.json")
 }
 
-# Settings the download carries (settings.env beside this script, e.g. which Aura server it was built for) go into
-# autopilot.env over what is there; those an earlier download carried and this one doesn't are taken out
 # (python -I, here and below: the installed Autopilot, whatever folder this runs in; from one holding a checkout's
 # autopilot/, that was imported instead, and OpenCode's packages went into it)
 $python = Join-Path (uv tool dir) "autopilot\Scripts\python.exe"
-& $python -I -c "import sys; from autopilot import account; account.apply_download_settings(sys.argv[1])" (Join-Path $here "settings.env")
-if ($LASTEXITCODE -ne 0) { throw "Couldn't save the download's settings in $envFile (exit code $LASTEXITCODE)." }
 
 # The Coding Agents: Claude Code and Codex come with Autopilot; OpenCode, the default, runs under Bun (installed here when it
 # isn't there), and its packages are fetched now, not at the first run. Without Bun, Claude Code is the default

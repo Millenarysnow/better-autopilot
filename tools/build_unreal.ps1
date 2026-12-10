@@ -3,12 +3,11 @@
 # Copy the result into a project's Plugins folder.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\build_unreal.ps1 -EngineDir C:\UnrealEngine
-#       [-PluginsDir <YourProject>\Plugins] [-AuraServer https://<an Aura server>] [-OutDir <folder>] [-WorkDir C:\Temp]
+#       [-PluginsDir <YourProject>\Plugins] [-OutDir <folder>] [-WorkDir C:\Temp]
 #
 # -EngineDir   the engine's folder (the one holding Engine\, or Engine\ itself); a launcher engine works too
 # -PluginsDir  a project's Plugins folder (beside its .uproject; made if missing): the build is installed there as
 #              Autopilot\, in place of an Autopilot already there. Without it, copy dist\Autopilot\ there yourself
-# -AuraServer  the Aura server the plugin signs in to and runs through (default: Aura's own, app.tryaura.dev)
 # -OutDir      where the result goes (default: dist\ in this checkout): Autopilot\, to copy into
 #              <YourProject>\Plugins\, and the download zip to share, with its README and SHA256SUMS.txt
 # -WorkDir     the build's temporary folder; keep it short, as Unreal's BuildPlugin fails on long paths
@@ -20,7 +19,6 @@
 param(
     [Parameter(Mandatory = $true)][string]$EngineDir,
     [string]$PluginsDir,
-    [string]$AuraServer,
     [string]$OutDir,
     [string]$WorkDir = "C:\Temp"
 )
@@ -81,7 +79,6 @@ New-Item -ItemType Directory -Force -Path $WorkDir | Out-Null
 $env:RG_WORK = $WorkDir
 $build = @("run", "--no-project", "--python", "3.12", (Join-Path $repo "tools\package_release.py"), $OutDir,
     "--engine-dir", $EngineDir, "--only-unreal")
-if ($AuraServer) { $build += @("--aura-server", $AuraServer) }
 $started = Get-Date
 & uv @build
 if ($LASTEXITCODE -ne 0) { throw "The build failed (exit code $LASTEXITCODE): see the lines above." }

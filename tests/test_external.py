@@ -637,8 +637,6 @@ def test_the_mcp_front_lists_its_tools_and_finds_the_service(tmp_path, monkeypat
     assert mcp.control_urls() == ([], mcp.NOT_RUNNING)
     (tmp_path / "brain.json").write_text(json.dumps({"url": "ws://127.0.0.1:1/v1/bridge", "started": 1}))
     assert mcp.control_urls() == ([], mcp.TOO_OLD)
-    (tmp_path / "aura-brain.json").write_text(json.dumps({"url": "ws://x", "started": 2, "control": "http://a/b"}))
-    assert mcp.control_urls() == ([], mcp.TOO_OLD)
     (tmp_path / "brain.json").write_text(json.dumps({"url": "ws://y", "started": 3, "control": "http://c/d"}))
     assert mcp.control_urls() == (["http://c/d"], None)
     bridge.announce("ws://127.0.0.1:2/v1/bridge", str(tmp_path / "own.json"), {"control": "http://e/f"})

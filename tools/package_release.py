@@ -2,7 +2,7 @@
 
     python tools/package_release.py OUT_DIR [--unreal 5.5,5.6,5.7,5.8] [--no-unreal | --only-unreal]
                                             [--epic <engines folder>] [--engine-dir <an engine's folder>]...
-                                            [--aura-server https://<an Aura server>] [--unversioned]
+                                            [--unversioned]
 
 OUT_DIR gets, for each engine, one download with the plugin, the agent service and how to set them up:
 
@@ -44,11 +44,6 @@ Shipping). An engine whose editor isn't built yet is built first, which takes as
 With --only-unreal (as tools/build_unreal.ps1 runs it), OUT_DIR gets the Unreal zips only, no Unity, Godot or Roblox
 one.
 
---aura-server: the downloads use that Aura server (a preview, before Autopilot's endpoints are on Aura's own): they
-carry settings.env beside the installer, which the installer writes into the user's autopilot.env
-(AUTOPILOT_AURA_SERVER) over what an earlier download wrote, so their Aura sign-in, runs through Aura and shared
-run data go there. A download without it takes out the server an earlier one wrote.
-
 --unversioned: the zips are named Autopilot-<engine>.zip instead of Autopilot-<version>-<engine>.zip
 (tools/release.py's: every release's files have the same names, so a link to the newest release's download stays the
 same from one release to the next, and a published release, which can't be changed, never needs renaming).
@@ -57,7 +52,7 @@ same from one release to the next, and a published release, which can't be chang
 is packed by Unity's upm (upm pack --organization-id $UNITY_ORGANIZATION, signed for that Unity organization with the
 service account in UPM_SERVICE_ACCOUNT_KEY_ID and UPM_SERVICE_ACCOUNT_KEY_SECRET, which has the Package Manager Package
 Signer role): Unity 6.3 and later flag a package without a signature. The Unreal plugin's binaries are signed before
-they're zipped, with the certificates Aura's own builds are signed with. On Windows each .dll with DigiCert
+they're zipped, with the release signing certificates. On Windows each .dll with DigiCert
 KeyLocker's smctl (keypair WIN_KEYPAIR, the TribeVR Inc certificate; smctl set up with its SM_* variables and client
 certificate); on a Mac each .dylib with the Developer ID Application identity of team MAC_TEAM in the keychain
 (hardened runtime, Apple's timestamp), and then the disk image is signed with it too, notarized with the credentials
@@ -175,14 +170,12 @@ def versions():
 def build_wheel(out_dir, commit, epoch):
     """This checkout's wheel (its files dated at epoch, the commit's time, so the same commit builds the same bytes),
     with autopilot/build.json naming the commit (source()'s ID): the agent service announces it, and a plugin carrying
-    another one replaces it (agent-service.json names the same commit). build.json also has the settings the download
-    carries (SETTINGS), so downloads for two Aura servers are two wheels: a plugin whose wheel isn't the one installed
-    installs its own, and the installer saves its settings."""
+    another one replaces it (agent-service.json names the same commit)."""
     shutil.rmtree(os.path.join(HERE, "build"), ignore_errors=True)
     env = {**os.environ, "SOURCE_DATE_EPOCH": str(epoch)}
     stamp = os.path.join(HERE, "autopilot", "build.json")
     with open(stamp, "w", encoding="utf-8") as f:
-        json.dump({"commit": commit, **({"settings": SETTINGS} if SETTINGS else {})}, f)
+        json.dump({"commit": commit}, f)
     try:
         subprocess.run(["uv", "build", "--wheel", "--out-dir", out_dir], cwd=HERE, check=True, env=env)
     finally:
@@ -206,16 +199,12 @@ def add_tree(z, src, arc, skip=lambda rel: False):
                 z.write(full, f"{arc}/{rel}")
 
 
-# What the downloads' installer writes into autopilot.env (settings.env): --aura-server's AUTOPILOT_AURA_SERVER
-SETTINGS = {}
-
-
 AGENT_SERVICE_STAMP = "agent-service.json"  # which agent service a download carries; its installer keeps a copy
 
 
 def agent_service_files(wheel, commit):
     """[(name, bytes, mode)]: what the plugin carries to install the agent service with (its first-run setup's
-    Install runs install.ps1 or install.sh), settings.env when SETTINGS has any, and agent-service.json: which wheel
+    Install runs install.ps1 or install.sh), and agent-service.json: which wheel
     this is ({"sha256", "commit", "wheel"}). The installer copies it into the user settings folder once it has
     installed that wheel; a plugin whose copy differs from the installed one installs its own before it starts it."""
     with open(wheel, "rb") as f:
@@ -229,8 +218,6 @@ def agent_service_files(wheel, commit):
         if name.endswith(".sh"):
             data = data.replace(b"\r\n", b"\n")  # (sh refuses CRLF)
         files.append((name, data, 0o755 if name.endswith(".sh") else 0o644))
-    if SETTINGS:
-        files.append(("settings.env", "".join(f"{k}={v}\n" for k, v in SETTINGS.items()).encode(), 0o644))
     return files
 
 
@@ -246,7 +233,7 @@ def readme(plugin_version, built_from, stem=None):
     """The downloads' README, written beside them; built_from is source()'s (e.g. "commit <sha>"), stem what the zips'
     names start with (default Autopilot-<version>; --unversioned's Autopilot)."""
     with open(os.path.join(STANDALONE, "README.md"), encoding="utf-8") as f:
-        text = f.read().format(version=plugin_version, stem=stem or f"Autopilot-{plugin_version}")
+        text = f.read().replace("{version}", plugin_version).replace("{stem}", stem or f"Autopilot-{plugin_version}")
     return text + f"\nBuilt from Autopilot {built_from}.\n"
 
 
@@ -370,7 +357,7 @@ def unstamp(uplugin):
             f.write("\n")
 
 
-# --sign: the certificates Aura's own builds are signed with
+# --sign: the release signing certificates
 WIN_KEYPAIR = "key_1306912465"  # DigiCert KeyLocker, the TribeVR Inc certificate
 WIN_SIGNER = "CN=TribeVR Inc,"  # what the certificate's subject starts with
 MAC_TEAM = "9ZSHVS35MZ"  # Apple Developer ID team
@@ -506,7 +493,7 @@ def unreal_dmg(out, engine, package, wheel, stem, commit, source=False):
     """The Mac download: the same Autopilot/ as unreal_zip's, in a disk image (hdiutil). Not a zip: a zip can't carry
     a stapled ticket, so a Mac that unzipped it from the browser (every file quarantined) asks Apple online about each
     dylib the editor loads, and when that lookup fails says Apple "could not verify" it. A disk image can be signed,
-    notarized and stapled (sign_dmg, notarize, staple), as Aura's own DMG is."""
+    notarized and stapled (sign_dmg, notarize, staple), as a signed macOS release requires."""
     path = os.path.join(out, f"{stem}-Unreal{engine}{'-Source' if source else ''}-{PLATFORM}.dmg")
     with tempfile.TemporaryDirectory(prefix="rgdmg-") as staging:
         plugin = os.path.join(staging, "Autopilot")
@@ -668,7 +655,6 @@ def main(argv=None):
     ap.add_argument("--engine-dir", action="append", default=[],
                     help="an Unreal engine's folder to build for too, e.g. one built from source (C:/UnrealEngine); "
                          "may be given more than once; without --unreal, only these")
-    ap.add_argument("--aura-server", help="the Aura server the downloads use (AUTOPILOT_AURA_SERVER in autopilot.env)")
     ap.add_argument("--unversioned", action="store_true",
                     help="name the zips Autopilot-<engine>.zip, without the version (a release's: tools/release.py)")
     ap.add_argument("--sign", action="store_true",
@@ -681,10 +667,6 @@ def main(argv=None):
         sys.exit("--no-upm goes with --sign")
     if args.no_unreal and args.only_unreal:
         sys.exit("--no-unreal and --only-unreal leave nothing to build: give one of them")
-    if args.aura_server:
-        if not re.match(r"^https://[A-Za-z0-9.-]+(:\d+)?/?$", args.aura_server):
-            sys.exit(f"--aura-server must be an https:// server's root, not {args.aura_server!r}")
-        SETTINGS["AUTOPILOT_AURA_SERVER"] = args.aura_server.rstrip("/")
     commit, epoch, built_from = source()
     _, plugin_version = versions()
     stem = "Autopilot" if args.unversioned else f"Autopilot-{plugin_version}"

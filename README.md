@@ -1,129 +1,49 @@
-# Aura Autopilot
+# Autopilot
 
-> By the developers of Aura, [www.tryaura.dev](https://www.tryaura.dev/)
+Autopilot is a local, general-purpose game playtesting system. It explores levels, tests behavior, verifies claims, and pursues goals in Unreal Engine, Unity, Godot, and Roblox Studio. The Python agent service connects to editor plugins over a local bridge.
 
-![Aura by Ramen](./assets/aura-logo.png)
+This fork removes Aura sign-in, billing, relaying, and run sharing. Configure the decision provider locally in `preferences.json` under `jev`. The supported fields are `provider`, `base_url`, `api_key`, `model`, `timeout`, and `headers`. The service requires a valid configuration and never silently falls back to a hosted provider. Coding-agent keys and selection remain in the local `autopilot.env` file.
 
-Autopilot is a continually learning real-time general playtesting system. Autopilot learns your game, explores your levels, and improves its gameplay run after run.
+## Install
 
-Docs: https://www.tryaura.dev/documentation/autopilot
+Download or build the package for your engine, then follow its setup instructions.
 
-Official Discord: https://discord.gg/tryaura
+- **Unreal Engine 5**: Copy `Autopilot/` into the project's `Plugins/` folder. Use a package built for the project's engine version. On Windows, `tools/build_unreal.ps1` can build against a locally installed engine.
+- **Unity 6**: Add the provided `.tgz` package through Package Manager.
+- **Godot 4.7+**: Copy `addons/autopilot/` into the project and enable the plugin.
+- **Roblox Studio**: Install the agent service with the included installer, copy `Autopilot.rbxmx` to Studio's Plugins folder, and run `autopilot serve` in a terminal before using the plugin.
 
-## Installation
+The installer's first run installs the local `autopilot` command. Install and update instructions are included with each release package under `packaging/standalone/README.md`.
 
-The installation (and uninstallation) instructions in this README are relevant for the Autopilot plugin and for using the Autopilot MCP through Claude Code and Codex. If you are using Autopilot through Aura, no additional setup beyond the Aura setup is necessary. If you are interested in contributing to Autopilot, follow the instructions in [CONTRIBUTING.md](CONTRIBUTING.md).
+## Configure Jev
 
-### Step 1: Download
+Create the Autopilot user settings directory and add `preferences.json` with a version 1 local configuration. For example:
 
-Download the latest Autopilot build for your game engine and OS from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). We currently support Unreal Engine 5, Unity 6, Godot 4, and Roblox Studio on both Windows and macOS.
+```json
+{
+  "version": 1,
+  "onboarded": true,
+  "jev": {
+    "provider": "My provider",
+    "base_url": "https://jev.example.com/v1",
+    "api_key": "your-key",
+    "model": "your-model",
+    "timeout": 1.5,
+    "headers": {}
+  }
+}
+```
 
-For advanced Unreal Engine users on Windows, we also support installing Autopilot from source and building it against your own Unreal Engine source build. Select the **Unreal source build** option in [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). If you install Autopilot from source, you can skip to **Step 3: Onboarding**.
+The settings directory is `%LOCALAPPDATA%\Autopilot` on Windows, `~/Library/Application Support/Autopilot` on macOS, and `$XDG_CONFIG_HOME/Autopilot` or `~/.config/Autopilot` on Linux. `autopilot serve` reads this local configuration. The setup protocol and validation details are in [docs/protocol.md](docs/protocol.md).
 
-### Step 2A: Adding to your project (Unreal Engine)
+Set the coding agent in `autopilot.env` with `AUTOPILOT_AGENT` (`opencode`, `claude`, or `codex`), its provider via `AUTOPILOT_OPENCODE_PROVIDER` when using OpenCode, and the matching provider API key. See `.env.example` for development environment settings.
 
-Follow these instructions if your project is on Unreal Engine installed from the launcher.
+## Run
 
-> If you are using a custom Unreal Engine source build and have run the installation from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/), you may skip this step and go straight to **Step 3: Onboarding**. If you don't know whether you are using a custom Unreal Engine source build, you are most likely not using one, which means that you should follow the instructions in this section to add Autopilot to your project.
+Open the Autopilot panel in the editor and submit an exploration, test, verification, or goal. The agent service starts with the editor plugin. You can also start it yourself with `autopilot serve` before opening the editor. For Claude Code or Codex, run `autopilot connect claude` or `autopilot connect codex`, then ask your coding agent to use Autopilot.
 
-Autopilot has builds for Unreal Engine 5.4, 5.5, 5.6, 5.7, and 5.8. If you haven't already, download them from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). For Windows users, you should see an `Autopilot-Unreal5.x-Win64.zip` in your downloads folder. For macOS users, you should see an `Autopilot-Unreal5.x-Mac.dmg` in your downloads folder.
+Autopilot stores memory, recordings, and run artifacts locally. Use **Settings > Uninstall** in the editor or `autopilot uninstall` to remove the service. Uninstallation keeps project memory by default, with an option to remove it.
 
-1. Extract/open the downloaded `Autopilot-Unreal5.x-Win64.zip` (Windows) or `Autopilot-Unreal5.x-Mac.dmg` (macOS). It contains an `Autopilot/` folder.
-2. Move `Autopilot/` into your project's `Plugins/` folder. If your project doesn't have a `Plugins/` folder, create one yourself. If you complete this step successfully, you should have `<YourProject>/Plugins/Autopilot/Autopilot.uplugin`.
-3. At this point, it is safe to delete the downloaded zip (Windows) or eject the disk image and delete the downloaded dmg (macOS).
-4. Proceed to **Step 3: Onboarding**.
+## Development
 
-### Step 2B: Adding to your project (Unity)
-
-Follow these instructions if your project is on Unity.
-
-Autopilot has a build for Unity 6 (v6000.0 or later). If you haven't already, download it from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). You should see an `Autopilot-Unity.zip` in your downloads folder.
-
-1. Extract the downloaded `Autopilot-Unity.zip`. It contains `com.ramenvr.autopilot-<version>.tgz`.
-2. Open your project in Unity.
-3. Go to **Window > Package Management > Package Manager**.
-4. Click the **+** icon.
-5. Click **Install package from tarball...** and select `com.ramenvr.autopilot-<version>.tgz`.
-6. Proceed to **Step 3: Onboarding**.
-
-### Step 2C: Adding to your project (Godot)
-
-Follow these instructions if your project is on Godot.
-
-Autopilot has a build for Godot 4 (v4.7 or later). If you haven't already, download it from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). You should see an `Autopilot-Godot.zip` in your downloads folder.
-
-1. Extract the downloaded `Autopilot-Godot.zip`. It contains an `addons/autopilot/` folder.
-2. Move `autopilot/` into your project's `addons/` folder. If your project doesn't have an `addons/` folder, create one yourself, or move `addons/autopilot/` directly into your project folder. If you complete this step successfully, you should have `<YourProject>/addons/autopilot/...`.
-3. At this point, it is safe to delete the downloaded zip.
-4. Open your project in Godot.
-5. Enable Autopilot in **Project > Project Settings > Plugins**.
-6. Proceed to **Step 3: Onboarding**.
-
-### Step 2D: Adding to your project (Roblox Studio)
-
-Follow these instructions if your project is on Roblox Studio.
-
-If you haven't already, download the Autopilot build for Roblox Studio from [tryaura.dev/autopilot](https://www.tryaura.dev/autopilot/). You should see an `Autopilot-Roblox.zip` in your downloads folder.
-
-1. Extract the downloaded `Autopilot-Roblox.zip`.
-2. From the extracted folder in your terminal, run `powershell -ExecutionPolicy Bypass -File agent_service\install.ps1` (Windows) or `sh agent_service/install.sh` (macOS). This installs the autopilot command.
-3. Copy `Autopilot.rbxmx` found in the extracted folder into your Roblox Studio Plugins folder, which is `%LOCALAPPDATA%\Roblox\Plugins` (Windows) or `~/Documents/Roblox/Plugins` (macOS).
-4. Open your project in Roblox Studio.
-5. Enable the Roblox Studio MCP server. Find the `Assistant` panel in Roblox Studio, then go to `... > Settings > MCP Servers` and enable `Enable Studio as MCP server`. You should see "MCP Ready" on the bottom right corner.
-6. Run `autopilot serve` in a new terminal window. This terminal window must be open throughout your Autopilot use.
-
-### Step 3: Onboarding
-
-The Autopilot onboarding flow installs the agent service and sets up the models (LLMs and decision models) for Autopilot to work.
-
-> If your game engine was open during installation and you don't see Autopilot, restart your engine.
-
-1. Open the Autopilot window. For Unreal and Godot users, click the Autopilot icon (orange controller). For Unity users, click **Window > Autopilot**. For Roblox Studio users, click **Plugins > Autopilot**.
-2. We recommend using Autopilot with your Aura account so you can track your usage in one centralized platform. Click **Create Account** if you don't yet have an Aura account, or **Sign in** if you are a returning user. You also have the option to BYOK.
-3. Wait for Autopilot to set up and start the agent service. Once it is done, you are automatically redirected to the signup/signin page.
-4. Complete the signup/signin process. If you are a new user (signup), confirm your email and then sign in to your Aura account through the Autopilot window.
-5. Upon successful authentication, you should see "Signed in as <your_email>" in the Autopilot window. Click **Continue**.
-6. You should see "Agent service ready". Click **Continue**.
-7. You have the option to enable/disable sharing your runs to improve Autopilot. As the developers of Autopilot, we would of course appreciate your enabling this! Once you are happy with your choice, click **Finish**.
-8. If you haven't used Autopilot in your project before (or have emptied your Autopilot project memory), you have the option to run a 10-minute exploration run to populate your Autopilot project memory. **Autopilot visibly improves the more it plays your game**. It is safe to skip this and jump straight to sending your own prompt.
-9. Prompt Autopilot! See the types of prompts you can try in [Things to Know](#usage).
-
-## With Coding Agents
-
-You can use Autopilot through Claude Code and/or Codex via our MCP server.
-
-1. Complete all [installation steps](#installation). Signing in with your Aura account allows this to work out of the box; Aura will only count your decision model usage, which means that your LLM usage is counted against your own Claude and/or ChatGPT subscription and not against Aura. If you want to BYOK, you need to provide a [TypeSafe API key](https://console.typesafe.ai/keys).
-2. To run the one-time setup, run `autopilot connect claude` for Claude Code or `autopilot connect codex` for Codex.
-3. Open Claude Code / Codex and prompt it to "Use Autopilot to ...".
-
-## Things to Know
-
-An Autopilot prompt is one of 4 types:
-
-- **Exploration**, e.g. "Explore the crafting system in Lvl_Main."
-- **Testing**, e.g. "Go through the currently open level and tell me everything that looks wrong."
-- **Verification**, e.g. "Verify that the tree shakes when you hit it with an axe."
-- **Goal**, "Kill the boss while keeping your health above 20% of its maximum value."
-
-For every prompt, Autopilot will automatically launch a PIE window and start reading your project's source code, probe PIE, and start playing according to your prompt. Autopilot plays by using an LLM coding agent to craft harnesses for a decision model according to what it knows about your game, and requests decisions (action choices) from the decision model during gameplay. Once Autopilot is done, the PIE window will close automatically, and Autopilot generates a report for you.
-
-Your first few runs allow Autopilot to learn about your game as it gradually populates its memory. Expect some suboptimal behavior for the first few harness attempts. **Autopilot visibly improves the more it plays your game**, and later harness attempts and runs both take a shorter time to complete a given task, as well as exhibit more intelligent behavior (e.g. faster dodging, equipping better weapons, playing smarter strategies, better aiming).
-
-## Uninstallation
-
-To do a clean uninstall of Autopilot, do the following steps:
-
-1. In Autopilot, go to **Settings** and click **Uninstall**. By default, Autopilot keeps your project's memories; you can choose to delete memories instead (this is a destructive action).
-2. Remove the plugin from each project:
-   - **Unreal**: Close the editor and delete `Plugins/Autopilot/`.
-   - **Unity**: Remove the Autopilot package in the Package Manager.
-   - **Godot**: Disable Autopilot in **Project > Project Settings > Plugins**, then delete `addons/autopilot/`.
-   - **Roblox Studio**: Delete `Autopilot.rbxmx` from your Roblox Studio Plugins folder.
-
-## Contributing
-
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up a development environment, run the tests, and add support for a new engine. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md).
-
-## License
-
-[Apache License 2.0](LICENSE). The plugins bundle fonts under the SIL Open Font License; see each font's `OFL` file.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests, architecture, and engine-plugin guidance. The project uses the Apache License 2.0. Plugin fonts include their own SIL Open Font License notices.

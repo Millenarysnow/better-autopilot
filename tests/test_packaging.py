@@ -102,9 +102,8 @@ def test_every_download_says_which_agent_service_it_carries(tmp_path):
             assert "agent-service.json" in f.read()
 
 
-def test_downloads_for_another_aura_server_are_another_wheel(tmp_path, monkeypatch):
-    """build.json in the wheel has the settings the download carries: two builds of one commit for two Aura servers
-    were one wheel, so a plugin found the other's installed already, never ran its installer and kept the old server."""
+def test_downloads_carry_only_the_build_commit(tmp_path, monkeypatch):
+    """build.json identifies the wheel's source commit."""
     run = package_release.subprocess.run
     stamps = []
 
@@ -119,15 +118,11 @@ def test_downloads_for_another_aura_server_are_another_wheel(tmp_path, monkeypat
             f.write(b"wheel")
 
     monkeypatch.setattr(package_release.subprocess, "run", fake_run)
-    monkeypatch.setattr(package_release, "SETTINGS", {})
     package_release.build_wheel(str(tmp_path / "a"), "abc123", 1767225600)
-    monkeypatch.setattr(package_release, "SETTINGS", {"AUTOPILOT_AURA_SERVER": "https://preview.aura.test"})
-    package_release.build_wheel(str(tmp_path / "b"), "abc123", 1767225600)
-    assert stamps == [{"commit": "abc123"},
-                      {"commit": "abc123", "settings": {"AUTOPILOT_AURA_SERVER": "https://preview.aura.test"}}]
-    for script in ("install.ps1", "install.sh"):  # (the installers save the download's settings over the old ones)
+    assert stamps == [{"commit": "abc123"}]
+    for script in ("install.ps1", "install.sh"):
         with open(os.path.join(package_release.STANDALONE, script), encoding="utf-8") as f:
-            assert "account.apply_download_settings" in f.read()
+            assert "apply_download_settings" not in f.read()
 
 
 def test_the_unity_download_is_a_tarball_package_manager_takes(tmp_path):
@@ -483,7 +478,8 @@ def test_no_upm_releases_with_the_unity_package_unsigned_and_the_notes_say_so(tm
     the release's notes don't say the Unity package is signed, even when the Mac half wrote them."""
     commit = "b" * 40
     tag = "v1.0.0-bbbbbbb"
-    mac_notes = f"Autopilot 1.0.0, built from {commit}. {release.SIGNED} The downloads use Aura.\n\nChanges"
+    mac_notes = (f"Autopilot 1.0.0, built from {commit}. {release.SIGNED} "
+                 "Jev uses local preferences.json configuration.\n\nChanges")
     drafts = [{"id": 1, "tag_name": tag, "draft": True, "prerelease": False, "created_at": "2026-10-29T11:00:00Z",
                "target_commitish": commit, "body": mac_notes,
                "assets": [{"name": "Autopilot-Unreal5.8-Mac.zip"}, {"name": "SHA256SUMS.txt"}]}]
@@ -880,7 +876,7 @@ def test_a_signed_unity_package_is_upms_pack_of_the_same_files(tmp_path, monkeyp
 
 def test_one_readme_sets_up_every_engine():
     readme = package_release.readme("1.0.0", "commit abc123")
-    assert "{" not in readme and "Autopilot 1.0.0" in readme
+    assert "{version}" not in readme and "{stem}" not in readme and "Autopilot 1.0.0" in readme
     assert readme.endswith("Built from Autopilot commit abc123.\n")
     for engine in ("Plugins/Autopilot/Autopilot.uplugin", "Install package from tarball",
                    "Project > Project Settings > Plugins"):

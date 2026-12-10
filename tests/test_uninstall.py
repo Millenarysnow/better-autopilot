@@ -31,7 +31,7 @@ def settings(tmp_path):
     (folder / "logs" / "agent-service-20261019-120000.log").write_text("log")
     for name, text in {"preferences.json": '{"onboarded": true}', "autopilot.env": "ANTHROPIC_API_KEY=an-0001\n",
                        "install.json": "{}", "agent-service.json": "{}", "brain.json": "{}",
-                       "aura-brain.json": "{}"}.items():
+                       }.items():
         (folder / name).write_text(text)
     return folder
 
@@ -146,7 +146,6 @@ def test_what_is_stopped_is_autopilots_never_this_process_or_what_started_it(tmp
         parent: (1, os.path.join("C:", "bin", "autopilot.exe") + " uninstall"),  # (its launcher)
         40: (1, "python -m autopilot serve --port 0"),  # (the agent service brain.json names)
         41: (1, f"{tool}/python autopilot serve --port 0 --exit-with 9"),  # (another editor's)
-        42: (1, "C:/Aura/python -m autopilot serve"),  # (the Aura app's: in aura-brain.json, not brain.json)
         43: (41, f"{tool}/python autopilot serve --port 0 --exit-with 9"),  # (the Python 41 runs: ends with it)
     }
     places = [tool, os.path.join("C:", "bin", "autopilot.exe")]

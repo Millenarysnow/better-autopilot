@@ -1,7 +1,5 @@
 # Autopilot {version}
 
-> By the developers of Aura, [www.tryaura.dev](https://www.tryaura.dev/)
-
 Autopilot is a continually learning real-time general playtesting system: it plays your game to explore it, test it,
 verify claims about it and reach goals in it.
 
@@ -67,41 +65,38 @@ carries over an older one, and stops an older one that is still running, by itse
 1. In Autopilot, go to Settings and click Uninstall (Roblox Studio: run `autopilot uninstall` in a terminal). By default, Autopilot keeps your project's memories; you can choose to delete memories instead (this is a destructive action).
 2. Remove the plugin from each project: Unreal, close the editor and delete `Plugins/Autopilot/`; Unity, remove the Autopilot package in the Package Manager; Godot, disable Autopilot in Project > Project Settings > Plugins, then delete `addons/autopilot/`; Roblox, delete `Autopilot.rbxmx` from Studio's Plugins folder.
 
-## First-run setup
+## Local configuration
 
-The first time you open the Autopilot tab:
+This fork removes Aura sign-in, account, billing, relay, and run-sharing flows. Configure Jev in the local
+`preferences.json` file under `jev`:
 
-1. **Account** (Welcome to Autopilot): choose how to run the agent.
-   - **Sign in with Aura** (recommended): billed to your Aura plan. Click **Create Account** if you don't have
-     an Aura account yet, or **Sign in** if you do. Autopilot sets up the agent service first (once per computer, about
-     a minute), then opens Aura's sign-up or sign-in page in your browser: finish there.
-   - **Bring your own keys (BYOK)**: a **Decision provider API key** (e.g.
-     [TypeSafe](https://typesafe.ai)), a **Coding Agent**, and its **LLM provider** and **LLM provider API key**:
-     Claude Code takes an [Anthropic](https://console.anthropic.com) key, Codex an
-     [OpenAI](https://platform.openai.com) key, OpenCode one from Anthropic, OpenAI, [OpenCode Zen](https://opencode.ai),
-     [OpenRouter](https://openrouter.ai), [DeepSeek](https://platform.deepseek.com) or
-     [Gemini](https://aistudio.google.com). Then **Use my keys**, and **Install** the agent service (once per
-     computer, about a minute).
-2. **Agent service ready**: click **Continue**. From then on, Autopilot starts the agent service with your editor.
-3. **Privacy settings**: whether to share your runs to improve Autopilot (on by default). As the developers of
-   Autopilot, we appreciate your leaving it on.
-4. **Let Autopilot learn your game** (optional), when it knows nothing about this project yet: **Explore and finish**
-   explores it for the minutes you set (10 by default), so later runs start knowing it; **Skip and finish** closes the
-   setup, and you can send your own prompt straight away.
+```json
+{
+  "version": 1,
+  "onboarded": true,
+  "jev": {
+    "provider": "My provider",
+    "base_url": "https://jev.example.com/v1",
+    "api_key": "your-key",
+    "model": "your-model",
+    "timeout": 1.5,
+    "headers": {}
+  }
+}
+```
 
-Then prompt Autopilot: see [Using Autopilot](#using-autopilot) for the kinds of prompts to try.
+The settings directory is `%LOCALAPPDATA%\Autopilot` on Windows, `~/Library/Application Support/Autopilot` on macOS,
+and `$XDG_CONFIG_HOME/Autopilot` or `~/.config/Autopilot` on Linux. `base_url`, `api_key`, and `model` are required.
+`provider`, `timeout`, and `headers` are optional. See [the setup protocol](../../docs/protocol.md) for validation and
+updates. Autopilot reports configuration errors and does not silently use a hosted endpoint.
 
-Your choices apply to every project and engine on the computer. To change them, press **Rerun setup** on the tab's
-**Settings** page (the gear).
+Choose the coding agent in `autopilot.env` with `AUTOPILOT_AGENT` (`opencode`, `claude`, or `codex`). OpenCode also
+uses `AUTOPILOT_OPENCODE_PROVIDER`. Provide the matching coding-agent API key there.
 
 ## Using Autopilot
 
-The main way to use Autopilot is the **Autopilot plugin** in your editor (Unreal, Unity or Godot, on Windows or macOS).
-It uses your Aura plan, or your own keys. You can also use it:
-
-- **In Aura**, for Unreal and Unity. It uses your Aura plan.
-- **From your own Claude Code or Codex**, on your own Claude or ChatGPT plan (see
-  [From your own Claude Code or Codex](#from-your-own-claude-code-or-codex)).
+Open the editor plugin and submit an exploration, test, verification, or goal. The plugin starts the local agent service.
+Run artifacts, recordings, and project memory remain in local run and memory directories.
 
 A prompt is one of four types:
 
@@ -122,13 +117,11 @@ game closes by itself and Autopilot shows its report.
    Linux. It installs the `autopilot` command.
 3. Run `autopilot serve` before you open the editor. Autopilot connects to it instead of starting its own.
 
-`autopilot login` signs in to Aura from a terminal (`autopilot login --another-account` lets you pick another
-account on Aura's page; `autopilot logout` signs out); `autopilot uninstall` removes
-Autopilot from the computer (see [Uninstalling](#uninstalling)).
+`autopilot uninstall` removes Autopilot from the computer (see [Uninstalling](#uninstalling)).
 
 ## From your own Claude Code or Codex
 
-Autopilot can also run from your own Claude Code or Codex, on your Claude or ChatGPT plan: your agent writes the
+Autopilot can also run from Claude Code or Codex: your agent writes the
 harness, and Autopilot plays the game open in your editor. With the Autopilot tab connected, run once in a terminal
 (the **Autopilot in Claude Code & Codex** card on the **Settings** page has these to copy):
 
@@ -147,9 +140,6 @@ run shows in the Autopilot tab like any other. `autopilot connect claude --remov
 - **Couldn't install the agent service** or **The agent service stopped**: **View logs** shows why, then **Try again**.
   The logs are in `Autopilot/logs/` in your user settings folder (`%LOCALAPPDATA%` on Windows,
   `~/Library/Application Support` on macOS, `~/.config` on Linux).
-- **A sign-in that was denied, timed out or couldn't reach Aura**: **Try again**.
 - **A message in red after connecting**: the agent service says why it refused; fix that, then **Try again**.
 
-Documentation: https://www.tryaura.dev/documentation/autopilot/
-
-Source: https://github.com/ramenvr/autopilot
+Protocol and source: see `docs/protocol.md` and this repository.

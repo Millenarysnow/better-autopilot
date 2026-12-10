@@ -84,12 +84,6 @@ if [ -f "$here/agent-service.json" ]; then
   cp "$here/agent-service.json" "$settings/agent-service.json"
 fi
 
-# Settings the download carries (settings.env beside this script, e.g. which Aura server it was built for) go into
-# autopilot.env over what is there; those an earlier download carried and this one doesn't are taken out
-# (python -I, here and below: the installed Autopilot, whatever folder this runs in; from one holding a checkout's
-# autopilot/, that was imported instead, and OpenCode's packages went into it)
-"$python" -I -c "import sys; from autopilot import account; account.apply_download_settings(sys.argv[1])" "$here/settings.env"
-
 # The Coding Agents: Claude Code and Codex come with Autopilot; OpenCode, the default, runs under Bun (installed here when it
 # isn't there), and its packages are fetched now, not at the first run. Without Bun, Claude Code is the default
 if ! command -v bun >/dev/null 2>&1 && [ ! -x "$HOME/.bun/bin/bun" ]; then

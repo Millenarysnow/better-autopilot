@@ -7,7 +7,7 @@ folder). The memory and the plugins' files in a Godot, a Unity and an Unreal pro
 
 Round 1, Delete Autopilot's memories ticked: everything Autopilot put on the computer goes, but the games' files, the
 plugins' settings, a process that only names autopilot on its command line, and the uninstall log; the dock forgets its
-runs and shows Uninstallation successful; the setup's sign-in shows no BYOK card until Cancel. Round 2, unticked:
+runs and shows Uninstallation successful; Set up again opens the local model configuration. Round 2, unticked:
 memory/ and the projects' plugin files stay. Exit code 0 when every check passes.
 """
 
@@ -206,12 +206,14 @@ class E2E:
                    r.stderr[-1500:])
         self.exe = exe
 
-    def preferences(self, share=True):
+    def preferences(self):
         self.write(os.path.join(self.settings, "preferences.json"),
-                   json.dumps({"version": 1, "onboarded": True, "share_data": share, "access": "own_keys"}))
-        # (no upload leaves the runner: the shared data's endpoint is a closed port)
+                   json.dumps({"version": 1, "onboarded": True, "jev": {
+                       "provider": "test", "base_url": "http://127.0.0.1:9/v1", "api_key": "jev-test-key-0000",
+                       "model": "test-model", "timeout": 1.5, "headers": {}
+                   }}))
         self.write(os.path.join(self.settings, "autopilot.env"),
-                   "AUTOPILOT_AGENT=claude\nAUTOPILOT_TRAINING_URL=http://127.0.0.1:9/api/autopilot/training\n")
+                   "AUTOPILOT_AGENT=claude\n")
 
     def godot_project(self):
         shutil.rmtree(os.path.join(self.projects, "godot"), ignore_errors=True)
@@ -231,7 +233,7 @@ class E2E:
                        timeout=600)
 
     def lay_out(self):
-        """What runs leave: memory/ for three projects (each with project.json, notes, codex, a shared run not sent),
+        """What runs leave: memory/ for three projects (each with project.json, notes, codex, a local run),
         each plugin's files in its project, Claude Code's logs, a killed run's temporary folder."""
         mem = os.path.join(self.settings, "memory")
         unreal = os.path.join(self.projects, "unreal", "ApGame")
@@ -389,21 +391,17 @@ class E2E:
             self.check("Keep: the log says memory/ is kept", "but memory/ (kept)" in log, log)
         else:
             gone, kept = paths["temp"] + paths["memory"] + paths["project_data"] + [self.settings], paths["kept"]
-            self.check("the unsent shared runs are said to go (they can't be sent)", "not sent yet" in log, log)
+            self.check("the local runs are identified for removal", "not sent yet" in log, log)
             self.check("the dock forgot its runs", "runs=0" in state and "usage=0" in state, state)
         left = [p for p in gone if os.path.lexists(p)]
         self.check(f"removed: {len(gone)} places", not left, "left: " + ", ".join(left))
         missing = [p for p in kept if not os.path.lexists(p)]
         self.check(f"kept: {len(kept)} places", not missing, "gone: " + ", ".join(missing))
         if not keep:
-            out = self.drive(["press Set up again", "press Sign in", "sleep 3", "dump signing",
-                              "press Cancel", "sleep 1", "dump cancelled"], "dump cancelled", 120)
-            _, signing = self.dump(out, "signing")
-            _, cancelled = self.dump(out, "cancelled")
-            self.check("signing in: no BYOK card",
-                       signing != "" and "bring your own keys" not in signing.lower(), signing)
-            self.check("Cancel: the BYOK card back (folded, Show opens it)",
-                       "bring your own keys (byok)" in cancelled.lower() and "Show" in cancelled, cancelled)
+            out = self.drive(["press Set up again", "sleep 1", "dump setup"], "dump setup", 120)
+            _, setup = self.dump(out, "setup")
+            self.check("Set up again: local Jev configuration", "Jev Base URL" in setup and
+                       "Jev API Key" in setup and "Configure local models" in setup, setup)
         self.drive(["quit"], "never", 15)
         for p in (editor, decoy, serve):
             if p.poll() is None:

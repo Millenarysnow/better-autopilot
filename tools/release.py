@@ -1,6 +1,5 @@
-"""Publish Autopilot's downloads as a GitHub Release, built from main as merged (origin/main), on production Aura
-(autopilot.aura's default server). Run it after a merge to main that should reach users, on a Windows computer and on
-a Mac, in either order:
+"""Publish Autopilot's downloads as a GitHub Release from a clean checkout, on a Windows computer and on a Mac, in
+either order:
 
     uv run --no-project --python 3.12 tools/release.py [--unreal 5.4,5.5,5.6,5.7,5.8] [--work-dir DIR] [--publish]
                                                        [--no-upm] [--respin N]
@@ -293,7 +292,7 @@ def main(argv=None):
             f.write(f"Autopilot {version}, built from {commit}. Pick the download for your engine (for Unreal, the one "
                     "for your project's Unreal version, a zip on Windows or a disk image on macOS); README.md says how "
                     "to install it, and SHA256SUMS.txt lists the downloads' hashes. "
-                    f"{UNSIGNED_UNITY if args.no_upm else SIGNED} The downloads use Aura at https://app.tryaura.dev."
+                    f"{UNSIGNED_UNITY if args.no_upm else SIGNED} Jev uses local preferences.json configuration."
                     f"{f' A respin of {base}: the same commit, built again.' if args.respin else ''}\n\n")
         run("gh", "release", "create", tag, *files, "-R", GITHUB, "--draft", "--target", commit, "--title",
             f"Autopilot {version} ({tag.rsplit('-', 1)[1]})", "--notes-file", notes, "--generate-notes",

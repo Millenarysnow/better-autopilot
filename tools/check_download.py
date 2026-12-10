@@ -6,8 +6,8 @@ once, then play a game through it with BYOK keys.
 
 1. Unzips the download and runs the installer it carries, as the Godot addon's Install does (lib/service.gd): uv,
    Autopilot, Bun and OpenCode's packages come from the internet.
-2. Saves what the first-run setup's BYOK card saves (Autopilot/preferences.json and autopilot.env: OpenAI picked, with
-   made-up keys; sharing off), starts the installed `autopilot serve`, and plays the repository's Godot test game
+2. Saves a local Jev configuration in Autopilot/preferences.json and coding-agent settings in autopilot.env, starts
+   the installed `autopilot serve`, and plays the repository's Godot test game
    headless, with the download's addon, from its command line (--playtest=verify).
 3. Passes when the run went all the way to OpenAI: OpenCode under Bun, with OpenAI's default model, turned down with
    OpenAI's own "Incorrect API key" (the keys are made up, so nothing is billed), and the game wrote its report.
@@ -176,12 +176,15 @@ def check_installs_at_once(addon, settings):
 
 
 def save_byok(settings):
-    """What the first-run setup saves for BYOK with OpenAI picked (made-up keys; runs not shared)."""
+    """Write a local Jev setup and coding-agent key for the isolated integration run."""
     os.makedirs(settings, exist_ok=True)
     with open(os.path.join(settings, "preferences.json"), "w", encoding="utf-8") as f:
-        json.dump({"version": 1, "onboarded": True, "share_data": False, "access": "own_keys"}, f)
+        json.dump({"version": 1, "onboarded": True, "jev": {
+            "provider": "test", "base_url": "http://127.0.0.1:9/v1", "api_key": "jev-test-key-0000",
+            "model": "test-model", "timeout": 1.5, "headers": {}
+        }}, f)
     with open(os.path.join(settings, "autopilot.env"), "a", encoding="utf-8") as f:
-        f.write("\nTYPESAFE_API_KEY=ts-not-a-real-key-0000\nAUTOPILOT_OPENCODE_PROVIDER=openai\n"
+        f.write("\nAUTOPILOT_OPENCODE_PROVIDER=openai\n"
                 "OPENAI_API_KEY=sk-proj-not-a-real-key-0000\n")
 
 
@@ -281,7 +284,7 @@ def main():
     step("Play it through the installed agent service")
     memory = os.path.join(work, "memory")
     env = {k: v for k, v in os.environ.items() if not k.endswith("_API_KEY") and not k.startswith("AUTOPILOT_")}
-    env.update(AUTOPILOT_MEMORY=memory, AUTOPILOT_SHARE="0")
+    env.update(AUTOPILOT_MEMORY=memory)
     serve_log = open(os.path.join(work, "serve.log"), "w", encoding="utf-8", errors="replace")
     serve = subprocess.Popen([autopilot, "serve", "--port", str(PORT)], stdout=serve_log, stderr=subprocess.STDOUT,
                              env=env)
