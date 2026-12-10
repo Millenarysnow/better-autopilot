@@ -19,10 +19,8 @@ namespace Autopilot.Playtest.Editor
             "The agent service to connect to. Left at the default (ws://127.0.0.1:8765/v1/bridge), the one running on this computer, on whatever port it says it uses; or one you host (wss://<host>/v1/bridge).");
         internal static readonly GUIContent TokenLabel = new GUIContent("Access Token",
             "Optional. Sent as \"Authorization: Bearer <token>\" when connecting, for an agent service that asks for one. Leave empty for one on this computer. The AUTOPILOT_PLAYTEST_TOKEN environment variable is used when this is empty.");
-        internal static readonly GUIContent AuraLabel = new GUIContent("Use with Aura",
-            "Connect to the agent service the Aura app runs on this computer instead of the one above. Runs then go through Aura, on your Aura plan, and what the agent learns about each game is kept with Aura across your team's computers. Needs Aura installed and running.");
         internal static readonly GUIContent CommandLabel = new GUIContent("Agent service command",
-            "The command that runs the agent service, without \"serve\" (e.g. C:\\autopilot\\.venv\\Scripts\\python.exe -m autopilot). Empty: the autopilot command is found by itself. Autopilot connects by itself, and starts the agent service on this computer when none is running (Agent Service URL left at the default, not with Aura).");
+            "The command that runs the agent service, without \"serve\" (e.g. C:\\autopilot\\.venv\\Scripts\\python.exe -m autopilot). Empty: the autopilot command is found by itself. Autopilot connects by itself and starts the agent service on this computer when none is running.");
         internal static readonly GUIContent ExploreLabel = new GUIContent("Default Explore Minutes",
             "Minutes of play of the first-run setup's Explore run (1 to 600).");
         internal static readonly GUIContent BriefLabel = new GUIContent("Design Brief",
@@ -39,16 +37,26 @@ namespace Autopilot.Playtest.Editor
                 guiHandler = _ => Draw(),
                 keywords = new HashSet<string>(new[]
                 {
-                    "Autopilot", "Agent Service", "URL", "Access Token", "Aura", "Explore", "Design Brief", "Policy Log",
+                    "Autopilot", "Agent Service", "URL", "Access Token", "Jev", "Provider", "Explore", "Design Brief", "Policy Log",
                 }),
             };
         }
 
         static Vector2 briefScroll;
+        static string jevError;
+        static string jevProvider;
+        static string jevBaseUrl;
+        static string jevModel;
+        static string jevApiKey;
 
         static void Draw()
         {
             var s = PlaytestSettings.Get();
+            var jev = JevConfig.Read();
+            jevProvider = jevProvider ?? jev.Provider;
+            jevBaseUrl = jevBaseUrl ?? jev.BaseUrl;
+            jevModel = jevModel ?? jev.Model;
+            jevApiKey = jevApiKey ?? "";
             var was = EditorGUIUtility.labelWidth;
             EditorGUIUtility.labelWidth = 200;
             EditorGUILayout.Space(4);
@@ -57,7 +65,20 @@ namespace Autopilot.Playtest.Editor
             EditorGUILayout.LabelField("Connection", EditorStyles.boldLabel);
             var url = EditorGUILayout.DelayedTextField(UrlLabel, s.Url);
             var token = EditorGUILayout.PasswordField(TokenLabel, s.Token);
-            var aura = EditorGUILayout.Toggle(AuraLabel, s.UseWithAura);
+            EditorGUILayout.Space(8);
+
+            EditorGUILayout.LabelField("Jev", EditorStyles.boldLabel);
+            jevProvider = EditorGUILayout.DelayedTextField("Provider", jevProvider);
+            jevBaseUrl = EditorGUILayout.DelayedTextField("Base URL", jevBaseUrl);
+            jevModel = EditorGUILayout.DelayedTextField("Model", jevModel);
+            jevApiKey = EditorGUILayout.PasswordField("API Key", jevApiKey);
+            EditorGUILayout.HelpBox("Saved in preferences.json for this computer. Leave API Key empty to keep the saved key.", MessageType.Info);
+            if (GUILayout.Button("Save Jev settings", GUILayout.Width(160)))
+            {
+                var config = new JevConfig { Provider = jevProvider, BaseUrl = jevBaseUrl, Model = jevModel, ApiKey = jevApiKey };
+                if (Preferences.SaveJev(config, out jevError)) jevApiKey = "";
+            }
+            if (!string.IsNullOrEmpty(jevError)) EditorGUILayout.HelpBox(jevError, MessageType.Error);
             EditorGUILayout.Space(8);
 
             EditorGUILayout.LabelField("Agent Service", EditorStyles.boldLabel);
@@ -76,13 +97,13 @@ namespace Autopilot.Playtest.Editor
             var policy = EditorGUILayout.Toggle(PolicyLabel, s.ShowPolicyLog);
 
             if (EditorGUI.EndChangeCheck())
-                Apply(s, url, token, aura, command, minutes, brief, policy);
+                Apply(s, url, token, command, minutes, brief, policy);
             EditorGUIUtility.labelWidth = was;
         }
 
         /// <summary>The values shown saved into the window's settings (the URL and the command trimmed, as the window does);
         /// true when any changed. Show Policy Log reconnects when no run is going, as the window's switch does.</summary>
-        internal static bool Apply(PlaytestSettings s, string url, string token, bool aura, string command, int minutes, string brief, bool policy)
+        internal static bool Apply(PlaytestSettings s, string url, string token, string command, int minutes, string brief, bool policy)
         {
             url = (url ?? "").Trim();
             token = (token ?? "").Trim();
@@ -90,12 +111,11 @@ namespace Autopilot.Playtest.Editor
             minutes = PlaytestSettings.ClampTimeLimit(minutes);
             brief = brief ?? "";
             var policyChanged = s.ShowPolicyLog != policy;
-            var changed = s.Url != url || s.Token != token || s.UseWithAura != aura || s.ServiceCommand != command
+            var changed = s.Url != url || s.Token != token || s.ServiceCommand != command
                           || s.ExploreMinutes != minutes || s.DesignBrief != brief || policyChanged;
             if (!changed) return false;
             s.Url = url;
             s.Token = token;
-            s.UseWithAura = aura;
             s.ServiceCommand = command;
             s.ExploreMinutes = minutes;
             s.DesignBrief = brief;

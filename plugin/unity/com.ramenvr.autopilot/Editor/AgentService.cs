@@ -279,7 +279,7 @@ namespace Autopilot.Playtest.Editor
             command = null;
             var carried = Carries(s.Shipped, s.HasInstaller);
             var setting = !string.IsNullOrWhiteSpace(s.Setting);
-            var url = Aura.ParseAnnouncement(s.Announcement, out announcedPid);
+            var url = LocalPaths.ParseAnnouncement(s.Announcement, out announcedPid);
             if (url != null && s.Alive(announcedPid))
             {
                 if (!carried || setting || s.Connected || SameCommit(s.Shipped, s.Announcement)) return Next.UseRunning;
@@ -407,9 +407,9 @@ namespace Autopilot.Playtest.Editor
                 Exists = File.Exists,
                 Shipped = shipped,
                 HasInstaller = HasInstaller,
-                Installed = ReadText(Path.Combine(Aura.Folder(), StampFile)),
+                Installed = ReadText(Path.Combine(LocalPaths.Folder(), StampFile)),
                 Announcement = ReadBrainJson(out var text) ? text : null,
-                Alive = Aura.Running,
+                Alive = LocalPaths.Running,
                 Connected = client != null && client.Connected,
                 ReplaceTried = TriedFor(SessionState.GetString(ReplaceTriedKey, ""), shipped),
                 UpdateTried = TriedFor(SessionState.GetString(UpdateTriedKey, ""), shipped),
@@ -500,7 +500,7 @@ namespace Autopilot.Playtest.Editor
         /// Null otherwise, or when that process has ended.</summary>
         public static string AnnouncedBy(string brainJson, int startedPid, Func<int, int> parentOf, Func<int, bool> alive)
         {
-            var url = Aura.ParseAnnouncement(brainJson, out var announced);
+            var url = LocalPaths.ParseAnnouncement(brainJson, out var announced);
             if (url == null || !alive(announced)) return null;
             return Descends(announced, startedPid, parentOf) ? url : null;
         }
@@ -522,7 +522,7 @@ namespace Autopilot.Playtest.Editor
 
         // -- the folders --------------------------------------------------------------------------------------
 
-        public static string LogsFolder => Path.Combine(Aura.Folder(), "logs");
+        public static string LogsFolder => Path.Combine(LocalPaths.Folder(), "logs");
 
         /// <summary>The package's AgentService~ folder with an installer in it; null in a repository checkout.</summary>
         public static string InstallerDir()
@@ -550,16 +550,15 @@ namespace Autopilot.Playtest.Editor
 
         // -- what the window starts -------------------------------------------------------------------------------
 
-        /// <summary>Whether connecting starts it: Use with Aura is off (the Aura app runs its own), the URL is left at
-        /// the default (one on this machine), and not in batch mode.</summary>
+        /// <summary>Whether connecting should start the local agent service automatically.</summary>
         public static bool StartsWithConnect(PlaytestSettings s)
         {
-            return !s.UseWithAura && !Application.isBatchMode
+            return !Application.isBatchMode
                    && (string.IsNullOrEmpty(s.Url) || s.Url == PlaytestClient.DefaultUrl);
         }
 
         /// <summary>The one announced in brain.json and alive, now (null: none).</summary>
-        public static string RunningUrl() => Aura.AnnouncedUrl(Aura.OwnBrainFile);
+        public static string RunningUrl() => LocalPaths.AnnouncedUrl(LocalPaths.OwnBrainFile);
 
         /// <summary>Make sure it runs: use the one announced (replacing it first when it is older than the one the
         /// package carries, see Decide), else start it (when found, installing the package's first when needed), else
@@ -604,7 +603,7 @@ namespace Autopilot.Playtest.Editor
                     pid = 0;
                     Problem = "";
                     Set(Phase.Starting);  // (TickStarting waits for it to end, then starts this package's)
-                    if (!Aura.Running(replacing)) Replaced();
+                    if (!LocalPaths.Running(replacing)) Replaced();
                     return;
                 default:
                     Begin(next, command);
@@ -703,7 +702,7 @@ namespace Autopilot.Playtest.Editor
             replacing = 0;
             try
             {
-                if (ReadBrainJson(out var text) && NamesPid(text, gone)) File.Delete(Path.Combine(Aura.Folder(), Aura.OwnBrainFile));
+                if (ReadBrainJson(out var text) && NamesPid(text, gone)) File.Delete(Path.Combine(LocalPaths.Folder(), LocalPaths.OwnBrainFile));
             }
             catch (Exception e)
             {
@@ -801,7 +800,7 @@ namespace Autopilot.Playtest.Editor
                 {
                     UseShellExecute = false,
                     CreateNoWindow = true,
-                    WorkingDirectory = Aura.Folder(),
+                    WorkingDirectory = LocalPaths.Folder(),
                 };
                 // (Python writes to the log as it goes, in UTF-8 whatever the system's code page)
                 info.EnvironmentVariables["PYTHONUNBUFFERED"] = "1";
@@ -886,7 +885,7 @@ namespace Autopilot.Playtest.Editor
         {
             if (replacing > 0)
             {
-                if (!Aura.Running(replacing))
+                if (!LocalPaths.Running(replacing))
                 {
                     Replaced();
                     return;
@@ -899,7 +898,7 @@ namespace Autopilot.Playtest.Editor
                 Start();
                 return;
             }
-            var url = ReadBrainJson(out var text) ? AnnouncedBy(text, pid, ParentOf, Aura.Running) : null;
+            var url = ReadBrainJson(out var text) ? AnnouncedBy(text, pid, ParentOf, LocalPaths.Running) : null;
             if (url != null)
             {
                 Forget();
@@ -959,7 +958,7 @@ namespace Autopilot.Playtest.Editor
             text = null;
             try
             {
-                var path = Path.Combine(Aura.Folder(), Aura.OwnBrainFile);
+                var path = Path.Combine(LocalPaths.Folder(), LocalPaths.OwnBrainFile);
                 if (!File.Exists(path)) return false;
                 text = File.ReadAllText(path);
                 return true;
@@ -981,7 +980,7 @@ namespace Autopilot.Playtest.Editor
             {
                 // (no longer ours to ask)
             }
-            return Aura.Running(pid);
+            return LocalPaths.Running(pid);
         }
 
         static int? ExitCode()

@@ -558,7 +558,7 @@ namespace Autopilot.Playtest
         // the same control scheme. In the editor the run also gets a copy of the Input System's settings in which all
         // input reaches the game whatever has focus: by default keyboard and pointer input reach it only while the Game
         // view has focus (such devices are even disabled while it hasn't), and during a run the focus is elsewhere, in
-        // Aura say. The copy isn't an asset, so the project's settings are never written. All of it is put back when
+        // the Autopilot UI. The copy isn't an asset, so the project's settings are never written. All of it is put back when
         // the run ends or play mode does. What was disabled is kept in the editor's session too: a script reload in a
         // run loses this class's state, but not the devices' (nor the settings copy, which the Input System keeps).
 

@@ -4,7 +4,7 @@
 // codex, session changes) are Pending entries ticked each frame until they answer.
 //
 // Or a link in place of the WebSocket (ConnectLink): another editor plugin carries the same frames to the brain over a
-// connection of its own (Aura's, Editor/HostLink.cs). Frames out go to its send on the main thread, in Tick; frames in
+// connection of its own (Editor/HostLink.cs). Frames out go to its send on the main thread, in Tick; frames in
 // come through LinkReceive from any thread, and are handled in Tick as the socket's are.
 
 using System;
@@ -86,9 +86,6 @@ namespace Autopilot.Playtest
         public event Action<bool> OnMemoryCleared;
         /// <summary>The brain's token counts for the run going now (its `usage` message: each replaces the one before).</summary>
         public event Action<Dictionary<string, object>> OnUsage;
-        /// <summary>What Autopilot billed for the run through Aura that just finished (its `bill` message, before the
-        /// result).</summary>
-        public event Action<Dictionary<string, object>> OnBill;
         /// <summary>A run the window didn't start began (its `run_started` message: the user's own Claude Code or Codex
         /// started it, docs/protocol.md, Runs): its run ({"kind", "claim"|"goal"|"brief", ..., "by"}; a kind "auto"
         /// has its words as "prompt", its kind said by a run_kind later). Not raised while a run is going.</summary>
@@ -105,11 +102,9 @@ namespace Autopilot.Playtest
         public Func<int> ActivitySince;
 
         public string Url { get; private set; } = DefaultUrl;
-        /// <summary>Use with Aura: each attempt goes to the agent service the Aura app runs (Aura.ServiceUrl).</summary>
-        public bool WithAura { get; private set; }
         // No address was set (the default): each attempt goes to the agent service that says where it runs, else the default
         bool autoUrl = true;
-        /// <summary>Who carries this client's connection in place of its WebSocket (ConnectLink: "aura"), or null.
+        /// <summary>Who carries this client's connection in place of its WebSocket (ConnectLink), or null.
         /// Set too while the client waits for that plugin to link it again after a script reload.</summary>
         public string LinkedBy { get; private set; }
         public bool Linked => LinkedBy != null;
@@ -133,19 +128,14 @@ namespace Autopilot.Playtest
         const double RunUseSeconds = 30.0;
         double? lastRequestAt;  // when the brain's last request came (none on this connection: null)
         bool detectorsOn;  // they worked on the last frame: they start afresh when on again
-        // The welcome's features had "account": the brain says how it runs and signs in to Aura when asked
+        // The welcome's features had "account": the brain says which local keys and providers are configured
         // (docs/protocol.md, Account)
         public bool BrainHasAccount { get; private set; }
         /// <summary>The brain's last `account` frame (null until one came on this client).</summary>
         public AccountInfo Account { get; private set; }
-        /// <summary>The Aura sign-in this client asked the brain for.</summary>
-        public readonly SignInState SignIn = new SignInState();
-        /// <summary>Changes whenever Account or SignIn does (for the window to know when to build again).</summary>
+        /// <summary>Changes whenever Account changes (for the window to know when to build again).</summary>
         public int AccountVersion { get; private set; }
         public event Action OnAccount;
-        // Counts the connections made (one more each time this client connects), and the one the sign-in going on was
-        // asked on
-        int connectionSerial, signInSerial;
         // What the brain remembers about this project (its memory_state on this connection; false until one came): the
         // earlier runs it keeps, whether it has notes and code of its own for the game. Nothing at all: the next run is
         // cold.
@@ -204,8 +194,6 @@ namespace Autopilot.Playtest
         public string LastStatus { get; private set; } = "";
         /// <summary>The last `usage` message from the brain (null until one came).</summary>
         public Dictionary<string, object> LastUsage { get; private set; }
-        /// <summary>The last `bill` message from the brain (null until one came).</summary>
-        public Dictionary<string, object> LastBill { get; private set; }
 
         // The run asked for on the command line (-Playtest=...), sent with the hello
         public Dictionary<string, object> CommandLineRun;
@@ -266,15 +254,12 @@ namespace Autopilot.Playtest
 
         // -- connecting ------------------------------------------------------------------------------------
 
-        public void Connect(string url = null, string explicitTok = null, bool withAura = false)
+        public void Connect(string url = null, string explicitTok = null)
         {
-            // With Aura: the agent service the Aura app runs. Else the address given, and left at the default address
-            // the agent service running on this machine, wherever it says it listens. Either is looked up again at
-            // every attempt: one that restarts may have another port
+            // The default address is resolved from the local agent service announcement at every attempt.
             DropLink();  // (a connection of its own: no other plugin carries it any more)
-            WithAura = withAura;
-            autoUrl = !withAura && (string.IsNullOrEmpty(url) || url == DefaultUrl);
-            Url = withAura ? Aura.ServiceUrl() ?? "" : autoUrl ? AutoUrl() : url;
+            autoUrl = string.IsNullOrEmpty(url) || url == DefaultUrl;
+            Url = autoUrl ? AutoUrl() : url;
             explicitToken = explicitTok ?? "";
             WantConnected = true;
             backoff = 1.0;
@@ -288,7 +273,7 @@ namespace Autopilot.Playtest
         /// <paramref name="linkedBy"/> (the connection was a link) the client waits for that plugin to link it again
         /// (ConnectLink), and resumes the session over the new link.</summary>
         public void Resume(string url, string explicitTok, string session, bool runActive, bool sentRunAlready,
-            double connectTimeout = 0, double since = 0, bool welcomedAlready = false, bool withAura = false,
+            double connectTimeout = 0, double since = 0, bool welcomedAlready = false,
             string linkedBy = null)
         {
             resumeSession = session;
@@ -299,7 +284,7 @@ namespace Autopilot.Playtest
             welcomed = welcomedAlready;
             if (string.IsNullOrEmpty(linkedBy))
             {
-                Connect(url, explicitTok, withAura);
+                Connect(url, explicitTok);
                 return;
             }
             Url = url;
@@ -312,7 +297,7 @@ namespace Autopilot.Playtest
         // -- a link: another plugin carries the connection -----------------------------------------------------
 
         /// <summary>
-        /// Connect over a link in place of the WebSocket: <paramref name="by"/> ("aura") carries the frames to the brain
+        /// Connect over a link in place of the WebSocket: <paramref name="by"/> identifies the host that carries frames
         /// over a connection of its own. <paramref name="send"/> gets every frame this client sends (JSON text, on the
         /// main thread), starting with its hello: each hello begins a new connection to the brain. <paramref
         /// name="close"/> (code, reason) says the connection is to end: 1012 for a script reload (the brain keeps the
@@ -329,7 +314,6 @@ namespace Autopilot.Playtest
                 // (whatever connection there was ends: this plugin carries the next)
                 CloseSocket(WebSocketCloseStatus.NormalClosure, "linked");
                 SetConnected(false);
-                WithAura = false;
                 autoUrl = false;
                 resumeSession = null;
             }
@@ -448,7 +432,7 @@ namespace Autopilot.Playtest
             return string.IsNullOrEmpty(env) ? "" : env.Trim();
         }
 
-        static string AutoUrl() => Aura.AnnouncedUrl(Aura.OwnBrainFile) ?? DefaultUrl;
+        static string AutoUrl() => LocalPaths.AnnouncedUrl(LocalPaths.OwnBrainFile) ?? DefaultUrl;
 
         void OpenSocket()
         {
@@ -460,21 +444,7 @@ namespace Autopilot.Playtest
                 else nextReconnect = double.MaxValue;
                 return;
             }
-            if (WithAura)
-            {
-                Url = Aura.ServiceUrl() ?? "";
-                if (Url == "")  // (Aura's agent service isn't running: try again soon, it may be starting)
-                {
-                    CloseSocket(WebSocketCloseStatus.NormalClosure, "reconnect");
-                    Problem = Aura.IsInstalled()
-                        ? "Aura isn’t running on this machine. Start Aura, and Autopilot connects to it by itself."
-                        : "Aura isn’t installed on this machine. Get Aura, or turn off Use with Aura.";
-                    ProblemCode = 0;
-                    nextReconnect = Now + 2.0;
-                    return;
-                }
-            }
-            else if (autoUrl)
+            if (autoUrl)
             {
                 Url = AutoUrl();
             }
@@ -712,11 +682,9 @@ namespace Autopilot.Playtest
                 ["input"] = Hands.Capabilities(),
                 // what this plugin does beyond the protocol's first version: the brain falls back for one without them
                 ["features"] = Features(),
-                // whether the user shares runs' data (preferences.json's share_data; -PlaytestShare overrides it)
-                ["share"] = Preferences.Share(),
             };
             // whether runs use the research agent, only once chosen (preferences.json's research_agent; -PlaytestResearch
-            // overrides it): left out, the agent service decides (on, the Aura app's and this plugin's own alike)
+            // overrides it): left out, the agent service decides (the agent service default)
             var research = Preferences.Research();
             if (research.HasValue) hello["research"] = research.Value;
             var id = Host.ProjectId;
@@ -915,7 +883,7 @@ namespace Autopilot.Playtest
         }
 
         // Read the project's Instructions for Autopilot again (the Settings page opened: the file may have changed behind
-        // the box, from Aura's box, a hand edit or the team's sync before a run)
+        // the box, a hand edit or a project sync before a run)
         public void ReadInstructions()
         {
             if (!CanSetInstructions) return;
@@ -939,75 +907,11 @@ namespace Autopilot.Playtest
             OnAccount?.Invoke();
         }
 
-        /// <summary>Whether the brain this client is connected to can sign in to Aura (its welcome said "account").</summary>
-        public bool CanSignIn => Connected && BrainRole != null && BrainHasAccount;
-
-        /// <summary>Ask the brain to sign in to Aura (it opens the browser on Aura's sign-in). Returns false when it
-        /// can't be asked (not connected, or a brain without the account feature). anotherAccount: "Use another
-        /// account", Aura's page asked to let the user pick the account (an older agent service ignores it).</summary>
-        public bool AskAuraSignIn(bool anotherAccount = false)
-        {
-            if (!CanSignIn) return false;
-            SignIn.Ask(anotherAccount);
-            signInSerial = connectionSerial;
-            AccountChanged();
-            SendSignIn();
-            return true;
-        }
-
-        void SendSignIn()
-        {
-            var frame = new Dictionary<string, object> { ["type"] = "aura_sign_in" };
-            if (SignIn.AnotherAccount) frame["another_account"] = true;
-            Send(frame);
-        }
-
-        /// <summary>A sign-in asked on a connection that closed since: the agent service kept it going, but what it said
-        /// may have gone with that connection. The account frame after the welcome says whether it finished while away
-        /// (signed in, with the session's email: signed_in alone can mean only that the Aura app runs); else it's asked
-        /// again here (the agent service says where it is, or starts one when it was started again).</summary>
-        void ResumeSignIn()
-        {
-            if (!SignIn.Going || signInSerial == connectionSerial) return;
-            signInSerial = connectionSerial;
-            if (Account != null && Account.SignedIn && !string.IsNullOrEmpty(Account.Email))
-                SignIn.SignedInAs(Account.Email);
-            else if (CanSignIn)
-                SendSignIn();
-        }
-
-        /// <summary>Stop waiting for the browser (the brain answers with a cancelled error, which shows nothing).</summary>
-        public void CancelAuraSignIn()
-        {
-            var going = SignIn.Going;
-            SignIn.Reset();
-            AccountChanged();
-            if (going && CanSignIn) Send(new Dictionary<string, object> { ["type"] = "aura_sign_in_cancel" });
-        }
-
-        /// <summary>Forget the Aura sign-in on this computer (every editor here); the brain answers with an account
-        /// frame.</summary>
-        public bool AuraSignOut()
-        {
-            if (!CanSignIn) return false;
-            SignIn.Reset();
-            AccountChanged();
-            Send(new Dictionary<string, object> { ["type"] = "aura_sign_out" });
-            return true;
-        }
-
         /// <summary>Ask for the account frame again.</summary>
         public void AskAccount()
         {
-            if (CanSignIn) Send(new Dictionary<string, object> { ["type"] = "account" });
-        }
-
-        /// <summary>Forget the sign-in's outcome shown (after the window moved on from it).</summary>
-        public void ClearSignIn()
-        {
-            if (SignIn.State == SignInState.Idle) return;
-            SignIn.Reset();
-            AccountChanged();
+            if (Connected && BrainRole != null && BrainHasAccount)
+                Send(new Dictionary<string, object> { ["type"] = "account" });
         }
 
         // -- every frame -----------------------------------------------------------------------------------
@@ -1125,9 +1029,6 @@ namespace Autopilot.Playtest
                         BrainSteerModes = false;
                         BrainHasAccount = false;
                         BrainDetectors = false;
-                        // (a sign-in going on stays: the agent service keeps it, and it's asked again on the next
-                        // connection, ResumeSignIn)
-                        if (SignIn.Going) AccountChanged();
                         if (was) Status($"Connection closed ({item.text})");
                         Hands.ReleaseAll();
                         Media.Stop();  // (a recording doesn't outlive its connection)
@@ -1329,20 +1230,9 @@ namespace Autopilot.Playtest
                     LastUsage = m;
                     OnUsage?.Invoke(m);
                     break;
-                case "bill":
-                    // What Autopilot billed for the run through Aura that just finished, before its result: the
-                    // window's Settings page
-                    LastBill = m;
-                    OnBill?.Invoke(m);
-                    break;
                 case "account":
-                    // How the brain runs: Aura (signed in or not), the user's keys, or nothing set up
+                    // The local keys and providers configured for the agent service.
                     Account = AccountInfo.From(m);
-                    ResumeSignIn();
-                    AccountChanged();
-                    break;
-                case "aura_sign_in":
-                    SignIn.Apply(m);
                     AccountChanged();
                     break;
                 case "memory":
@@ -1481,7 +1371,6 @@ namespace Autopilot.Playtest
                 ["connect_timeout"] = ConnectTimeout,
                 ["connect_since"] = connectSince,
                 ["welcomed"] = welcomed,
-                ["with_aura"] = WithAura,
                 ["linked_by"] = LinkedBy ?? "",
                 ["record"] = Media.SaveState(),
             };

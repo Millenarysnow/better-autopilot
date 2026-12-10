@@ -6,7 +6,7 @@ using System.Collections.Generic;
 namespace Autopilot.Playtest
 {
     /// <summary>One entry of the Model dropdown: the agent it is sent with (the first that plays it here), the agents
-    /// that play it, the model (Aura's key through Aura's list), its label, whether it is Autopilot's own, whether it
+    /// that play it, the model, its label, whether it is Autopilot's own, whether it
     /// can be picked here and why not.</summary>
     public sealed class RunModel
     {
@@ -44,24 +44,22 @@ namespace Autopilot.Playtest
     }
 
     /// <summary>The account frame's run_choices as the dropdown uses them. Not offered (no dropdown) without them: an
-    /// older agent service, or Aura's own plugin's connection.</summary>
+    /// older agent service, or a host plugin connection.</summary>
     public sealed class RunChoices
     {
         /// <summary>The most entries kept from one frame.</summary>
         public const int Max = 250;
 
         public bool Offered;
-        /// <summary>Aura's list (its entries in its order, Autopilot's own first), not each agent's models.</summary>
-        public bool AuraList;
+        /// <summary>The entries in the service-provided list, not each agent's models.</summary>
         /// <summary>serve's --model set where the box starts: it wins over this project's pick.</summary>
         public bool CommandLine;
         public List<RunModel> Items = new List<RunModel>();
         /// <summary>The agent service's choice (null: none).</summary>
         public RunPick Chosen;
 
-        /// <summary>The frame's run_choices (<paramref name="m"/>: the account frame). With Aura's list: its entries;
-        /// else each agent's models ("&lt;model&gt; · &lt;agent&gt;" when more than one agent is offered). Through Aura
-        /// with no list, the one item is Autopilot's own (its pair asks Aura for no model).</summary>
+        /// <summary>The frame's run_choices (<paramref name="m"/>: the account frame). With a service-provided list: its entries;
+        /// else each agent's models ("&lt;model&gt; · &lt;agent&gt;" when more than one agent is offered).</summary>
         public static RunChoices Read(Dictionary<string, object> m)
         {
             var c = new RunChoices();
@@ -70,7 +68,6 @@ namespace Autopilot.Playtest
             c.Offered = true;
             c.CommandLine = rc.TryGetValue("command_line", out var cl) && cl is bool clb && clb;
             var models = Json.List(rc, "models");
-            c.AuraList = models != null;
             if (models != null)
             {
                 foreach (var e in models)
@@ -113,18 +110,13 @@ namespace Autopilot.Playtest
             var chosen = Json.Obj(rc, "chosen");
             if (chosen != null)
                 c.Chosen = new RunPick { Agent = Json.Str(chosen, "agent", ""), Model = Json.Str(chosen, "model", ""), Own = True(chosen, "own") };
-            if (Json.Str(m, "mode", "") == AccountInfo.ModeAura && !c.AuraList)
-            {
-                foreach (var item in c.Items) item.Own = true;
-                if (c.Chosen != null) c.Chosen.Own = true;
-            }
             return c;
         }
 
         static bool True(Dictionary<string, object> o, string key) => o.TryGetValue(key, out var v) && v is bool b && b;
 
         /// <summary>The entry a pick is (-1: none). Autopilot's own kept is the own entry whatever its id now (as the
-        /// agent service reads it); the own entry and one of Aura's may share an id: the own flag tells them apart.</summary>
+        /// agent service reads it); the own entry and another entry may share an id: the own flag tells them apart.</summary>
         public int Find(RunPick pick)
         {
             if (pick == null) return -1;
@@ -155,13 +147,13 @@ namespace Autopilot.Playtest
             return Items.FindIndex(i => i.Playable);
         }
 
-        /// <summary>The start frame's run with <paramref name="item"/>: its agent and model (Aura's key), and own with
-        /// Aura's list or for the own entry (the agent service then asks Aura for no model).</summary>
+        /// <summary>The start frame's run with <paramref name="item"/>: its agent and model , and own with
+        /// the own entry.</summary>
         public void AddTo(Dictionary<string, object> run, RunModel item)
         {
             run["agent"] = item.Agent;
             run["model"] = item.Model;
-            if (AuraList || item.Own) run["own"] = item.Own;
+            run["own"] = item.Own;
         }
     }
 }

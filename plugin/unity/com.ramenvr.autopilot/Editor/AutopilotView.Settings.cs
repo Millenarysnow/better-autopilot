@@ -1,6 +1,4 @@
-// The Autopilot window's Settings page: how Autopilot runs (the account card: Aura, the Aura app, BYOK, or not set up,
-// from the agent service's account frame and preferences.json), this project's runs and, for runs through Aura, what
-// Autopilot billed (the project's total and run by run), whether runs' data is shared, whether runs use the research
+// The Autopilot window's Settings page: local Jev configuration, this project's runs, whether runs use the research
 // agent, whether the game's bug detectors run for this project, the Design brief and Instructions for Autopilot, how to run Autopilot from the user's own Claude Code or Codex, and Remove Autopilot (AutopilotView.Remove.cs;
 // AutopilotView.cs has the rest of the window).
 
@@ -17,17 +15,13 @@ namespace Autopilot.Playtest.Editor
 {
     public sealed partial class AutopilotView
     {
-        /// <summary>The data-sharing disclosure: the same words on the Settings page as in the setup's step 3.</summary>
-        public const string ShareLine = TrainLine;
-
         string SettingsKey()
         {
-            var share = Preferences.Current.ShareData;
             var research = Preferences.Current.ResearchAgent;
             var client = EditorHost.Client;
-            var prefs = Preferences.Current;
-            return $"settings|{Wide}|{AutopilotUsage.Version}|{SelectedId}|{share}|{research}|{client != null && client.Connected}|{client != null && client.RunActive}|" +
-                   $"{client?.AccountVersion}|{client != null && client.CanSignIn}|{SigningIn}|{signOutConfirm}|{setupProblem}|{prefs.Access}|{PlaytestSettings.Get().UseWithAura}|{removeConfirm}|" +
+            var jev = JevConfig.Read();
+            return $"settings|{Wide}|{AutopilotUsage.Version}|{SelectedId}|{research}|{jev.Provider}|{jev.BaseUrl}|{jev.Model}|{client != null && client.Connected}|{client != null && client.RunActive}|" +
+                   $"{client?.AccountVersion}|{setupProblem}|{removeConfirm}|" +
                    $"{AgentService.Current}|{AgentService.Version}|{PlaytestSettings.Get().ShowPolicyLog}|{client == null || client.BugDetectors}|{client != null && client.CanSetBugDetectors}|" +
                    $"{client?.InstructionsVersion}|{client != null && client.CanSetInstructions}";
         }
@@ -43,7 +37,6 @@ namespace Autopilot.Playtest.Editor
 
             box.Add(AccountCorner());
             box.Add(UsageCard());
-            box.Add(SharingCard());
             box.Add(ResearchCard());
             box.Add(DetectorsCard());
             box.Add(BriefCard());
@@ -71,11 +64,10 @@ namespace Autopilot.Playtest.Editor
             return p.Length > 0 ? AutopilotText.Short(p, 80) : FallbackPrompt(e.Kind);
         }
 
-        /// <summary>This project's runs: how many, what Aura billed for them in all, and each run (Time, Prompt,
-        /// Billed: "—" for a run Aura didn't bill, BYOK's).</summary>
+        /// <summary>This project's runs and their usage, by time and prompt.</summary>
         VisualElement UsageCard()
         {
-            var entries = AutopilotUsage.Entries.Where(e => e.Usage != null || e.Bill != null).ToList();
+            var entries = AutopilotUsage.Entries.Where(e => e.Usage != null).ToList();
             if (entries.Count == 0)
             {
                 // (no run with usage yet: the plate's name and one line)
@@ -87,21 +79,12 @@ namespace Autopilot.Playtest.Editor
             var card = Card("plate flat card-sec usage");
             var head = Box("usage-head");
             head.Add(Lbl($"This project · {entries.Count} run{(entries.Count == 1 ? "" : "s")}"));
-            var total = AutopilotUsage.TotalBilled(entries);
-            if (total != null)
-            {
-                var sum = Box("usage-total");
-                sum.Add(L("Billed by Aura"));
-                sum.Add(L(Billing.Money(total.Value), "mono small"));
-                head.Add(sum);
-            }
             card.Add(head);
             var body = Box("usage-body");
             card.Add(body);
             var columns = Row("urow head");
             columns.Add(Lbl("Time", "ucell-when"));
             columns.Add(Lbl("Prompt", "ucell-name"));
-            columns.Add(Lbl("Billed", "ucell-bill"));
             body.Add(columns);
             // (rows to read, not to pick)
             for (var i = entries.Count - 1; i >= 0; --i)
@@ -112,18 +95,10 @@ namespace Autopilot.Playtest.Editor
                 var prompt = L(UsagePrompt(e), "ucell-name nowrap");
                 prompt.tooltip = e.Prompt;
                 row.Add(prompt);
-                var billed = e.Billed;
-                var bill = L(billed == null ? "—" : Billing.Money(billed.Value), "mono small ucell-bill nowrap" + (billed == null ? " t-muted" : ""));
-                row.Add(bill);
                 body.Add(row);
             }
             return card;
         }
-
-        public const string ShareTitle = "Share runs to improve Autopilot";
-
-        /// <summary>The words beside the sharing switch, as it is now: "Data sharing on" / "Data sharing off".</summary>
-        public static string ShareState(bool on) => on ? "Data sharing on" : "Data sharing off";
 
         /// <summary>A setting's card (Share runs, Research agent, Bug detectors, Autopilot in Claude Code &amp; Codex): its title
         /// (mono capitals), the line under it (as the sharing text: small, t-sec2), then its control (the box
@@ -138,28 +113,6 @@ namespace Autopilot.Playtest.Editor
             return card;
         }
 
-        VisualElement SharingCard()
-        {
-            var card = SettingCard(ShareTitle, ShareLine, "sharing", out var control);
-            control.Add(ShareSwitch(Preferences.Current.ShareData, SetShare));
-            return card;
-        }
-
-        /// <summary>The sharing switch: its words, right of the pill, say how it is now (ShareState; clicking them
-        /// toggles it too); <paramref name="changed"/> gets each new value.</summary>
-        public static Toggle ShareSwitch(bool on, Action<bool> changed)
-        {
-            var toggle = Switch(ShareState(on), on);
-            toggle.AddToClassList("share-toggle");
-            toggle.tooltip = ShareTitle;
-            toggle.RegisterValueChangedCallback(e =>
-            {
-                toggle.text = ShareState(e.newValue);
-                changed(e.newValue);
-            });
-            return toggle;
-        }
-
         public const string ResearchTitle = "Research agent";
         public const string ResearchLine = "Enabling the research agent allows Autopilot to achieve more difficult goals with fewer attempts, but at a higher cost.";
 
@@ -168,8 +121,7 @@ namespace Autopilot.Playtest.Editor
         public static string ResearchState(bool on) => on ? "Research agent on" : "Research agent off";
 
         /// <summary>What the research agent switch shows: the user's choice (preferences.json's research_agent) when
-        /// made; else what the agent service does by default: on, for runs through the Aura app (Use with Aura) and
-        /// for this plugin's own agent service (signed in to Aura or with the user's own keys) alike.</summary>
+        /// made; otherwise the agent service default applies.</summary>
         public static bool ResearchShown(bool? chosen)
         {
             return chosen ?? true;
@@ -375,14 +327,6 @@ namespace Autopilot.Playtest.Editor
                 control.Add(row);
             }
             return card;
-        }
-
-        static void SetShare(bool share)
-        {
-            if (Preferences.Current.ShareData == share) return;
-            if (!Preferences.Update(new Dictionary<string, object> { ["share_data"] = share }))
-                AutopilotStatus.Say(AutopilotStatus.SetupNotSaved(Preferences.DefaultPath, Preferences.LastError));
-            Reconnect();
         }
 
         /// <summary>The switch flipped: the user's choice from now on (saved even when none was made before, so it no

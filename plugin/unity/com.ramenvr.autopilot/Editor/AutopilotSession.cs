@@ -294,8 +294,6 @@ namespace Autopilot.Playtest.Editor
         public int Version;
         /// <summary>The run's token counts, as the last `usage` message said ({"final", "models"}); null when none came.</summary>
         public Dictionary<string, object> Usage;
-        /// <summary>{"usd", "billed", "reason"?} as the `bill` message said (runs through Aura; null otherwise).</summary>
-        public Dictionary<string, object> Bill;
         /// <summary>Stop was pressed: stopping until it ends (not kept across reloads: a stop asked survives as the
         /// agent service's own).</summary>
         [NonSerialized] public bool Stopping;
@@ -539,7 +537,6 @@ namespace Autopilot.Playtest.Editor
                 ["not_a_bug"] = NotABug.Select(s => (object)s).ToList(),
                 ["steps"] = steps.Select(s => (object)s.Frame).ToList(),
                 ["usage"] = Usage,
-                ["bill"] = Bill,
                 ["recording"] = Recording,
                 ["recording_seconds"] = RecordingSeconds,
                 ["recording_frames"] = RecordingFrames,
@@ -561,7 +558,6 @@ namespace Autopilot.Playtest.Editor
                 LostConnection = Json.Bool(o, "lost_connection", false),
                 EditorClosed = Json.Bool(o, "editor_closed", false),
                 Usage = Json.Obj(o, "usage"),  // (absent in runs kept before there was usage)
-                Bill = Json.Obj(o, "bill"),  // (absent in runs kept before bills, and in runs not through Aura)
                 Recording = Json.Str(o, "recording"), RecordingSeconds = Json.Num(o, "recording_seconds", 0),  // (absent before recordings)
                 RecordingFrames = Json.Str(o, "recording_frames"), RecordingFps = Json.Num(o, "recording_fps", 0),
                 NoRecording = Json.Str(o, "no_recording"),  // (absent in runs kept before the line: they show nothing)
@@ -675,7 +671,6 @@ namespace Autopilot.Playtest.Editor
                 hooked.OnMemoryState -= OnMemoryState;
                 hooked.OnMemoryCleared -= OnMemoryCleared;
                 hooked.OnUsage -= OnUsage;
-                hooked.OnBill -= OnBill;
                 hooked.OnRunStarted -= OnRunStarted;
                 hooked.OnRunKind -= OnRunKind;
                 hooked.OnActivity -= OnActivity;
@@ -693,7 +688,6 @@ namespace Autopilot.Playtest.Editor
             client.OnMemoryState += OnMemoryState;
             client.OnMemoryCleared += OnMemoryCleared;
             client.OnUsage += OnUsage;
-            client.OnBill += OnBill;
             client.OnRunStarted += OnRunStarted;
             client.OnRunKind += OnRunKind;
             Touch(null);
@@ -1208,27 +1202,6 @@ namespace Autopilot.Playtest.Editor
             catch (Exception e)
             {
                 Debug.LogWarning("[Autopilot] Couldn't keep the run's usage: " + e.Message);
-            }
-        }
-
-        /// <summary>What Autopilot billed for the run through Aura that just finished: kept with the run and in the
-        /// project's usage ledger, for the Settings page.</summary>
-        static void OnBill(Dictionary<string, object> message)
-        {
-            try
-            {
-                if (message == null) return;
-                // (before the run's result: the run going now; a bill that came after the result: the run just ended)
-                var latest = Latest;
-                var run = Current ?? (latest != null && latest.Bill == null && latest.Ended > 0 && AutopilotText.UnixNow - latest.Ended < 120 ? latest : Target());
-                if (run == null) return;
-                run.Bill = Billing.Kept(message);
-                AutopilotUsage.Record(run);
-                Touch(run);
-            }
-            catch (Exception e)
-            {
-                Debug.LogWarning("[Autopilot] Couldn't keep the run's bill: " + e.Message);
             }
         }
 

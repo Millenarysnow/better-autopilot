@@ -12,8 +12,6 @@ namespace Autopilot.Playtest.Editor
     {
         public string Url = PlaytestClient.DefaultUrl;
         public string Token = "";
-        /// <summary>Use Autopilot with Aura: connect to the agent service the Aura app runs instead of the URL above (runs go through Aura, on the user's Aura plan).</summary>
-        public bool UseWithAura;
         /// <summary>The command line that starts the agent service, "serve ..." going after it (e.g. a repository's
         /// .venv python with -m autopilot); empty: found by itself (PATH, then where the installer puts it).</summary>
         public string ServiceCommand = "";
@@ -34,20 +32,14 @@ namespace Autopilot.Playtest.Editor
 
         /// <summary>A time limit kept to what a run may ask for (1 to 600 minutes).</summary>
         public static int ClampTimeLimit(int minutes) => Math.Min(MaxTimeLimitMinutes, Math.Max(MinTimeLimitMinutes, minutes));
-        // (runs are always real time: a "turn_based" an older version saved is read past and no longer written; so are
-        // the "mode" and "brief" of the composer's tabs before it read the kind from its words (the Design Brief is its
-        // own setting, "design_brief"), and "auto_connect",
-        // "auto_start_service" and "hide_aura_notice": the editor always connects, and starts the agent service, by
-        // itself)
+        // Older run-time modes and connection flags are ignored when settings are loaded.
         /// <summary>The composer's text: the agent service reads the kind of run from its words.</summary>
         public string Prompt = "";
-        /// <summary>The run box's Model picked for this project, one for runs through Aura and one for your own keys
-        /// (null: none): kept here only, never sent to the agent service as the computer's.</summary>
-        public RunPick RunPickAura;
+        /// <summary>The run box's Model picked for this project (null: none).</summary>
+        public RunPick RunPickDefault;
         public RunPick RunPickOwnKeys;
 
-        /// <summary>This project's pick for the way runs go (<paramref name="aura"/>: through Aura).</summary>
-        public RunPick PickFor(bool aura) => aura ? RunPickAura : RunPickOwnKeys;
+        public RunPick PickFor(bool local) => RunPickDefault ?? RunPickOwnKeys;
 
         static PlaytestSettings instance;
 
@@ -79,14 +71,13 @@ namespace Autopilot.Playtest.Editor
                     var o = Json.ParseObject(File.ReadAllText(path));
                     instance.Url = Json.Str(o, "url", instance.Url);
                     instance.Token = Json.Str(o, "token", "");
-                    instance.UseWithAura = Json.Bool(o, "use_with_aura", false);
                     instance.ServiceCommand = Json.Str(o, "service_command", "");
                     instance.ExploreMinutes = ClampTimeLimit((int)Json.Num(o, "explore_minutes", 10));
                     instance.DesignBrief = Json.Str(o, "design_brief", "");
                     instance.ShowPolicyLog = Json.Bool(o, "show_policy_log", true);
                     instance.TimeLimitMinutes = ClampTimeLimit((int)Math.Min(MaxTimeLimitMinutes, Math.Max(0, Json.Num(o, "time_limit_minutes", DefaultTimeLimitMinutes))));
                     instance.Prompt = Json.Str(o, "prompt", "");
-                    instance.RunPickAura = RunPick.Read(Json.Obj(o, "run_pick_aura"));
+                    instance.RunPickDefault = RunPick.Read(Json.Obj(o, "run_pick_default"));
                     instance.RunPickOwnKeys = RunPick.Read(Json.Obj(o, "run_pick_own_keys"));
                 }
             }
@@ -106,7 +97,6 @@ namespace Autopilot.Playtest.Editor
                 {
                     ["url"] = Url,
                     ["token"] = Token,
-                    ["use_with_aura"] = UseWithAura,
                     ["service_command"] = ServiceCommand,
                     ["explore_minutes"] = ExploreMinutes,
                     ["design_brief"] = DesignBrief,
@@ -114,7 +104,7 @@ namespace Autopilot.Playtest.Editor
                     ["time_limit_minutes"] = TimeLimitMinutes,
                     ["prompt"] = Prompt,
                 };
-                if (RunPickAura != null) values["run_pick_aura"] = RunPickAura.ToJson();
+                if (RunPickDefault != null) values["run_pick_default"] = RunPickDefault.ToJson();
                 if (RunPickOwnKeys != null) values["run_pick_own_keys"] = RunPickOwnKeys.ToJson();
                 File.WriteAllText(FilePath, Json.Pretty(values));
             }
