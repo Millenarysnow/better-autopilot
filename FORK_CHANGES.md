@@ -7,5 +7,9 @@
 
 - 2026-12-10 | Unity 本地 Jev 配置 | 移除旧账户登录与计费流程，改用 `preferences.json` 配置界面，保留本地 Agent Service、运行历史和项目工具流程，并同步更新 Unity 测试与 README。关联提交 `refactor(unity): remove Aura login and add preferences.json Jev config in runtime and editor`、`test(unity): update Unity tests and README for local Jev config`。
 
+- 2026-12-10 | 全栈移除 Aura 并接入自定义 Jev 配置 | 移除 Aura 登录、计费、云端记忆和数据分享流程，保留 `typesafe-sdk`，统一从 `preferences.json["jev"]` 读取自定义 Jev 提供商配置。变更覆盖 Python 核心、Unreal/Unity/Godot/Roblox 四个引擎插件、工具、打包配置和文档，并同步更新各插件的本地设置、运行模型和协议测试。关联提交 `b3f7a83`、`0b20965`、`ae6e975`、`6b738ba`、`2360b2c`、`6f719af`、`2d2350b`、`f689458`、`e4b2a09`、`400faa4`、`817a4b8`、`b3ec1fe`、`1869853`、`cb16f95`、`8563e98`。
+
 ## Bugfixes（问题修复）
+
+- 2026-12-10 | 对齐 Roblox 与 Unreal 本地 Jev 重构测试 | 恢复 Roblox Instructions 和 Bug detectors 的跨插件文案与旧版服务状态处理，更新本地 Jev 设置页及移除 `share_data` 后的镜像断言。Unreal 运行模型解析补齐 `playable` 与 `reason`，保留项目级 `RunPickOwnKeys` 和点击/直接选择交互测试，移除过时的 Aura 专属断言。关联提交 `69fb13b`。
 
